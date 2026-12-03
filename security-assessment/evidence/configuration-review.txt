@@ -1,0 +1,21 @@
+Configuration and secure-defaults review (2026-11-11)
+
+Sources: .env.example, apps/api/app/core/config.py, compose.yml, Dockerfiles, next.config.ts
+
+Positive defaults observed:
+- INGESTION_AUTH_MODE=disabled
+- SESSION_COOKIE_SECURE=true (false refused in production)
+- EMAIL_ENABLED=false / EMAIL_DELIVERY_MODE=disabled / EMAIL_PROVIDER=none
+- MOISTURE_DATA_SOURCE=fixture refused when ENVIRONMENT=production
+- API docs disabled when environment=production
+- Compose publishes 127.0.0.1 only; read_only; cap_drop ALL; no-new-privileges; non-root
+- Secrets typed as SecretStr; settings hide_input_in_errors=True
+- DATABASE_URL unset until provisioned
+
+Concerns / observations:
+- Fresh local compose defaults ENVIRONMENT=development and moisture fixture (expected for local)
+- Uvicorn listens 0.0.0.0 inside container (mitigated by host bind to 127.0.0.1 in compose)
+- Web security headers set: X-Content-Type-Options, X-Frame-Options, Referrer-Policy,
+  Permissions-Policy; no CSP; no HSTS in Next config
+- No TrustedHostMiddleware / CORSMiddleware in FastAPI (CORS intentionally not granted)
+- Production reverse-proxy (Nginx) TLS/HSTS not verifiable from repository alone

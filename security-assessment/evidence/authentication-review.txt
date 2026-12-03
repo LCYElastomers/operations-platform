@@ -1,0 +1,17 @@
+Authentication review (source-code, 2026-11-11)
+
+Mechanism: local interactive accounts (email + password); sessions via opaque HttpOnly cookies.
+Password hashing: Argon2id (argon2-cffi) — apps/api/app/auth/credentials.py
+Password policy: min 12, max 256, rejects repetitive and email-derived passwords
+Login lockout: LOGIN_MAX_FAILURES (default 5), LOGIN_LOCK_MINUTES (default 15)
+Uniform failure responses / dummy hash verify for unknown users — apps/api/app/auth/service.py
+Session: SHA-256 of token stored; idle + absolute timeouts; revoke on password change
+Cookie: __Host-op_session when Secure; HttpOnly; SameSite=Lax; Path=/; no Domain
+CSRF: X-Requested-With: operations-platform required on unsafe methods and sign-in
+MFA: not implemented
+SSO/OIDC/SAML: not implemented
+Password setup/reset: admin-issued one-time hashed links (PASSWORD_LINK_HOURS)
+Machine auth: X-Connector-Id + Bearer secret; API stores SHA-256 digests only
+Default ingestion mode: disabled; development-unauthenticated refused in production
+Evidence tests: test_authorization.py, test_auth_database.py (DB), test_machine_auth.py,
+  test_security_assessment.py (SEC-TEST-001..007)

@@ -1,0 +1,14 @@
+Authorization review (source-code, 2026-11-11)
+
+Model: permission catalog (Permission StrEnum) granted via roles in PostgreSQL
+Enforcement: FastAPI Depends(require_permission / require_any / require_all / require_user)
+Client UI restrictions are convenience only; proxy.ts only checks cookie presence
+Inactive users: sessions resolve to None when user.status != active
+Admin endpoints (/api/v1/admin/*) require users.*/roles.*/audit.* permissions
+Standard roles: ADMIN, QUALITY_ADMIN, QUALITY_USER, SAFETY_ADMIN, SAFETY_USER,
+  PSM_ADMIN, CONTRIBUTOR, VIEWER — apps/api/app/auth/roles.py
+Record-level rules checked in module services after permission gate
+Fail-closed: anonymous -> 401 authentication_required; missing permission -> 403
+  permission_denied (does not name who could succeed)
+Tests: test_authorization.py (admin paths 403/401, viewer read-only, CSRF writes)
+Limitation: full object-level authorization matrix not dynamically fuzzed against live DB

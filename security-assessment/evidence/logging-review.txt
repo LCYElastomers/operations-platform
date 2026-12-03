@@ -1,0 +1,13 @@
+Logging and auditability review (2026-11-11)
+
+Application logging: stdlib logging basicConfig with timestamp, level, logger, message
+Structured-ish event keys: event=sign_in, event=authorization, event=machine_auth, etc.
+Audit trail: core.audit_events via app.audit.recorder.record_changes (actor, entity,
+  old_value, new_value, change_set_id) committed with business transaction
+Sensitive action coverage: password changes, admin user/role changes, many module writes
+  (module-specific; not exhaustively enumerated in this file)
+Access-denied: warning logs with permission codes and user id when authenticated
+Correlation IDs: not observed as a first-class request ID middleware
+Central SIEM/alerting: not present in repository
+Log retention/integrity: operational concern outside application code
+Tests assert passwords/tokens absent from auth and notification logs

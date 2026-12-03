@@ -159,6 +159,13 @@ describe("record detail drafts", () => {
     expect(detailProblems(draft, classificationCodes(1, [], OPTIONS))).toEqual({
       "lopcDetails.quantityUnitCode": "Choose the unit of the quantity.",
     });
+    draft.lopc.estimatedQuantity = "8";
+    draft.lopc.quantityUnitCode = "ounces";
+    expect(detailProblems(draft, classificationCodes(1, [], OPTIONS))).toEqual({});
+    expect(detailFieldsOf(draft, classificationCodes(1, [], OPTIONS), null).lopcDetails).toMatchObject({
+      estimatedQuantity: "8",
+      quantityUnitCode: "ounces",
+    });
   });
 
   it("describes detail history with Unknown for not recorded, never 0 or No", () => {

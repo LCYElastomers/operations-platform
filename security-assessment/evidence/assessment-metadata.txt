@@ -1,0 +1,9 @@
+﻿Assessment date: 2026-11-11 11:43:30 -06:00
+Branch: main
+Commit: bc69037b8029508b84eb7741ebaa8449f620a23f
+Remote tracking: main...origin/main
+Working tree note: assessment artifacts and temporary files only (no production code changes intended)
+uv: 0.12.19
+npm: 11.16.0
+Next.js installed: 16.3.8 (from node_modules/next/package.json)
+API package: operations-platform-api 0.1.0 (pyproject.toml)

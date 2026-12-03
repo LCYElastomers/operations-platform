@@ -445,3 +445,19 @@ def test_incident_record_tag_migration_creates_junction_tables_only() -> None:
     assert "TEMPORARY" not in source.upper()
     assert "UNLOGGED" not in source.upper()
     assert "Cannot downgrade: incident record tags exist" in source
+
+
+def test_ounces_quantity_unit_migration_adds_only_ounces_code() -> None:
+    path = next(
+        (Path(__file__).resolve().parents[1] / "alembic" / "versions").glob(
+            "*-0020_add_ounces_quantity_unit.py"
+        )
+    )
+    source = path.read_text(encoding="utf-8")
+    assert 'revision: str = "0020"' in source
+    assert 'down_revision: str | Sequence[str] | None = "0019"' in source
+    assert "safety.incident_detail_codes" in source
+    assert "'quantity_unit', 'ounces', 'Ounces'" in source
+    assert "ON CONFLICT (taxonomy, code) DO NOTHING" in source
+    assert "incident_lopc_details" not in source
+

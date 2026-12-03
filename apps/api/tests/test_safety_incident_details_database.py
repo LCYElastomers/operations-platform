@@ -220,6 +220,7 @@ def test_upgrade_creates_permanent_logged_tables_and_seeds_codes(
         ("lopc_failure_mechanism", "pressure_relief_device"),
         ("secondary_containment_status", "unknown"),
         ("quantity_unit", "gallons"),
+        ("quantity_unit", "ounces"),
         ("damage_kind", "equipment_failure"),
         ("currency", "USD"),
         ("pit_ownership", "third_party"),

@@ -1,0 +1,15 @@
+Data protection review (2026-11-11)
+
+In transit: application assumes HTTPS at edge (SESSION_COOKIE_SECURE, __Host- cookie).
+  Compose local uses HTTP on localhost. Production TLS termination not in this repo.
+At rest: PostgreSQL host-managed; encryption-at-rest is an infrastructure control (Unable to verify).
+Passwords: Argon2id hashes only in core.users
+Session/password-link tokens: SHA-256 digests only
+Connector secrets: digests in env config; raw secret in Windows Credential Manager on connector host
+Email API keys: SecretStr env vars; notifications tests assert secrets not stored in DB tables
+PSM attachments: stored as BYTEA in PostgreSQL with SHA-256 of content; extension allowlist;
+  10 MB cap; filename basenamed (path traversal stripped)
+Exports: Excel via openpyxl; text cells currently pass formula-like prefixes unchanged
+  (see finding SEC-MED-004)
+HTML email templates: nh3 allowlist sanitization
+Logs: auth events log user IDs / reasons, not passwords/tokens (covered by tests)

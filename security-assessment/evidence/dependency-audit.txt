@@ -1,0 +1,12 @@
+﻿npm audit --omit=dev (apps/web) exit code 1
+Installed next@16.3.8
+Advisories reported against next (range >=16.0.0 <=16.4.0), fixAvailable 16.4.6:
+- GHSA-2464-fhr4-w9xw Critical: Unauthenticated RCE in Image Optimization API when SVG files are used
+- GHSA-p3m5-59mp-jv5r High: Denial of Service in App Router using Server Actions
+- GHSA-673q-mjm6-r5xr Critical: Unauthenticated RCE in use cache functions returning typed arrays
+Manual validation:
+- apps/web/next.config.ts does not set images.dangerouslyAllowSVG
+- No 'use server' or 'use cache' directives found under apps/web/src
+- next/image matcher is excluded in proxy.ts; no app usage of next/image components found in src search
+- Package remains in advisory range; upgrade still required
+Python: pip-audit not installed; uv export of locked runtime deps captured in sbom-api-uv-export.txt

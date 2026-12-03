@@ -23,8 +23,8 @@ from app.safety.records.schemas import LopcDetails, RecordCreate, SeriousRiskDet
 P = Permission
 DASHBOARD = (P.SAFETY_RECORD_VIEW, P.SAFETY_DASHBOARD_VIEW)
 BASE = "/api/v1/safety/incidents/analytics"
-CODES = {"quantity_unit": {"gallons"}, "lopc_failure_mechanism": {"pipe", "old"}}
-ACTIVE = {"quantity_unit": {"gallons"}, "lopc_failure_mechanism": {"pipe"}}
+CODES = {"quantity_unit": {"gallons", "ounces"}, "lopc_failure_mechanism": {"pipe", "old"}}
+ACTIVE = {"quantity_unit": {"gallons", "ounces"}, "lopc_failure_mechanism": {"pipe"}}
 
 
 def _lopc(**values: Any) -> dict[str, Any]:
@@ -49,6 +49,15 @@ def test_quantities_are_exact_decimals_serialized_as_text() -> None:
     )
     assert detail.estimated_quantity == Decimal("0.50")
     assert detail.model_dump(mode="json", by_alias=True)["estimatedQuantity"] == "0.5"
+
+
+def test_ounces_quantity_unit_is_accepted_by_lopc_validation() -> None:
+    values = _lopc(estimatedQuantity="12.5", quantityUnitCode="ounces")
+    details.check_values(
+        details.LOPC, values, known_codes=CODES, active_codes=ACTIVE, stored=None
+    )
+    assert values["estimated_quantity"] == Decimal("12.5")
+    assert values["quantity_unit_code"] == "ounces"
 
 
 def test_omitted_null_and_given_details_are_distinct() -> None:
