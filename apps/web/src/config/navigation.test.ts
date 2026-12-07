@@ -27,6 +27,7 @@ const requiredRoutes = [
   "/documents/register",
   "/documents/reviews",
   "/documents/reports",
+  "/documents/departments",
   "/environmental",
   "/procurement",
   "/sales",
@@ -181,15 +182,20 @@ describe("navigation config", () => {
     const ids = moduleItems.map((item) => item.id);
     expect(ids).toContain("document-control");
     const documents = moduleItems.find((item) => item.id === "document-control");
-    expect(documents?.children?.map((child) => [child.label, child.href])).toEqual([
+    expect(
+      documents?.children
+        ?.filter((child) => child.href)
+        .map((child) => [child.label, child.href]),
+    ).toEqual([
       ["Overview", "/documents"],
       ["Document Register", "/documents/register"],
       ["Reviews", "/documents/reviews"],
       ["Reports", "/documents/reports"],
     ]);
-    for (const child of documents?.children ?? []) {
-      expect(child.requires?.all).toContain("documentControl.view");
-    }
+    const admin = documents?.children?.find((child) => child.id === "document-control-administration");
+    expect(admin?.children?.map((child) => [child.label, child.href, child.requires?.all])).toEqual([
+      ["Departments", "/documents/departments", ["documentControl.admin"]],
+    ]);
     expect(
       documents?.children?.find((child) => child.id === "document-control-reports")?.requires?.all,
     ).toContain("documentControl.export");

@@ -382,6 +382,22 @@ export const navigation: NavSection[] = [
             description:
               "Exports and compliance reports for Document Control. No reports are configured yet.",
           },
+          {
+            id: "document-control-administration",
+            label: "Administration",
+            children: [
+              {
+                id: "document-control-departments",
+                label: "Departments",
+                href: "/documents/departments",
+                icon: Settings,
+                status: "in-development",
+                requires: { all: ["documentControl.admin"] },
+                description:
+                  "Maintain the Document Control department catalog: add, edit, deactivate and reactivate departments.",
+              },
+            ],
+          },
         ],
       },
       {

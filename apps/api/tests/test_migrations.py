@@ -465,6 +465,20 @@ def test_ounces_quantity_unit_migration_adds_only_ounces_code() -> None:
     assert "incident_lopc_details" not in source
 
 
+def test_document_control_department_description_migration_from_source() -> None:
+    path = next(
+        (Path(__file__).resolve().parents[1] / "alembic" / "versions").glob(
+            "*-0022_document_control_department_description.py"
+        )
+    )
+    source = path.read_text(encoding="utf-8")
+    assert 'revision: str = "0022"' in source
+    assert 'down_revision: str | Sequence[str] | None = "0021"' in source
+    assert "description" in source
+    assert "add_column" in source
+    assert "INSERT INTO" not in source.upper()
+
+
 def test_document_control_foundation_migration_from_source() -> None:
     """Assert 0021 from source (offline head SQL may stop before this revision)."""
     path = next(

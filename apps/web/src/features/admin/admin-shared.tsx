@@ -110,6 +110,7 @@ const MODULE_LABELS: Record<string, string> = {
   safetyInvestigation: "Safety investigations",
   psm: "Process Safety Management",
   safetyDashboard: "Dashboards",
+  documentControl: "Document Control",
   assignments: "Assignments",
   attachments: "Attachments",
   comments: "Comments",

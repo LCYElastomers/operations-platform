@@ -69,6 +69,7 @@ describe("navigation by permission", () => {
     expect(withView).toContain("/documents/register");
     expect(withView).toContain("/documents/reviews");
     expect(withView).not.toContain("/documents/reports");
+    expect(withView).not.toContain("/documents/departments");
     const withExport = hrefs(
       filterNavigation(
         navigation,
@@ -76,6 +77,10 @@ describe("navigation by permission", () => {
       ),
     );
     expect(withExport).toContain("/documents/reports");
+    const withAdmin = hrefs(
+      filterNavigation(navigation, granted("app.view", "documentControl.admin")),
+    );
+    expect(withAdmin).toContain("/documents/departments");
   });
 
   it("drops a group with nothing left in it", () => {
