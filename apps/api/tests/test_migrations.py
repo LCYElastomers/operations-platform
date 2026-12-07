@@ -465,6 +465,20 @@ def test_ounces_quantity_unit_migration_adds_only_ounces_code() -> None:
     assert "incident_lopc_details" not in source
 
 
+def test_document_control_register_migration_from_source() -> None:
+    path = next(
+        (Path(__file__).resolve().parents[1] / "alembic" / "versions").glob(
+            "*-0023_document_control_register.py"
+        )
+    )
+    source = path.read_text(encoding="utf-8")
+    assert 'revision: str = "0023"' in source
+    assert 'down_revision: str | Sequence[str] | None = "0022"' in source
+    assert "controlled_documents" in source
+    assert "document_reviews" not in source
+    assert "INSERT INTO" not in source.upper()
+
+
 def test_document_control_department_description_migration_from_source() -> None:
     path = next(
         (Path(__file__).resolve().parents[1] / "alembic" / "versions").glob(

@@ -2,7 +2,9 @@
 
 Codes are stored; labels are shown. Changing a label changes no data. Document
 types live here until an administration UI persists them; departments are also
-seeded into ``documents.departments`` by migration 0021.
+seeded into ``documents.departments`` by migration 0021. Document status and
+source catalogs are reference data for the controlled-document register
+(DOCCTRL-030); they are not hard-coded into PostgreSQL enums.
 """
 
 from typing import Literal
@@ -31,6 +33,40 @@ DOCUMENT_TYPES: dict[str, str] = {
 
 DEFAULT_DOCUMENT_TYPE: DocumentTypeCode = "sop"
 
+DocumentStatusCode = Literal["draft", "active", "inactive", "archived"]
+
+DOCUMENT_STATUSES: dict[str, str] = {
+    "draft": "Draft",
+    "active": "Active",
+    "inactive": "Inactive",
+    "archived": "Archived",
+}
+
+DEFAULT_DOCUMENT_STATUS: DocumentStatusCode = "active"
+
+DocumentSourceCode = Literal["manual", "operatorhub", "spreadsheet"]
+
+DOCUMENT_SOURCES: dict[str, str] = {
+    "manual": "Manual",
+    "operatorhub": "OperatorHub",
+    "spreadsheet": "Spreadsheet",
+}
+
+DEFAULT_DOCUMENT_SOURCE: DocumentSourceCode = "manual"
+
+ReviewComplianceCode = Literal["current", "due_soon", "overdue", "unscheduled"]
+
+REVIEW_COMPLIANCE_LABELS: dict[str, str] = {
+    "current": "Current",
+    "due_soon": "Due Soon",
+    "overdue": "Overdue",
+    "unscheduled": "Unscheduled",
+}
+
+# OperatorHub-aligned review window (America/Chicago calendar dates).
+DUE_SOON_DAYS = 30
+DEFAULT_REVIEW_FREQUENCY_DAYS = 365
+
 # Seeded by migration 0021 into documents.departments (code, name, display_order).
 DEPARTMENTS: tuple[tuple[str, str, int], ...] = (
     ("PROD", "Production", 1),
@@ -47,3 +83,15 @@ DEPARTMENT_CODE_PATTERN = "^[A-Z][A-Z0-9]{1,15}$"
 MAX_DEPARTMENT_NAME = 200
 MAX_DEPARTMENT_DESCRIPTION = 1000
 MAX_DEPARTMENT_CODE_LENGTH = 16
+
+MAX_DOCUMENT_NUMBER = 100
+MAX_DOCUMENT_TITLE = 500
+MAX_DOCUMENT_REVISION = 50
+MAX_DOCUMENT_OWNER = 200
+MAX_SHAREPOINT_URL = 2000
+MAX_SOURCE_ID = 200
+MAX_ARCHIVE_REASON = 1000
+MAX_SCHEDULE_CHANGE_REASON = 1000
+
+# Postgres expression matching ``normalize_document_number_key`` in service.
+DOCUMENT_NUMBER_KEY_SQL = "lower(regexp_replace(btrim(document_number), '\\s+', ' ', 'g'))"

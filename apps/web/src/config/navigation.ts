@@ -360,7 +360,7 @@ export const navigation: NavSection[] = [
             status: "in-development",
             requires: { all: ["documentControl.view"] },
             description:
-              "The catalog of controlled documents. Document records are not available yet.",
+              "Searchable register of controlled documents: ownership, revision, review due dates and SharePoint links.",
           },
           {
             id: "document-control-reviews",

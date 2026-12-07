@@ -1,10 +1,108 @@
 "use client";
 
-import { ClipboardList } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ClipboardList, ExternalLink, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
 
+import { DataTable, type DataTableColumn } from "@/components/common/data-table";
 import { EmptyState } from "@/components/common/empty-state";
+import { FilterBar, FilterInput, FilterSelect } from "@/components/common/filter-bar";
 import { PageHeader } from "@/components/common/page-header";
 import { StatusBadge } from "@/components/common/status-badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { toast } from "@/components/ui/toast";
+import { TextField } from "@/features/admin/admin-shared";
+import { usePermissions } from "@/features/auth/use-session";
+import { ApiError } from "@/lib/api-client";
+import { cn } from "@/lib/utils";
+
+import {
+  archiveControlledDocument,
+  createControlledDocument,
+  fetchControlledDocuments,
+  fetchDepartmentReference,
+  fetchDocumentTypes,
+  restoreControlledDocument,
+  updateControlledDocument,
+  type ControlledDocument,
+  type DocumentStatus,
+  type ReviewCompliance,
+} from "./api";
+
+type Draft = {
+  documentNumber: string;
+  title: string;
+  departmentId: string;
+  documentType: string;
+  revision: string;
+  reviewFrequencyDays: string;
+  dueNext: string;
+  lastCompletedOn: string;
+  documentOwner: string;
+  sharepointUrl: string;
+  status: string;
+  scheduleChangeReason: string;
+};
+
+const EMPTY_DRAFT: Draft = {
+  documentNumber: "",
+  title: "",
+  departmentId: "",
+  documentType: "sop",
+  revision: "0",
+  reviewFrequencyDays: "365",
+  dueNext: "",
+  lastCompletedOn: "",
+  documentOwner: "",
+  sharepointUrl: "",
+  status: "active",
+  scheduleChangeReason: "",
+};
+
+function fieldError(error: unknown, field: string): string | null {
+  return error instanceof ApiError && error.detail?.field === field
+    ? ((error.detail.message as string | undefined) ?? null)
+    : null;
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof ApiError) {
+    return (error.detail?.message as string | undefined) ?? error.message;
+  }
+  return "Something went wrong.";
+}
+
+function complianceTone(code: string): "danger" | "warning" | "success" | "neutral" {
+  if (code === "overdue") return "danger";
+  if (code === "due_soon") return "warning";
+  if (code === "current") return "success";
+  return "neutral";
+}
+
+function statusTone(code: string): "success" | "warning" | "neutral" | "info" {
+  if (code === "active") return "success";
+  if (code === "draft") return "info";
+  if (code === "archived") return "neutral";
+  return "warning";
+}
+
+function toDraft(row: ControlledDocument): Draft {
+  return {
+    documentNumber: row.documentNumber,
+    title: row.title,
+    departmentId: String(row.departmentId),
+    documentType: row.documentType,
+    revision: row.revision,
+    reviewFrequencyDays: String(row.reviewFrequencyDays),
+    dueNext: row.dueNext ?? "",
+    lastCompletedOn: row.lastCompletedOn ?? "",
+    documentOwner: row.documentOwner,
+    sharepointUrl: row.sharepointUrl ?? "",
+    status: row.status === "archived" ? "active" : row.status,
+    scheduleChangeReason: "",
+  };
+}
 
 export function DocumentsRegisterPage({
   title,
@@ -13,6 +111,242 @@ export function DocumentsRegisterPage({
   title: string;
   description?: string;
 }) {
+  const { has } = usePermissions();
+  const queryClient = useQueryClient();
+  const canCreate = has("documentControl.create");
+  const canEdit = has("documentControl.edit");
+  const canArchive = has("documentControl.archive");
+
+  const [q, setQ] = useState("");
+  const [draftQ, setDraftQ] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [documentType, setDocumentType] = useState("");
+  const [reviewStatus, setReviewStatus] = useState<ReviewCompliance | "all">("all");
+  const [status, setStatus] = useState<DocumentStatus | "all">("active");
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<ControlledDocument | null>(null);
+  const [archiving, setArchiving] = useState<ControlledDocument | null>(null);
+  const [archiveReason, setArchiveReason] = useState("");
+  const [form, setForm] = useState<Draft>(EMPTY_DRAFT);
+  const [formError, setFormError] = useState<unknown>(null);
+
+  const departments = useQuery({
+    queryKey: ["documents", "departments", "reference"],
+    queryFn: fetchDepartmentReference,
+  });
+  const types = useQuery({
+    queryKey: ["documents", "document-types"],
+    queryFn: fetchDocumentTypes,
+  });
+  const documents = useQuery({
+    queryKey: [
+      "documents",
+      "controlled-documents",
+      { q, departmentId, documentType, reviewStatus, status },
+    ],
+    queryFn: () =>
+      fetchControlledDocuments({
+        q: q || undefined,
+        departmentId: departmentId ? Number(departmentId) : undefined,
+        documentType: documentType || undefined,
+        reviewStatus,
+        status,
+      }),
+  });
+
+  const invalidate = () =>
+    void queryClient.invalidateQueries({ queryKey: ["documents", "controlled-documents"] });
+
+  const create = useMutation({
+    mutationFn: createControlledDocument,
+    onSuccess: () => {
+      toast("success", "Document created");
+      setCreating(false);
+      setForm(EMPTY_DRAFT);
+      setFormError(null);
+      invalidate();
+    },
+    onError: (error) => setFormError(error),
+  });
+
+  const update = useMutation({
+    mutationFn: ({ id, body }: { id: number; body: Parameters<typeof updateControlledDocument>[1] }) =>
+      updateControlledDocument(id, body),
+    onSuccess: () => {
+      toast("success", "Document updated");
+      setEditing(null);
+      setFormError(null);
+      invalidate();
+    },
+    onError: (error) => setFormError(error),
+  });
+
+  const archive = useMutation({
+    mutationFn: ({ id, version, reason }: { id: number; version: number; reason: string }) =>
+      archiveControlledDocument(id, { version, reason }),
+    onSuccess: () => {
+      toast("success", "Document archived");
+      setArchiving(null);
+      setArchiveReason("");
+      invalidate();
+    },
+    onError: (error) => toast("error", describeError(error)),
+  });
+
+  const restore = useMutation({
+    mutationFn: (row: ControlledDocument) =>
+      restoreControlledDocument(row.id, { version: row.version }),
+    onSuccess: () => {
+      toast("success", "Document restored");
+      invalidate();
+    },
+    onError: (error) => toast("error", describeError(error)),
+  });
+
+  const columns = useMemo<DataTableColumn<ControlledDocument>[]>(
+    () => [
+      {
+        accessorKey: "documentNumber",
+        header: "Document Number",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium">{row.original.documentNumber}</span>
+        ),
+      },
+      {
+        accessorKey: "title",
+        header: "Title",
+        cell: ({ row }) => <span className="font-medium">{row.original.title}</span>,
+      },
+      {
+        id: "department",
+        header: "Department",
+        cell: ({ row }) => row.original.departmentName,
+      },
+      {
+        accessorKey: "documentTypeLabel",
+        header: "Document Type",
+      },
+      {
+        accessorKey: "revision",
+        header: "Revision",
+      },
+      {
+        accessorKey: "dueNext",
+        header: "Next Review Due",
+        cell: ({ row }) => row.original.dueNext ?? "—",
+      },
+      {
+        accessorKey: "reviewCompliance",
+        header: "Review Status",
+        cell: ({ row }) => (
+          <StatusBadge tone={complianceTone(row.original.reviewCompliance)}>
+            {row.original.reviewComplianceLabel}
+          </StatusBadge>
+        ),
+      },
+      {
+        accessorKey: "documentOwner",
+        header: "Document Owner",
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => (
+          <StatusBadge tone={statusTone(row.original.status)}>
+            {row.original.statusLabel}
+          </StatusBadge>
+        ),
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const doc = row.original;
+          return (
+            <span className="flex flex-wrap gap-1">
+              {doc.sharepointUrl ? (
+                <a
+                  href={doc.sharepointUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(buttonVariants({ size: "sm", variant: "ghost" }))}
+                >
+                  <ExternalLink className="size-3.5" />
+                  Open Document
+                </a>
+              ) : null}
+              {canEdit && doc.status !== "archived" ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setEditing(doc);
+                    setForm(toDraft(doc));
+                    setFormError(null);
+                  }}
+                >
+                  Edit
+                </Button>
+              ) : null}
+              {canArchive && doc.status !== "archived" ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setArchiving(doc);
+                    setArchiveReason("");
+                  }}
+                >
+                  Archive
+                </Button>
+              ) : null}
+              {canArchive && doc.status === "archived" ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={restore.isPending}
+                  onClick={() => restore.mutate(doc)}
+                >
+                  Restore
+                </Button>
+              ) : null}
+            </span>
+          );
+        },
+      },
+    ],
+    [canArchive, canEdit, restore],
+  );
+
+  const clearFilters = () => {
+    setDraftQ("");
+    setQ("");
+    setDepartmentId("");
+    setDocumentType("");
+    setReviewStatus("all");
+    setStatus("active");
+  };
+
+  const filtersActive =
+    Boolean(q) ||
+    Boolean(departmentId) ||
+    Boolean(documentType) ||
+    reviewStatus !== "all" ||
+    status !== "active";
+
+  const departmentOptions = [
+    { value: "", label: "All departments" },
+    ...(departments.data?.departments.map((d) => ({
+      value: String(d.id),
+      label: d.name,
+    })) ?? []),
+  ];
+  const typeOptions = [
+    { value: "", label: "All types" },
+    ...(types.data?.documentTypes.map((t) => ({ value: t.code, label: t.name })) ?? []),
+  ];
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -20,12 +354,427 @@ export function DocumentsRegisterPage({
         title={title}
         description={description}
         status={<StatusBadge tone="info">In development</StatusBadge>}
+        actions={
+          canCreate ? (
+            <Button
+              className="pointer-coarse:h-11"
+              onClick={() => {
+                setCreating(true);
+                setForm({
+                  ...EMPTY_DRAFT,
+                  documentType: types.data?.defaultCode ?? "sop",
+                  departmentId: departments.data?.departments[0]
+                    ? String(departments.data.departments[0].id)
+                    : "",
+                });
+                setFormError(null);
+              }}
+            >
+              <Plus />
+              Add Document
+            </Button>
+          ) : undefined
+        }
       />
-      <EmptyState
-        icon={ClipboardList}
-        title="Document register is not available yet"
-        description="Controlled document records will be managed here in a later package. No documents have been created, and no actions are offered until the register is implemented."
-      />
+
+      <FilterBar
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setQ(draftQ.trim())}>
+              Search
+            </Button>
+            {filtersActive && (
+              <Button variant="ghost" size="sm" onClick={clearFilters}>
+                Clear Filters
+              </Button>
+            )}
+          </>
+        }
+      >
+        <FilterInput
+          label="Search"
+          value={draftQ}
+          placeholder="Number or title"
+          onChange={(e) => setDraftQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") setQ(draftQ.trim());
+          }}
+        />
+        <FilterSelect
+          label="Department"
+          value={departmentId}
+          options={departmentOptions}
+          placeholder={false}
+          onChange={(e) => setDepartmentId(e.target.value)}
+        />
+        <FilterSelect
+          label="Document type"
+          value={documentType}
+          options={typeOptions}
+          placeholder={false}
+          onChange={(e) => setDocumentType(e.target.value)}
+        />
+        <FilterSelect
+          label="Review status"
+          value={reviewStatus}
+          options={[
+            { value: "all", label: "All" },
+            { value: "overdue", label: "Overdue" },
+            { value: "due_soon", label: "Due Soon" },
+            { value: "current", label: "Current" },
+            { value: "unscheduled", label: "Unscheduled" },
+          ]}
+          placeholder={false}
+          onChange={(e) => setReviewStatus(e.target.value as ReviewCompliance | "all")}
+        />
+        <FilterSelect
+          label="Status"
+          value={status}
+          options={[
+            { value: "active", label: "Active" },
+            { value: "draft", label: "Draft" },
+            { value: "inactive", label: "Inactive" },
+            { value: "archived", label: "Archived" },
+            { value: "all", label: "All" },
+          ]}
+          placeholder={false}
+          onChange={(e) => setStatus(e.target.value as DocumentStatus | "all")}
+        />
+      </FilterBar>
+
+      {documents.isError ? (
+        <EmptyState
+          icon={ClipboardList}
+          title="Document register could not be loaded"
+          description={describeError(documents.error)}
+        />
+      ) : (
+        <DataTable
+          columns={columns}
+          data={documents.data?.documents ?? []}
+          loading={documents.isPending}
+          enableSorting={false}
+          caption="Controlled documents"
+          emptyState={
+            <EmptyState
+              variant="plain"
+              icon={ClipboardList}
+              title="No documents match"
+              description={
+                filtersActive
+                  ? "Try clearing filters or adjusting the search."
+                  : "Add a controlled document to get started."
+              }
+            />
+          }
+        />
+      )}
+
+      <Dialog
+        open={creating}
+        onClose={() => {
+          setCreating(false);
+          setFormError(null);
+        }}
+        title="Add Document"
+        description="SOP is the default type. Document numbers are not auto-generated."
+      >
+        <DocumentForm
+          mode="create"
+          form={form}
+          setForm={setForm}
+          error={formError}
+          pending={create.isPending}
+          departments={departments.data?.departments ?? []}
+          types={types.data?.documentTypes ?? []}
+          onCancel={() => setCreating(false)}
+          onSubmit={() =>
+            create.mutate({
+              documentNumber: form.documentNumber,
+              title: form.title,
+              departmentId: Number(form.departmentId),
+              documentType: form.documentType,
+              revision: form.revision,
+              reviewFrequencyDays: Number(form.reviewFrequencyDays) || 365,
+              dueNext: form.dueNext || null,
+              lastCompletedOn: form.lastCompletedOn || null,
+              documentOwner: form.documentOwner,
+              sharepointUrl: form.sharepointUrl || null,
+              status: form.status,
+            })
+          }
+        />
+      </Dialog>
+
+      <Dialog
+        open={editing !== null}
+        onClose={() => {
+          setEditing(null);
+          setFormError(null);
+        }}
+        title="Edit Document"
+        description={
+          editing
+            ? "Changing the next review due date requires a reason for the audit trail."
+            : undefined
+        }
+      >
+        {editing && (
+          <DocumentForm
+            mode="edit"
+            form={form}
+            setForm={setForm}
+            error={formError}
+            pending={update.isPending}
+            departments={departments.data?.departments ?? []}
+            types={types.data?.documentTypes ?? []}
+            originalDueNext={editing.dueNext}
+            onCancel={() => setEditing(null)}
+            onSubmit={() =>
+              update.mutate({
+                id: editing.id,
+                body: {
+                  version: editing.version,
+                  documentNumber: form.documentNumber,
+                  title: form.title,
+                  departmentId: Number(form.departmentId),
+                  documentType: form.documentType,
+                  revision: form.revision,
+                  reviewFrequencyDays: Number(form.reviewFrequencyDays) || 365,
+                  dueNext: form.dueNext || null,
+                  lastCompletedOn: form.lastCompletedOn || null,
+                  documentOwner: form.documentOwner,
+                  sharepointUrl: form.sharepointUrl || null,
+                  status: form.status,
+                  scheduleChangeReason: form.scheduleChangeReason || null,
+                },
+              })
+            }
+          />
+        )}
+      </Dialog>
+
+      <Dialog
+        open={archiving !== null}
+        onClose={() => setArchiving(null)}
+        title="Archive Document"
+        description="Archived documents remain available for historical reporting."
+      >
+        {archiving && (
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              archive.mutate({
+                id: archiving.id,
+                version: archiving.version,
+                reason: archiveReason,
+              });
+            }}
+          >
+            <TextField
+              label="Reason"
+              value={archiveReason}
+              required
+              maxLength={1000}
+              onChange={(e) => setArchiveReason(e.target.value)}
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" onClick={() => setArchiving(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={archive.isPending || !archiveReason.trim()}>
+                Archive
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
     </div>
+  );
+}
+
+function DocumentForm({
+  mode,
+  form,
+  setForm,
+  error,
+  pending,
+  departments,
+  types,
+  originalDueNext,
+  onCancel,
+  onSubmit,
+}: {
+  mode: "create" | "edit";
+  form: Draft;
+  setForm: (next: Draft) => void;
+  error: unknown;
+  pending: boolean;
+  departments: { id: number; name: string; code: string }[];
+  types: { code: string; name: string }[];
+  originalDueNext?: string | null;
+  onCancel: () => void;
+  onSubmit: () => void;
+}) {
+  const dueChanged =
+    mode === "edit" && (form.dueNext || null) !== (originalDueNext || null);
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+    >
+      <TextField
+        label="Document number"
+        value={form.documentNumber}
+        required
+        maxLength={100}
+        error={fieldError(error, "documentNumber")}
+        onChange={(e) => setForm({ ...form, documentNumber: e.target.value })}
+      />
+      <TextField
+        label="Title"
+        value={form.title}
+        required
+        maxLength={500}
+        error={fieldError(error, "title")}
+        onChange={(e) => setForm({ ...form, title: e.target.value })}
+      />
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Department</span>
+        <select
+          className="w-full rounded-md border bg-background px-3 py-2 text-sm shadow-xs"
+          value={form.departmentId}
+          required
+          onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
+        >
+          <option value="" disabled>
+            Select department
+          </option>
+          {departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name} ({d.code})
+            </option>
+          ))}
+        </select>
+        {fieldError(error, "departmentId") && (
+          <span className="block text-xs text-destructive">
+            {fieldError(error, "departmentId")}
+          </span>
+        )}
+      </label>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Document type</span>
+        <select
+          className="w-full rounded-md border bg-background px-3 py-2 text-sm shadow-xs"
+          value={form.documentType}
+          onChange={(e) => setForm({ ...form, documentType: e.target.value })}
+        >
+          {types.map((t) => (
+            <option key={t.code} value={t.code}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <TextField
+        label="Revision"
+        value={form.revision}
+        required
+        maxLength={50}
+        error={fieldError(error, "revision")}
+        onChange={(e) => setForm({ ...form, revision: e.target.value })}
+      />
+      <TextField
+        label="Review frequency (days)"
+        type="number"
+        min={1}
+        value={form.reviewFrequencyDays}
+        required
+        onChange={(e) => setForm({ ...form, reviewFrequencyDays: e.target.value })}
+      />
+      <TextField
+        label="Next review due"
+        type="date"
+        value={form.dueNext}
+        error={fieldError(error, "dueNext")}
+        onChange={(e) => setForm({ ...form, dueNext: e.target.value })}
+      />
+      {dueChanged && (
+        <TextField
+          label="Reason for schedule change"
+          value={form.scheduleChangeReason}
+          required
+          maxLength={1000}
+          error={fieldError(error, "scheduleChangeReason")}
+          onChange={(e) => setForm({ ...form, scheduleChangeReason: e.target.value })}
+        />
+      )}
+      <TextField
+        label="Last completed"
+        type="date"
+        value={form.lastCompletedOn}
+        onChange={(e) => setForm({ ...form, lastCompletedOn: e.target.value })}
+      />
+      <TextField
+        label="Document owner"
+        value={form.documentOwner}
+        required
+        maxLength={200}
+        error={fieldError(error, "documentOwner")}
+        onChange={(e) => setForm({ ...form, documentOwner: e.target.value })}
+      />
+      <TextField
+        label="SharePoint URL"
+        value={form.sharepointUrl}
+        maxLength={2000}
+        hint="https:// links only. Opens in a new tab from Open Document."
+        error={fieldError(error, "sharepointUrl")}
+        onChange={(e) => setForm({ ...form, sharepointUrl: e.target.value })}
+      />
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Status</span>
+        <select
+          className="w-full rounded-md border bg-background px-3 py-2 text-sm shadow-xs"
+          value={form.status}
+          onChange={(e) => setForm({ ...form, status: e.target.value })}
+        >
+          <option value="draft">Draft</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </label>
+      {error != null &&
+        !fieldError(error, "documentNumber") &&
+        !fieldError(error, "title") &&
+        !fieldError(error, "sharepointUrl") &&
+        !fieldError(error, "scheduleChangeReason") && (
+          <p role="alert" className="text-sm text-destructive">
+            {describeError(error)}
+          </p>
+        )}
+      <div className="flex justify-end gap-2 pt-2">
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          disabled={
+            pending ||
+            !form.documentNumber.trim() ||
+            !form.title.trim() ||
+            !form.departmentId ||
+            !form.documentOwner.trim() ||
+            (dueChanged && !form.scheduleChangeReason.trim())
+          }
+        >
+          {mode === "create" ? "Create" : "Save"}
+        </Button>
+      </div>
+    </form>
   );
 }

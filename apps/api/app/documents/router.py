@@ -1,6 +1,7 @@
 """Document Control endpoints (``/documents``).
 
 DOCCTRL-010: foundation reads. DOCCTRL-020: department administration.
+DOCCTRL-030: controlled-document register.
 """
 
 import datetime as dt
@@ -14,20 +15,35 @@ from sqlalchemy.orm import Session
 from app.core.authorization import UserPrincipal, require_permission
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
-from app.documents import service
+from app.documents import register_service, service
 from app.documents.schemas import (
     ActiveFilter,
+    ControlledDocumentArchive,
+    ControlledDocumentCreate,
+    ControlledDocumentListOut,
+    ControlledDocumentOut,
+    ControlledDocumentRestore,
+    ControlledDocumentUpdate,
     DepartmentCreate,
     DepartmentListOut,
     DepartmentOut,
     DepartmentUpdate,
+    DocumentStatusFilter,
     DocumentTypeListOut,
+    ReviewComplianceFilter,
     SetupOut,
 )
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 Viewer = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_VIEW))]
+Creator = Annotated[
+    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_CREATE))
+]
+Editor = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_EDIT))]
+Archiver = Annotated[
+    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ARCHIVE))
+]
 Admin = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ADMIN))]
 
 
@@ -50,7 +66,16 @@ def _error(status_code: int, error: str, message: str, **extra: Any) -> HTTPExce
 def _write_error(error: Exception) -> HTTPException:
     if isinstance(error, service.DepartmentNotFoundError):
         return _error(status.HTTP_404_NOT_FOUND, "department_not_found", "No such department.")
-    if isinstance(error, service.DepartmentRuleError):
+    if isinstance(error, register_service.DocumentNotFoundError):
+        return _error(status.HTTP_404_NOT_FOUND, "document_not_found", "No such document.")
+    if isinstance(error, register_service.DocumentConflictError):
+        return _error(
+            status.HTTP_409_CONFLICT,
+            "edit_conflict",
+            "The document changed since it was loaded; nothing was saved.",
+            current=error.current.model_dump(by_alias=True, mode="json"),
+        )
+    if isinstance(error, (service.DepartmentRuleError, register_service.DocumentRuleError)):
         return _error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             error.error,
@@ -79,6 +104,11 @@ def _actor(principal: UserPrincipal) -> service.Actor:
     return service.Actor(principal.actor_id, dt.datetime.now(dt.UTC))
 
 
+def _commit[T](db: Session, result: T) -> T:
+    db.commit()
+    return result
+
+
 @router.get("/setup", response_model=SetupOut)
 def get_setup(_viewer: Viewer, db: Db) -> SetupOut:
     return service.setup_status(db)
@@ -91,7 +121,7 @@ def get_document_types(_viewer: Viewer) -> DocumentTypeListOut:
 
 @router.get("/departments/reference", response_model=DepartmentListOut)
 def get_department_reference(_viewer: Viewer, db: Db) -> DepartmentListOut:
-    """Active departments for future document forms (read-only)."""
+    """Active departments for document forms (read-only)."""
     return service.list_department_reference(db)
 
 
@@ -118,11 +148,6 @@ def list_departments(
     return service.list_departments(
         db, include_inactive=include_inactive, active=active, q=q
     )
-
-
-def _commit(db: Session, result: DepartmentOut) -> DepartmentOut:
-    db.commit()
-    return result
 
 
 @router.post(
@@ -167,5 +192,124 @@ def reactivate_department(admin: Admin, db: Db, department_id: int) -> Departmen
     try:
         return _commit(db, service.reactivate_department(db, department_id, _actor(admin)))
     except (service.DepartmentNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.get("/controlled-documents", response_model=ControlledDocumentListOut)
+def list_controlled_documents(
+    _viewer: Viewer,
+    db: Db,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    department_id: Annotated[int | None, Query(ge=1)] = None,
+    document_type: Annotated[str | None, Query(max_length=50)] = None,
+    review_status: Annotated[ReviewComplianceFilter, Query()] = "all",
+    status_filter: Annotated[DocumentStatusFilter, Query(alias="status")] = "active",
+) -> ControlledDocumentListOut:
+    return register_service.list_controlled_documents(
+        db,
+        q=q,
+        department_id=department_id,
+        document_type=document_type,
+        review_compliance_filter=review_status,
+        status=status_filter,
+    )
+
+
+@router.get("/controlled-documents/{document_id}", response_model=ControlledDocumentOut)
+def get_controlled_document(
+    _viewer: Viewer, db: Db, document_id: int
+) -> ControlledDocumentOut:
+    try:
+        return register_service.get_controlled_document(db, document_id)
+    except register_service.DocumentNotFoundError as error:
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/controlled-documents",
+    response_model=ControlledDocumentOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_controlled_document(
+    creator: Creator, db: Db, body: ControlledDocumentCreate
+) -> ControlledDocumentOut:
+    try:
+        return _commit(
+            db, register_service.create_controlled_document(db, body, _actor(creator))
+        )
+    except (register_service.DocumentRuleError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.patch(
+    "/controlled-documents/{document_id}",
+    response_model=ControlledDocumentOut,
+)
+def update_controlled_document(
+    editor: Editor, db: Db, document_id: int, body: ControlledDocumentUpdate
+) -> ControlledDocumentOut:
+    try:
+        return _commit(
+            db,
+            register_service.update_controlled_document(
+                db, document_id, body, _actor(editor)
+            ),
+        )
+    except (
+        register_service.DocumentNotFoundError,
+        register_service.DocumentRuleError,
+        register_service.DocumentConflictError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/controlled-documents/{document_id}/archive",
+    response_model=ControlledDocumentOut,
+)
+def archive_controlled_document(
+    archiver: Archiver, db: Db, document_id: int, body: ControlledDocumentArchive
+) -> ControlledDocumentOut:
+    try:
+        return _commit(
+            db,
+            register_service.archive_controlled_document(
+                db, document_id, body, _actor(archiver)
+            ),
+        )
+    except (
+        register_service.DocumentNotFoundError,
+        register_service.DocumentRuleError,
+        register_service.DocumentConflictError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/controlled-documents/{document_id}/restore",
+    response_model=ControlledDocumentOut,
+)
+def restore_controlled_document(
+    archiver: Archiver, db: Db, document_id: int, body: ControlledDocumentRestore
+) -> ControlledDocumentOut:
+    try:
+        return _commit(
+            db,
+            register_service.restore_controlled_document(
+                db, document_id, body, _actor(archiver)
+            ),
+        )
+    except (
+        register_service.DocumentNotFoundError,
+        register_service.DocumentRuleError,
+        register_service.DocumentConflictError,
+        SQLAlchemyError,
+    ) as error:
         db.rollback()
         raise _write_error(error) from error

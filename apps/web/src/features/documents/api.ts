@@ -40,6 +40,56 @@ export type DepartmentUpdateInput = {
   displayOrder: number;
 };
 
+export type ReviewCompliance = "current" | "due_soon" | "overdue" | "unscheduled";
+export type DocumentStatus = "draft" | "active" | "inactive" | "archived";
+
+export type ControlledDocument = {
+  id: number;
+  documentNumber: string;
+  title: string;
+  documentType: string;
+  documentTypeLabel: string;
+  departmentId: number;
+  departmentCode: string;
+  departmentName: string;
+  revision: string;
+  reviewFrequencyDays: number;
+  dueNext: string | null;
+  lastCompletedOn: string | null;
+  documentOwner: string;
+  sharepointUrl: string | null;
+  status: DocumentStatus | string;
+  statusLabel: string;
+  source: string;
+  sourceId: string | null;
+  version: number;
+  reviewCompliance: ReviewCompliance | string;
+  reviewComplianceLabel: string;
+  archivedAt: string | null;
+  archiveReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ControlledDocumentCreateInput = {
+  documentNumber: string;
+  title: string;
+  departmentId: number;
+  documentType: string;
+  revision: string;
+  reviewFrequencyDays: number;
+  dueNext?: string | null;
+  lastCompletedOn?: string | null;
+  documentOwner: string;
+  sharepointUrl?: string | null;
+  status?: string;
+};
+
+export type ControlledDocumentUpdateInput = ControlledDocumentCreateInput & {
+  version: number;
+  scheduleChangeReason?: string | null;
+};
+
 export function fetchSetup(): Promise<SetupStatus> {
   return apiGet<SetupStatus>("/api/v1/documents/setup");
 }
@@ -94,5 +144,87 @@ export function fetchDocumentTypes(): Promise<{
 }> {
   return apiGet<{ documentTypes: DocumentType[]; defaultCode: string }>(
     "/api/v1/documents/document-types",
+  );
+}
+
+export function fetchControlledDocuments(options?: {
+  q?: string;
+  departmentId?: number;
+  documentType?: string;
+  reviewStatus?: ReviewCompliance | "all";
+  status?: DocumentStatus | "all";
+}): Promise<{ documents: ControlledDocument[] }> {
+  const params = new URLSearchParams();
+  if (options?.q?.trim()) params.set("q", options.q.trim());
+  if (options?.departmentId) params.set("department_id", String(options.departmentId));
+  if (options?.documentType) params.set("document_type", options.documentType);
+  if (options?.reviewStatus && options.reviewStatus !== "all") {
+    params.set("review_status", options.reviewStatus);
+  }
+  if (options?.status) params.set("status", options.status);
+  const query = params.toString();
+  return apiGet<{ documents: ControlledDocument[] }>(
+    `/api/v1/documents/controlled-documents${query ? `?${query}` : ""}`,
+  );
+}
+
+export function createControlledDocument(
+  body: ControlledDocumentCreateInput,
+): Promise<ControlledDocument> {
+  return apiSend<ControlledDocument>("POST", "/api/v1/documents/controlled-documents", {
+    documentNumber: body.documentNumber,
+    title: body.title,
+    departmentId: body.departmentId,
+    documentType: body.documentType,
+    revision: body.revision,
+    reviewFrequencyDays: body.reviewFrequencyDays,
+    dueNext: body.dueNext ?? null,
+    lastCompletedOn: body.lastCompletedOn ?? null,
+    documentOwner: body.documentOwner,
+    sharepointUrl: body.sharepointUrl ?? null,
+    status: body.status ?? "active",
+  });
+}
+
+export function updateControlledDocument(
+  id: number,
+  body: ControlledDocumentUpdateInput,
+): Promise<ControlledDocument> {
+  return apiSend<ControlledDocument>("PATCH", `/api/v1/documents/controlled-documents/${id}`, {
+    version: body.version,
+    documentNumber: body.documentNumber,
+    title: body.title,
+    departmentId: body.departmentId,
+    documentType: body.documentType,
+    revision: body.revision,
+    reviewFrequencyDays: body.reviewFrequencyDays,
+    dueNext: body.dueNext ?? null,
+    lastCompletedOn: body.lastCompletedOn ?? null,
+    documentOwner: body.documentOwner,
+    sharepointUrl: body.sharepointUrl ?? null,
+    status: body.status ?? "active",
+    scheduleChangeReason: body.scheduleChangeReason ?? null,
+  });
+}
+
+export function archiveControlledDocument(
+  id: number,
+  body: { version: number; reason: string },
+): Promise<ControlledDocument> {
+  return apiSend<ControlledDocument>(
+    "POST",
+    `/api/v1/documents/controlled-documents/${id}/archive`,
+    body,
+  );
+}
+
+export function restoreControlledDocument(
+  id: number,
+  body: { version: number },
+): Promise<ControlledDocument> {
+  return apiSend<ControlledDocument>(
+    "POST",
+    `/api/v1/documents/controlled-documents/${id}/restore`,
+    body,
   );
 }

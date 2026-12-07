@@ -64,9 +64,8 @@ export function DocumentsOverviewPage({
             ownership, periodic reviews, and compliance reporting.
           </p>
           <p className="text-sm text-muted-foreground">
-            This release establishes the module shell, permissions, roles, and the department
-            catalog only. Document records, review workflows, email notifications, and imports are
-            not enabled yet.
+            This release includes the department catalog and controlled-document register.
+            Review workflows, email notifications, and imports are not enabled yet.
           </p>
         </div>
       </section>
@@ -102,7 +101,9 @@ export function DocumentsOverviewPage({
             </li>
             <li className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
               <span>Document register</span>
-              <StatusBadge tone="warning">Not ready</StatusBadge>
+              <StatusBadge tone={setup.data.documentRegisterReady ? "success" : "warning"}>
+                {setup.data.documentRegisterReady ? "Ready" : "Not ready"}
+              </StatusBadge>
             </li>
             <li className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
               <span>Reviews</span>

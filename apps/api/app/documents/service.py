@@ -323,7 +323,7 @@ def setup_status(db: Session) -> SetupOut:
         schema_ready=True,
         department_count=total,
         active_department_count=active,
-        document_register_ready=False,
+        document_register_ready=True,
         reviews_ready=False,
         reports_ready=False,
         default_document_type=DEFAULT_DOCUMENT_TYPE,

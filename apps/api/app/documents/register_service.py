@@ -1,0 +1,670 @@
+"""Controlled-document register (DOCCTRL-030)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import uuid
+from typing import Any
+from urllib.parse import urlparse
+
+from sqlalchemy import case, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+
+from app.audit.recorder import AuditChange, record_changes
+from app.documents.models import ControlledDocument, Department
+from app.documents.reference import (
+    DEFAULT_DOCUMENT_SOURCE,
+    DEFAULT_DOCUMENT_STATUS,
+    DEFAULT_DOCUMENT_TYPE,
+    DOCUMENT_SOURCES,
+    DOCUMENT_STATUSES,
+    DOCUMENT_TYPES,
+    DUE_SOON_DAYS,
+    MAX_ARCHIVE_REASON,
+    MAX_DOCUMENT_NUMBER,
+    MAX_DOCUMENT_OWNER,
+    MAX_DOCUMENT_REVISION,
+    MAX_DOCUMENT_TITLE,
+    MAX_SCHEDULE_CHANGE_REASON,
+    MAX_SHAREPOINT_URL,
+    MAX_SOURCE_ID,
+    REVIEW_COMPLIANCE_LABELS,
+    ReviewComplianceCode,
+)
+from app.documents.schemas import (
+    ControlledDocumentArchive,
+    ControlledDocumentCreate,
+    ControlledDocumentListOut,
+    ControlledDocumentOut,
+    ControlledDocumentRestore,
+    ControlledDocumentUpdate,
+    DocumentStatusFilter,
+    ReviewComplianceFilter,
+)
+from app.documents.service import Actor
+from app.safety.site_calendar import site_today
+
+ENTITY_TYPE = "documents.controlled_document"
+
+
+class DocumentRuleError(ValueError):
+    def __init__(self, error: str, message: str, *, field: str | None = None) -> None:
+        super().__init__(message)
+        self.error = error
+        self.message = message
+        self.field = field
+
+
+class DocumentNotFoundError(LookupError):
+    pass
+
+
+class DocumentConflictError(RuntimeError):
+    def __init__(self, current: ControlledDocumentOut) -> None:
+        super().__init__("edit_conflict")
+        self.current = current
+
+
+def normalize_document_number(value: str) -> str:
+    number = re.sub(r"\s+", " ", value.strip())
+    if not number:
+        raise DocumentRuleError(
+            "document_number_required",
+            "Enter a document number.",
+            field="documentNumber",
+        )
+    if len(number) > MAX_DOCUMENT_NUMBER:
+        raise DocumentRuleError(
+            "document_number_too_long",
+            f"Keep the document number under {MAX_DOCUMENT_NUMBER} characters.",
+            field="documentNumber",
+        )
+    return number
+
+
+def normalize_document_number_key(value: str) -> str:
+    return normalize_document_number(value).casefold()
+
+
+def review_compliance(due_next: dt.date | None, *, today: dt.date) -> ReviewComplianceCode:
+    """Derived review status; never persisted."""
+    if due_next is None:
+        return "unscheduled"
+    delta = (due_next - today).days
+    if delta < 0:
+        return "overdue"
+    if delta <= DUE_SOON_DAYS:
+        return "due_soon"
+    return "current"
+
+
+def validate_sharepoint_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    url = value.strip()
+    if not url:
+        return None
+    if len(url) > MAX_SHAREPOINT_URL:
+        raise DocumentRuleError(
+            "sharepoint_url_too_long",
+            f"Keep the SharePoint URL under {MAX_SHAREPOINT_URL} characters.",
+            field="sharepointUrl",
+        )
+    parsed = urlparse(url)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise DocumentRuleError(
+            "sharepoint_url_invalid",
+            "SharePoint URL must be an https:// link.",
+            field="sharepointUrl",
+        )
+    return url
+
+
+def _entity_key(document_id: int) -> str:
+    return f"controlled-documents/{document_id}"
+
+
+def _collapse(value: str) -> str:
+    return re.sub(r"\s+", " ", value.strip())
+
+
+def _normalize_title(value: str) -> str:
+    text = _collapse(value)
+    if not text:
+        raise DocumentRuleError("title_required", "Enter a title.", field="title")
+    if len(text) > MAX_DOCUMENT_TITLE:
+        raise DocumentRuleError(
+            "title_too_long",
+            f"Keep the title under {MAX_DOCUMENT_TITLE} characters.",
+            field="title",
+        )
+    return text
+
+
+def _normalize_revision(value: str) -> str:
+    text = value.strip()
+    if not text:
+        raise DocumentRuleError("revision_required", "Enter a revision.", field="revision")
+    if len(text) > MAX_DOCUMENT_REVISION:
+        raise DocumentRuleError(
+            "revision_too_long",
+            f"Keep the revision under {MAX_DOCUMENT_REVISION} characters.",
+            field="revision",
+        )
+    return text
+
+
+def _normalize_owner(value: str) -> str:
+    text = _collapse(value)
+    if not text:
+        raise DocumentRuleError(
+            "document_owner_required",
+            "Enter a document owner.",
+            field="documentOwner",
+        )
+    if len(text) > MAX_DOCUMENT_OWNER:
+        raise DocumentRuleError(
+            "document_owner_too_long",
+            f"Keep the document owner under {MAX_DOCUMENT_OWNER} characters.",
+            field="documentOwner",
+        )
+    return text
+
+
+def _normalize_type(value: str) -> str:
+    code = value.strip().casefold()
+    if code not in DOCUMENT_TYPES:
+        raise DocumentRuleError(
+            "document_type_invalid",
+            "Select a valid document type.",
+            field="documentType",
+        )
+    return code
+
+
+def _normalize_status(value: str, *, allow_archived: bool = False) -> str:
+    code = value.strip().casefold()
+    if code not in DOCUMENT_STATUSES:
+        raise DocumentRuleError("status_invalid", "Select a valid status.", field="status")
+    if code == "archived" and not allow_archived:
+        raise DocumentRuleError(
+            "status_invalid",
+            "Use Archive to archive a document.",
+            field="status",
+        )
+    return code
+
+
+def _normalize_source(value: str) -> str:
+    code = value.strip().casefold()
+    if code not in DOCUMENT_SOURCES:
+        raise DocumentRuleError("source_invalid", "Select a valid source.", field="source")
+    return code
+
+
+def _normalize_source_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > MAX_SOURCE_ID:
+        raise DocumentRuleError(
+            "source_id_too_long",
+            f"Keep the source id under {MAX_SOURCE_ID} characters.",
+            field="sourceId",
+        )
+    return text
+
+
+def _normalize_reason(value: str, *, field: str, max_len: int) -> str:
+    text = _collapse(value)
+    if not text:
+        raise DocumentRuleError(
+            "reason_required",
+            "Enter a reason.",
+            field=field,
+        )
+    if len(text) > max_len:
+        raise DocumentRuleError(
+            "reason_too_long",
+            f"Keep the reason under {max_len} characters.",
+            field=field,
+        )
+    return text
+
+
+def _department(db: Session, department_id: int, *, require_active: bool) -> Department:
+    row = db.get(Department, department_id)
+    if row is None:
+        raise DocumentRuleError(
+            "department_not_found",
+            "Select a department.",
+            field="departmentId",
+        )
+    if require_active and not row.active:
+        raise DocumentRuleError(
+            "department_inactive",
+            "Select an active department.",
+            field="departmentId",
+        )
+    return row
+
+
+def _snapshot(row: ControlledDocument) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "document_number": row.document_number,
+        "document_number_key": row.document_number_key,
+        "title": row.title,
+        "document_type": row.document_type,
+        "department_id": row.department_id,
+        "revision": row.revision,
+        "review_frequency_days": row.review_frequency_days,
+        "due_next": row.due_next.isoformat() if row.due_next else None,
+        "last_completed_on": (
+            row.last_completed_on.isoformat() if row.last_completed_on else None
+        ),
+        "document_owner": row.document_owner,
+        "sharepoint_url": row.sharepoint_url,
+        "status": row.status,
+        "source": row.source,
+        "source_id": row.source_id,
+        "version": row.version,
+        "archived_at": row.archived_at.isoformat() if row.archived_at else None,
+        "archived_by": row.archived_by,
+        "archive_reason": row.archive_reason,
+    }
+
+
+def _out(row: ControlledDocument, *, today: dt.date) -> ControlledDocumentOut:
+    dept = row.department
+    compliance = review_compliance(row.due_next, today=today)
+    return ControlledDocumentOut(
+        id=row.id,
+        document_number=row.document_number,
+        title=row.title,
+        document_type=row.document_type,
+        document_type_label=DOCUMENT_TYPES[row.document_type],
+        department_id=row.department_id,
+        department_code=dept.code,
+        department_name=dept.name,
+        revision=row.revision,
+        review_frequency_days=row.review_frequency_days,
+        due_next=row.due_next,
+        last_completed_on=row.last_completed_on,
+        document_owner=row.document_owner,
+        sharepoint_url=row.sharepoint_url,
+        status=row.status,
+        status_label=DOCUMENT_STATUSES[row.status],
+        source=row.source,
+        source_id=row.source_id,
+        version=row.version,
+        review_compliance=compliance,
+        review_compliance_label=REVIEW_COMPLIANCE_LABELS[compliance],
+        archived_at=row.archived_at,
+        archive_reason=row.archive_reason,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _audit(
+    db: Session,
+    *,
+    actor: Actor,
+    change_set_id: uuid.UUID,
+    action: str,
+    row: ControlledDocument,
+    old_value: dict[str, Any] | None,
+    new_value: dict[str, Any] | None,
+) -> None:
+    record_changes(
+        db,
+        actor_id=actor.actor_id,
+        change_set_id=change_set_id,
+        occurred_at=actor.now,
+        changes=[
+            AuditChange(
+                action=action,  # type: ignore[arg-type]
+                entity_type=ENTITY_TYPE,
+                entity_key=_entity_key(row.id),
+                old_value=old_value,
+                new_value=new_value,
+            )
+        ],
+    )
+
+
+def _touch(row: ControlledDocument, actor: Actor) -> None:
+    row.version += 1
+    row.updated_at = actor.now
+    row.updated_by = actor.actor_id
+
+
+def _locked(db: Session, document_id: int, version: int) -> ControlledDocument:
+    row = db.get(
+        ControlledDocument,
+        document_id,
+        options=(joinedload(ControlledDocument.department),),
+        with_for_update=True,
+    )
+    if row is None:
+        raise DocumentNotFoundError(document_id)
+    if row.version != version:
+        raise DocumentConflictError(_out(row, today=site_today(dt.datetime.now(dt.UTC))))
+    return row
+
+
+def _assert_unique(
+    db: Session,
+    *,
+    department_id: int,
+    document_type: str,
+    number_key: str,
+    exclude_id: int | None = None,
+) -> None:
+    statement = select(ControlledDocument.id).where(
+        ControlledDocument.department_id == department_id,
+        ControlledDocument.document_type == document_type,
+        ControlledDocument.document_number_key == number_key,
+    )
+    if exclude_id is not None:
+        statement = statement.where(ControlledDocument.id != exclude_id)
+    if db.scalar(statement) is not None:
+        raise DocumentRuleError(
+            "document_number_duplicate",
+            "A document with this number already exists for the department and type.",
+            field="documentNumber",
+        )
+
+
+def list_controlled_documents(
+    db: Session,
+    *,
+    q: str | None = None,
+    department_id: int | None = None,
+    document_type: str | None = None,
+    review_compliance_filter: ReviewComplianceFilter = "all",
+    status: DocumentStatusFilter = "active",
+    today: dt.date | None = None,
+) -> ControlledDocumentListOut:
+    as_of = today or site_today(dt.datetime.now(dt.UTC))
+    soon = as_of + dt.timedelta(days=DUE_SOON_DAYS)
+    statement = (
+        select(ControlledDocument)
+        .options(joinedload(ControlledDocument.department))
+        .join(Department)
+    )
+
+    if status == "active":
+        statement = statement.where(ControlledDocument.status == "active")
+    elif status == "draft":
+        statement = statement.where(ControlledDocument.status == "draft")
+    elif status == "inactive":
+        statement = statement.where(ControlledDocument.status == "inactive")
+    elif status == "archived":
+        statement = statement.where(ControlledDocument.status == "archived")
+    # "all" → no status filter
+
+    if department_id is not None:
+        statement = statement.where(ControlledDocument.department_id == department_id)
+    if document_type:
+        statement = statement.where(ControlledDocument.document_type == document_type)
+
+    text = q.strip() if q else ""
+    if text:
+        pattern = f"%{text}%"
+        statement = statement.where(
+            or_(
+                ControlledDocument.document_number.ilike(pattern),
+                ControlledDocument.title.ilike(pattern),
+                ControlledDocument.document_owner.ilike(pattern),
+            )
+        )
+
+    if review_compliance_filter == "unscheduled":
+        statement = statement.where(ControlledDocument.due_next.is_(None))
+    elif review_compliance_filter == "overdue":
+        statement = statement.where(ControlledDocument.due_next < as_of)
+    elif review_compliance_filter == "due_soon":
+        statement = statement.where(
+            ControlledDocument.due_next.is_not(None),
+            ControlledDocument.due_next >= as_of,
+            ControlledDocument.due_next <= soon,
+        )
+    elif review_compliance_filter == "current":
+        statement = statement.where(ControlledDocument.due_next > soon)
+
+    compliance_rank = case(
+        (ControlledDocument.due_next.is_(None), 3),
+        (ControlledDocument.due_next < as_of, 0),
+        (ControlledDocument.due_next <= soon, 1),
+        else_=2,
+    )
+    statement = statement.order_by(
+        compliance_rank,
+        ControlledDocument.due_next.asc().nulls_last(),
+        ControlledDocument.document_number,
+        ControlledDocument.id,
+    )
+    rows = list(db.scalars(statement).unique())
+    return ControlledDocumentListOut(documents=[_out(row, today=as_of) for row in rows])
+
+
+def get_controlled_document(db: Session, document_id: int) -> ControlledDocumentOut:
+    row = db.get(
+        ControlledDocument,
+        document_id,
+        options=(joinedload(ControlledDocument.department),),
+    )
+    if row is None:
+        raise DocumentNotFoundError(document_id)
+    return _out(row, today=site_today(dt.datetime.now(dt.UTC)))
+
+
+def create_controlled_document(
+    db: Session, request: ControlledDocumentCreate, actor: Actor
+) -> ControlledDocumentOut:
+    number = normalize_document_number(request.document_number)
+    number_key = normalize_document_number_key(number)
+    title = _normalize_title(request.title)
+    document_type = _normalize_type(request.document_type or DEFAULT_DOCUMENT_TYPE)
+    revision = _normalize_revision(request.revision)
+    owner = _normalize_owner(request.document_owner)
+    url = validate_sharepoint_url(request.sharepoint_url)
+    status = _normalize_status(request.status or DEFAULT_DOCUMENT_STATUS)
+    source = _normalize_source(request.source or DEFAULT_DOCUMENT_SOURCE)
+    source_id = _normalize_source_id(request.source_id)
+    department = _department(db, request.department_id, require_active=True)
+    _assert_unique(
+        db,
+        department_id=department.id,
+        document_type=document_type,
+        number_key=number_key,
+    )
+
+    row = ControlledDocument(
+        document_number=number,
+        document_number_key=number_key,
+        title=title,
+        document_type=document_type,
+        department_id=department.id,
+        revision=revision,
+        review_frequency_days=request.review_frequency_days,
+        due_next=request.due_next,
+        last_completed_on=request.last_completed_on,
+        document_owner=owner,
+        sharepoint_url=url,
+        status=status,
+        source=source,
+        source_id=source_id,
+        version=1,
+        created_at=actor.now,
+        created_by=actor.actor_id,
+        updated_at=actor.now,
+        updated_by=actor.actor_id,
+    )
+    row.department = department
+    db.add(row)
+    change_set = uuid.uuid4()
+    try:
+        db.flush()
+    except IntegrityError as error:
+        raise DocumentRuleError(
+            "document_number_duplicate",
+            "A document with this number already exists for the department and type.",
+            field="documentNumber",
+        ) from error
+    _audit(
+        db,
+        actor=actor,
+        change_set_id=change_set,
+        action="create",
+        row=row,
+        old_value=None,
+        new_value=_snapshot(row),
+    )
+    db.flush()
+    return _out(row, today=site_today(actor.now))
+
+
+def update_controlled_document(
+    db: Session, document_id: int, request: ControlledDocumentUpdate, actor: Actor
+) -> ControlledDocumentOut:
+    row = _locked(db, document_id, request.version)
+    if row.status == "archived":
+        raise DocumentRuleError(
+            "document_archived",
+            "Restore the document before editing metadata.",
+            field="status",
+        )
+
+    number = normalize_document_number(request.document_number)
+    number_key = normalize_document_number_key(number)
+    title = _normalize_title(request.title)
+    document_type = _normalize_type(request.document_type)
+    revision = _normalize_revision(request.revision)
+    owner = _normalize_owner(request.document_owner)
+    url = validate_sharepoint_url(request.sharepoint_url)
+    status = _normalize_status(request.status)
+    department = _department(
+        db,
+        request.department_id,
+        require_active=request.department_id != row.department_id,
+    )
+
+    if request.due_next != row.due_next:
+        if not request.schedule_change_reason or not request.schedule_change_reason.strip():
+            raise DocumentRuleError(
+                "schedule_change_reason_required",
+                "Enter a reason when changing the next review due date.",
+                field="scheduleChangeReason",
+            )
+        _normalize_reason(
+            request.schedule_change_reason,
+            field="scheduleChangeReason",
+            max_len=MAX_SCHEDULE_CHANGE_REASON,
+        )
+
+    _assert_unique(
+        db,
+        department_id=department.id,
+        document_type=document_type,
+        number_key=number_key,
+        exclude_id=row.id,
+    )
+
+    old = _snapshot(row)
+    row.document_number = number
+    row.document_number_key = number_key
+    row.title = title
+    row.document_type = document_type
+    row.department_id = department.id
+    row.revision = revision
+    row.review_frequency_days = request.review_frequency_days
+    row.due_next = request.due_next
+    row.last_completed_on = request.last_completed_on
+    row.document_owner = owner
+    row.sharepoint_url = url
+    row.status = status
+    _touch(row, actor)
+    new = _snapshot(row)
+    if old == new:
+        return _out(row, today=site_today(actor.now))
+
+    change_set = uuid.uuid4()
+    audit_new = dict(new)
+    if request.due_next != (
+        dt.date.fromisoformat(old["due_next"]) if old["due_next"] else None
+    ):
+        audit_new["schedule_change_reason"] = (
+            request.schedule_change_reason.strip() if request.schedule_change_reason else None
+        )
+    _audit(
+        db,
+        actor=actor,
+        change_set_id=change_set,
+        action="update",
+        row=row,
+        old_value=old,
+        new_value=audit_new,
+    )
+    db.flush()
+    db.refresh(row, attribute_names=["department"])
+    return _out(row, today=site_today(actor.now))
+
+
+def archive_controlled_document(
+    db: Session, document_id: int, request: ControlledDocumentArchive, actor: Actor
+) -> ControlledDocumentOut:
+    row = _locked(db, document_id, request.version)
+    if row.status == "archived":
+        return _out(row, today=site_today(actor.now))
+    reason = _normalize_reason(
+        request.reason, field="reason", max_len=MAX_ARCHIVE_REASON
+    )
+    old = _snapshot(row)
+    row.status = "archived"
+    row.archived_at = actor.now
+    row.archived_by = actor.actor_id
+    row.archive_reason = reason
+    _touch(row, actor)
+    _audit(
+        db,
+        actor=actor,
+        change_set_id=uuid.uuid4(),
+        action="update",
+        row=row,
+        old_value=old,
+        new_value=_snapshot(row),
+    )
+    db.flush()
+    return _out(row, today=site_today(actor.now))
+
+
+def restore_controlled_document(
+    db: Session, document_id: int, request: ControlledDocumentRestore, actor: Actor
+) -> ControlledDocumentOut:
+    row = _locked(db, document_id, request.version)
+    if row.status != "archived":
+        return _out(row, today=site_today(actor.now))
+    old = _snapshot(row)
+    row.status = "active"
+    row.archived_at = None
+    row.archived_by = None
+    row.archive_reason = None
+    _touch(row, actor)
+    _audit(
+        db,
+        actor=actor,
+        change_set_id=uuid.uuid4(),
+        action="update",
+        row=row,
+        old_value=old,
+        new_value=_snapshot(row),
+    )
+    db.flush()
+    return _out(row, today=site_today(actor.now))
