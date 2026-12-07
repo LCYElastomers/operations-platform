@@ -65,6 +65,7 @@ export type ControlledDocument = {
   version: number;
   reviewCompliance: ReviewCompliance | string;
   reviewComplianceLabel: string;
+  requiresSecondaryApproval: boolean;
   archivedAt: string | null;
   archiveReason: string | null;
   createdAt: string;
@@ -83,6 +84,7 @@ export type ControlledDocumentCreateInput = {
   documentOwner: string;
   sharepointUrl?: string | null;
   status?: string;
+  requiresSecondaryApproval?: boolean;
 };
 
 export type ControlledDocumentUpdateInput = ControlledDocumentCreateInput & {
@@ -183,6 +185,7 @@ export function createControlledDocument(
     documentOwner: body.documentOwner,
     sharepointUrl: body.sharepointUrl ?? null,
     status: body.status ?? "active",
+    requiresSecondaryApproval: body.requiresSecondaryApproval ?? false,
   });
 }
 
@@ -204,7 +207,208 @@ export function updateControlledDocument(
     sharepointUrl: body.sharepointUrl ?? null,
     status: body.status ?? "active",
     scheduleChangeReason: body.scheduleChangeReason ?? null,
+    requiresSecondaryApproval: body.requiresSecondaryApproval ?? false,
   });
+}
+
+export type ReviewStatus =
+  | "scheduled"
+  | "in_review"
+  | "changes_required"
+  | "ready_for_signoff"
+  | "pending_approval"
+  | "completed";
+
+export type NextStepPrimaryAction = {
+  code: string;
+  label: string;
+  disabled: boolean;
+};
+
+export type NextStep = {
+  code: string;
+  title: string;
+  description: string;
+  blockedReason: string | null;
+  primaryAction: NextStepPrimaryAction | null;
+};
+
+export type DocumentReviewAction = {
+  id: number;
+  description: string;
+  existingWording: string | null;
+  proposedChange: string | null;
+  reasonForChange: string | null;
+  status: string;
+  statusLabel: string;
+  resolutionNotes: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DocumentReview = {
+  id: number;
+  documentId: number;
+  documentNumber: string;
+  documentTitle: string;
+  documentType: string;
+  departmentCode: string;
+  departmentName: string;
+  documentRevision: string;
+  sharepointUrl: string | null;
+  status: ReviewStatus | string;
+  statusLabel: string;
+  assignedReviewerUserId: string;
+  assignedReviewerName: string;
+  dueDate: string;
+  startedAt: string | null;
+  frequencyDaysSnapshot: number;
+  outcome: string | null;
+  outcomeLabel: string | null;
+  generalFindings: string | null;
+  operatorFeedbackSummary: string | null;
+  additionalNotes: string | null;
+  reviewerNotes: string | null;
+  revisionAtSignOff: string | null;
+  revisionVerified: boolean;
+  signedOffBy: string | null;
+  signedOffByName: string | null;
+  signedOffAt: string | null;
+  requiresSecondaryApproval: boolean;
+  secondaryApprover: string | null;
+  secondaryApproverName: string | null;
+  secondaryApprovedAt: string | null;
+  completedAt: string | null;
+  openActionCount: number;
+  actionCount: number;
+  actions: DocumentReviewAction[];
+  nextStep: NextStep;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ReviewTrackerItem = {
+  documentId: number;
+  documentNumber: string;
+  title: string;
+  documentType: string;
+  departmentCode: string;
+  departmentName: string;
+  reviewFrequencyDays: number;
+  dueNext: string | null;
+  lastCompletedOn: string | null;
+  reviewCompliance: ReviewCompliance | string;
+  reviewComplianceLabel: string;
+  daysUntilDue: number | null;
+  daysOverdue: number | null;
+  sharepointUrl: string | null;
+  openReviewId: number | null;
+  openReviewStatus: string | null;
+  openReviewStatusLabel: string | null;
+  assignedReviewerUserId: string | null;
+  assignedReviewerName: string | null;
+  reviewDueDate: string | null;
+};
+
+export function fetchReviewTracker(): Promise<{ items: ReviewTrackerItem[] }> {
+  return apiGet<{ items: ReviewTrackerItem[] }>("/api/v1/documents/reviews/tracker");
+}
+
+export function fetchDocumentReviews(
+  documentId: number,
+): Promise<{ reviews: DocumentReview[] }> {
+  return apiGet<{ reviews: DocumentReview[] }>(
+    `/api/v1/documents/controlled-documents/${documentId}/reviews`,
+  );
+}
+
+export function fetchReview(id: number): Promise<DocumentReview> {
+  return apiGet<DocumentReview>(`/api/v1/documents/reviews/${id}`);
+}
+
+export function createDocumentReview(
+  documentId: number,
+  body: { assignedReviewerUserId: string; dueDate?: string | null },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>(
+    "POST",
+    `/api/v1/documents/controlled-documents/${documentId}/reviews`,
+    {
+      assignedReviewerUserId: body.assignedReviewerUserId,
+      dueDate: body.dueDate ?? null,
+    },
+  );
+}
+
+export function startReview(id: number, body: { version: number }): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${id}/start`, body);
+}
+
+export function updateReviewFeedback(
+  id: number,
+  body: {
+    version: number;
+    generalFindings?: string | null;
+    operatorFeedbackSummary?: string | null;
+    additionalNotes?: string | null;
+    reviewerNotes?: string | null;
+  },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("PATCH", `/api/v1/documents/reviews/${id}/feedback`, body);
+}
+
+export function addReviewAction(
+  id: number,
+  body: {
+    version: number;
+    description: string;
+    existingWording?: string | null;
+    proposedChange?: string | null;
+    reasonForChange?: string | null;
+  },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${id}/actions`, body);
+}
+
+export function resolveReviewAction(
+  reviewId: number,
+  actionId: number,
+  body: { version: number; resolutionNotes: string },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/actions/${actionId}/resolve`,
+    body,
+  );
+}
+
+export function prepareSignOff(id: number, body: { version: number }): Promise<DocumentReview> {
+  return apiSend<DocumentReview>(
+    "POST",
+    `/api/v1/documents/reviews/${id}/prepare-signoff`,
+    body,
+  );
+}
+
+export function signOffReview(
+  id: number,
+  body: { version: number; revision: string; revisionAcknowledged: boolean },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${id}/sign-off`, body);
+}
+
+export function approveReview(id: number, body: { version: number }): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${id}/approve`, body);
+}
+
+export function reassignReview(
+  id: number,
+  body: { version: number; assignedReviewerUserId: string },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${id}/reassign`, body);
 }
 
 export function archiveControlledDocument(

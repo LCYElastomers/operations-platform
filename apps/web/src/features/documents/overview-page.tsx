@@ -24,7 +24,7 @@ const areas = [
   {
     href: "/documents/reviews",
     label: "Reviews",
-    description: "Periodic review tracking will appear here once review workflows are built.",
+    description: "Track due reviews, open workflows, and complete sign-off and approval cycles.",
     icon: ClipboardCheck,
   },
   {
@@ -65,7 +65,8 @@ export function DocumentsOverviewPage({
           </p>
           <p className="text-sm text-muted-foreground">
             This release includes the department catalog and controlled-document register.
-            Review workflows, email notifications, and imports are not enabled yet.
+            Review workflows are available in this release. Email notifications and imports are not
+            enabled yet.
           </p>
         </div>
       </section>
@@ -107,7 +108,9 @@ export function DocumentsOverviewPage({
             </li>
             <li className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
               <span>Reviews</span>
-              <StatusBadge tone="warning">Not ready</StatusBadge>
+              <StatusBadge tone={setup.data.reviewsReady ? "success" : "warning"}>
+                {setup.data.reviewsReady ? "Ready" : "Not ready"}
+              </StatusBadge>
             </li>
             <li className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
               <span>Reports</span>

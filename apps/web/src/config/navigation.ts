@@ -370,7 +370,7 @@ export const navigation: NavSection[] = [
             status: "in-development",
             requires: { all: ["documentControl.view"] },
             description:
-              "Scheduled and in-progress controlled-document reviews. Review workflows are not available yet.",
+              "Review tracker for due and open cycles, plus full review lifecycle from scheduling through sign-off and approval.",
           },
           {
             id: "document-control-reports",

@@ -93,6 +93,7 @@ class ControlledDocumentOut(CamelModel):
     status_label: str
     source: str
     source_id: str | None = None
+    requires_secondary_approval: bool = False
     version: int
     review_compliance: str
     review_compliance_label: str
@@ -120,6 +121,7 @@ class ControlledDocumentCreate(CamelModel):
     status: str = Field(default="active", max_length=20)
     source: str = Field(default="manual", max_length=20)
     source_id: str | None = Field(default=None, max_length=MAX_SOURCE_ID)
+    requires_secondary_approval: bool = False
 
 
 class ControlledDocumentUpdate(CamelModel):
@@ -135,6 +137,7 @@ class ControlledDocumentUpdate(CamelModel):
     document_owner: str = Field(min_length=1, max_length=MAX_DOCUMENT_OWNER)
     sharepoint_url: str | None = Field(default=None, max_length=MAX_SHAREPOINT_URL)
     status: str = Field(min_length=1, max_length=20)
+    requires_secondary_approval: bool = False
     schedule_change_reason: str | None = Field(
         default=None, max_length=MAX_SCHEDULE_CHANGE_REASON
     )
@@ -147,3 +150,150 @@ class ControlledDocumentArchive(CamelModel):
 
 class ControlledDocumentRestore(CamelModel):
     version: int = Field(ge=1)
+
+
+class NextStepPrimaryActionOut(CamelModel):
+    code: str
+    label: str
+    disabled: bool = False
+
+
+class NextStepOut(CamelModel):
+    code: str
+    title: str
+    description: str
+    blocked_reason: str | None = None
+    primary_action: NextStepPrimaryActionOut | None = None
+
+
+class DocumentReviewActionOut(CamelModel):
+    id: int
+    description: str
+    existing_wording: str | None = None
+    proposed_change: str | None = None
+    reason_for_change: str | None = None
+    status: str
+    status_label: str
+    resolution_notes: str | None = None
+    resolved_by: str | None = None
+    resolved_at: dt.datetime | None = None
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+class DocumentReviewOut(CamelModel):
+    id: int
+    document_id: int
+    document_number: str
+    document_title: str
+    document_type: str
+    department_code: str
+    department_name: str
+    document_revision: str
+    sharepoint_url: str | None = None
+    status: str
+    status_label: str
+    assigned_reviewer_user_id: str
+    assigned_reviewer_name: str
+    due_date: dt.date
+    started_at: dt.datetime | None = None
+    frequency_days_snapshot: int
+    outcome: str | None = None
+    outcome_label: str | None = None
+    general_findings: str | None = None
+    operator_feedback_summary: str | None = None
+    additional_notes: str | None = None
+    reviewer_notes: str | None = None
+    revision_at_sign_off: str | None = None
+    revision_verified: bool
+    signed_off_by: str | None = None
+    signed_off_by_name: str | None = None
+    signed_off_at: dt.datetime | None = None
+    requires_secondary_approval: bool
+    secondary_approver: str | None = None
+    secondary_approver_name: str | None = None
+    secondary_approved_at: dt.datetime | None = None
+    completed_at: dt.datetime | None = None
+    open_action_count: int
+    action_count: int
+    actions: list[DocumentReviewActionOut] = Field(default_factory=list)
+    next_step: NextStepOut
+    version: int
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+class DocumentReviewListOut(CamelModel):
+    reviews: list[DocumentReviewOut]
+
+
+class DocumentReviewCreate(CamelModel):
+    assigned_reviewer_user_id: str = Field(min_length=1, max_length=64)
+    due_date: dt.date | None = None
+
+
+class DocumentReviewVersioned(CamelModel):
+    version: int = Field(ge=1)
+
+
+class DocumentReviewFeedbackUpdate(CamelModel):
+    version: int = Field(ge=1)
+    general_findings: str | None = Field(default=None, max_length=5000)
+    operator_feedback_summary: str | None = Field(default=None, max_length=5000)
+    additional_notes: str | None = Field(default=None, max_length=5000)
+    reviewer_notes: str | None = Field(default=None, max_length=5000)
+
+
+class DocumentReviewActionCreate(CamelModel):
+    version: int = Field(ge=1)
+    description: str = Field(min_length=1, max_length=4000)
+    existing_wording: str | None = Field(default=None, max_length=4000)
+    proposed_change: str | None = Field(default=None, max_length=4000)
+    reason_for_change: str | None = Field(default=None, max_length=4000)
+
+
+class DocumentReviewActionResolve(CamelModel):
+    version: int = Field(ge=1)
+    resolution_notes: str = Field(min_length=1, max_length=4000)
+
+
+class DocumentReviewSignOff(CamelModel):
+    version: int = Field(ge=1)
+    revision: str = Field(min_length=1, max_length=50)
+    revision_acknowledged: bool
+
+
+class DocumentReviewApprove(CamelModel):
+    version: int = Field(ge=1)
+
+
+class DocumentReviewReassign(CamelModel):
+    version: int = Field(ge=1)
+    assigned_reviewer_user_id: str = Field(min_length=1, max_length=64)
+
+
+class ReviewTrackerItemOut(CamelModel):
+    document_id: int
+    document_number: str
+    title: str
+    document_type: str
+    department_code: str
+    department_name: str
+    review_frequency_days: int
+    due_next: dt.date | None = None
+    last_completed_on: dt.date | None = None
+    review_compliance: str
+    review_compliance_label: str
+    days_until_due: int | None = None
+    days_overdue: int | None = None
+    sharepoint_url: str | None = None
+    open_review_id: int | None = None
+    open_review_status: str | None = None
+    open_review_status_label: str | None = None
+    assigned_reviewer_user_id: str | None = None
+    assigned_reviewer_name: str | None = None
+    review_due_date: dt.date | None = None
+
+
+class ReviewTrackerOut(CamelModel):
+    items: list[ReviewTrackerItemOut]

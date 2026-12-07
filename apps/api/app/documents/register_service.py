@@ -272,6 +272,7 @@ def _snapshot(row: ControlledDocument) -> dict[str, Any]:
         "status": row.status,
         "source": row.source,
         "source_id": row.source_id,
+        "requires_secondary_approval": row.requires_secondary_approval,
         "version": row.version,
         "archived_at": row.archived_at.isoformat() if row.archived_at else None,
         "archived_by": row.archived_by,
@@ -301,6 +302,7 @@ def _out(row: ControlledDocument, *, today: dt.date) -> ControlledDocumentOut:
         status_label=DOCUMENT_STATUSES[row.status],
         source=row.source,
         source_id=row.source_id,
+        requires_secondary_approval=row.requires_secondary_approval,
         version=row.version,
         review_compliance=compliance,
         review_compliance_label=REVIEW_COMPLIANCE_LABELS[compliance],
@@ -345,12 +347,9 @@ def _touch(row: ControlledDocument, actor: Actor) -> None:
 
 
 def _locked(db: Session, document_id: int, version: int) -> ControlledDocument:
-    row = db.get(
-        ControlledDocument,
-        document_id,
-        options=(joinedload(ControlledDocument.department),),
-        with_for_update=True,
-    )
+    # Lock the register row alone. joinedload + FOR UPDATE makes Postgres reject
+    # FOR UPDATE on the nullable side of the department outer join.
+    row = db.get(ControlledDocument, document_id, with_for_update=True)
     if row is None:
         raise DocumentNotFoundError(document_id)
     if row.version != version:
@@ -501,6 +500,7 @@ def create_controlled_document(
         status=status,
         source=source,
         source_id=source_id,
+        requires_secondary_approval=bool(request.requires_secondary_approval),
         version=1,
         created_at=actor.now,
         created_by=actor.actor_id,
@@ -590,6 +590,7 @@ def update_controlled_document(
     row.document_owner = owner
     row.sharepoint_url = url
     row.status = status
+    row.requires_secondary_approval = bool(request.requires_secondary_approval)
     _touch(row, actor)
     new = _snapshot(row)
     if old == new:

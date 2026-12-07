@@ -2,7 +2,7 @@
 
 DOCCTRL-010 created the department catalog. DOCCTRL-020 adds optional
 description for administration. DOCCTRL-030 adds the controlled-document
-register. Review cycles arrive in later packages.
+register. DOCCTRL-040 adds review cycles and required-change actions.
 """
 
 import datetime as dt
@@ -36,8 +36,14 @@ from app.documents.reference import (
     MAX_DOCUMENT_OWNER,
     MAX_DOCUMENT_REVISION,
     MAX_DOCUMENT_TITLE,
+    MAX_RESOLUTION_NOTES,
+    MAX_REVIEW_ACTION_TEXT,
+    MAX_REVIEW_NOTES,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
+    REVIEW_ACTION_STATUSES,
+    REVIEW_OUTCOMES,
+    REVIEW_STATUSES,
 )
 
 DOCUMENTS_SCHEMA = "documents"
@@ -177,6 +183,9 @@ class ControlledDocument(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
     source: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'manual'"))
     source_id: Mapped[str | None] = mapped_column(Text)
+    requires_secondary_approval: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     archived_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     archived_by: Mapped[str | None] = mapped_column(Text)
@@ -191,3 +200,146 @@ class ControlledDocument(Base):
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
 
     department: Mapped[Department] = relationship(back_populates="controlled_documents")
+    reviews: Mapped[list["DocumentReview"]] = relationship(back_populates="document")
+
+
+class DocumentReview(Base):
+    """One controlled-document review cycle.
+
+    At most one non-completed review may exist per document (partial unique
+    index). Completed cycles are immutable through normal application paths.
+    """
+
+    __tablename__ = "document_reviews"
+    __table_args__ = (
+        CheckConstraint(_in("status", REVIEW_STATUSES), name="status"),
+        CheckConstraint(
+            "outcome IS NULL OR " + _in("outcome", REVIEW_OUTCOMES),
+            name="outcome",
+        ),
+        CheckConstraint("frequency_days_snapshot >= 1", name="frequency_days_snapshot"),
+        CheckConstraint("version >= 1", name="version"),
+        CheckConstraint(
+            _text("general_findings", MAX_REVIEW_NOTES, optional=True),
+            name="general_findings",
+        ),
+        CheckConstraint(
+            _text("operator_feedback_summary", MAX_REVIEW_NOTES, optional=True),
+            name="operator_feedback_summary",
+        ),
+        CheckConstraint(
+            _text("additional_notes", MAX_REVIEW_NOTES, optional=True),
+            name="additional_notes",
+        ),
+        CheckConstraint(
+            _text("reviewer_notes", MAX_REVIEW_NOTES, optional=True),
+            name="reviewer_notes",
+        ),
+        CheckConstraint(
+            _text("revision_at_sign_off", MAX_DOCUMENT_REVISION, optional=True),
+            name="revision_at_sign_off",
+        ),
+        Index("ix_document_reviews_document_id", "document_id"),
+        Index("ix_document_reviews_status", "status"),
+        Index("ix_document_reviews_due_date", "due_date"),
+        Index("ix_document_reviews_assigned_reviewer", "assigned_reviewer_user_id"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.controlled_documents.id"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'scheduled'")
+    )
+    assigned_reviewer_user_id: Mapped[str] = mapped_column(Text, nullable=False)
+    due_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    frequency_days_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
+    started_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(Text)
+    general_findings: Mapped[str | None] = mapped_column(Text)
+    operator_feedback_summary: Mapped[str | None] = mapped_column(Text)
+    additional_notes: Mapped[str | None] = mapped_column(Text)
+    reviewer_notes: Mapped[str | None] = mapped_column(Text)
+    revision_at_sign_off: Mapped[str | None] = mapped_column(Text)
+    revision_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    signed_off_by: Mapped[str | None] = mapped_column(Text)
+    signed_off_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    requires_secondary_approval: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    secondary_approver: Mapped[str | None] = mapped_column(Text)
+    secondary_approved_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    document: Mapped[ControlledDocument] = relationship(back_populates="reviews")
+    actions: Mapped[list["DocumentReviewAction"]] = relationship(
+        back_populates="review", cascade="all, delete-orphan"
+    )
+
+
+class DocumentReviewAction(Base):
+    """Required change captured during a review cycle."""
+
+    __tablename__ = "document_review_actions"
+    __table_args__ = (
+        CheckConstraint(_in("status", REVIEW_ACTION_STATUSES), name="status"),
+        CheckConstraint(_text("description", MAX_REVIEW_ACTION_TEXT), name="description"),
+        CheckConstraint(
+            _text("existing_wording", MAX_REVIEW_ACTION_TEXT, optional=True),
+            name="existing_wording",
+        ),
+        CheckConstraint(
+            _text("proposed_change", MAX_REVIEW_ACTION_TEXT, optional=True),
+            name="proposed_change",
+        ),
+        CheckConstraint(
+            _text("reason_for_change", MAX_REVIEW_ACTION_TEXT, optional=True),
+            name="reason_for_change",
+        ),
+        CheckConstraint(
+            _text("resolution_notes", MAX_RESOLUTION_NOTES, optional=True),
+            name="resolution_notes",
+        ),
+        Index("ix_document_review_actions_review_id", "review_id"),
+        Index("ix_document_review_actions_status", "status"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    review_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    existing_wording: Mapped[str | None] = mapped_column(Text)
+    proposed_change: Mapped[str | None] = mapped_column(Text)
+    reason_for_change: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'open'"))
+    resolution_notes: Mapped[str | None] = mapped_column(Text)
+    resolved_by: Mapped[str | None] = mapped_column(Text)
+    resolved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    review: Mapped[DocumentReview] = relationship(back_populates="actions")

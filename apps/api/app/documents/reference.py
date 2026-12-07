@@ -95,3 +95,45 @@ MAX_SCHEDULE_CHANGE_REASON = 1000
 
 # Postgres expression matching ``normalize_document_number_key`` in service.
 DOCUMENT_NUMBER_KEY_SQL = "lower(regexp_replace(btrim(document_number), '\\s+', ' ', 'g'))"
+
+# --- Review lifecycle (DOCCTRL-040) ---
+
+ReviewStatus = Literal[
+    "scheduled",
+    "in_review",
+    "changes_required",
+    "ready_for_signoff",
+    "pending_approval",
+    "completed",
+]
+
+REVIEW_STATUSES: dict[str, str] = {
+    "scheduled": "Scheduled",
+    "in_review": "In Review",
+    "changes_required": "Changes Required",
+    "ready_for_signoff": "Ready for Sign-Off",
+    "pending_approval": "Pending Approval",
+    "completed": "Completed",
+}
+
+OPEN_REVIEW_STATUSES = frozenset(
+    status for status in REVIEW_STATUSES if status != "completed"
+)
+
+ReviewOutcome = Literal["no_change", "changes_completed"]
+
+REVIEW_OUTCOMES: dict[str, str] = {
+    "no_change": "No Change",
+    "changes_completed": "Changes Completed",
+}
+
+ReviewActionStatus = Literal["open", "resolved"]
+
+REVIEW_ACTION_STATUSES: dict[str, str] = {
+    "open": "Open",
+    "resolved": "Resolved",
+}
+
+MAX_REVIEW_NOTES = 5000
+MAX_REVIEW_ACTION_TEXT = 4000
+MAX_RESOLUTION_NOTES = 4000

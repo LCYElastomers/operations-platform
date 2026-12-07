@@ -14,7 +14,12 @@ from app.auth.models import (
     UserRole,
 )
 from app.db.base import Base
-from app.documents.models import ControlledDocument, Department
+from app.documents.models import (
+    ControlledDocument,
+    Department,
+    DocumentReview,
+    DocumentReviewAction,
+)
 from app.ingestion.models import IngestionBatch
 from app.notifications.models import (
     EmailDelivery,
@@ -77,6 +82,8 @@ __all__ = [
     "CostRecordReference",
     "ControlledDocument",
     "Department",
+    "DocumentReview",
+    "DocumentReviewAction",
     "FinishingMeasurement",
     "ImportRun",
     "IncidentRecord",

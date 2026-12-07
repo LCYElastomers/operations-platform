@@ -1,7 +1,7 @@
 """Document Control endpoints (``/documents``).
 
 DOCCTRL-010: foundation reads. DOCCTRL-020: department administration.
-DOCCTRL-030: controlled-document register.
+DOCCTRL-030: controlled-document register. DOCCTRL-040: review lifecycle.
 """
 
 import datetime as dt
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.authorization import UserPrincipal, require_permission
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
-from app.documents import register_service, service
+from app.documents import register_service, review_service, service
 from app.documents.schemas import (
     ActiveFilter,
     ControlledDocumentArchive,
@@ -28,9 +28,20 @@ from app.documents.schemas import (
     DepartmentListOut,
     DepartmentOut,
     DepartmentUpdate,
+    DocumentReviewActionCreate,
+    DocumentReviewActionResolve,
+    DocumentReviewApprove,
+    DocumentReviewCreate,
+    DocumentReviewFeedbackUpdate,
+    DocumentReviewListOut,
+    DocumentReviewOut,
+    DocumentReviewReassign,
+    DocumentReviewSignOff,
+    DocumentReviewVersioned,
     DocumentStatusFilter,
     DocumentTypeListOut,
     ReviewComplianceFilter,
+    ReviewTrackerOut,
     SetupOut,
 )
 
@@ -43,6 +54,15 @@ Creator = Annotated[
 Editor = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_EDIT))]
 Archiver = Annotated[
     UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ARCHIVE))
+]
+ReviewManager = Annotated[
+    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_MANAGE_REVIEWS))
+]
+Reviewer = Annotated[
+    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_REVIEW))
+]
+Approver = Annotated[
+    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_APPROVE))
 ]
 Admin = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ADMIN))]
 
@@ -68,6 +88,8 @@ def _write_error(error: Exception) -> HTTPException:
         return _error(status.HTTP_404_NOT_FOUND, "department_not_found", "No such department.")
     if isinstance(error, register_service.DocumentNotFoundError):
         return _error(status.HTTP_404_NOT_FOUND, "document_not_found", "No such document.")
+    if isinstance(error, review_service.ReviewNotFoundError):
+        return _error(status.HTTP_404_NOT_FOUND, "review_not_found", "No such review.")
     if isinstance(error, register_service.DocumentConflictError):
         return _error(
             status.HTTP_409_CONFLICT,
@@ -75,7 +97,21 @@ def _write_error(error: Exception) -> HTTPException:
             "The document changed since it was loaded; nothing was saved.",
             current=error.current.model_dump(by_alias=True, mode="json"),
         )
-    if isinstance(error, (service.DepartmentRuleError, register_service.DocumentRuleError)):
+    if isinstance(error, review_service.ReviewConflictError):
+        return _error(
+            status.HTTP_409_CONFLICT,
+            "edit_conflict",
+            "The review changed since it was loaded; nothing was saved.",
+            current=error.current.model_dump(by_alias=True, mode="json"),
+        )
+    if isinstance(
+        error,
+        (
+            service.DepartmentRuleError,
+            register_service.DocumentRuleError,
+            review_service.ReviewRuleError,
+        ),
+    ):
         return _error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             error.error,
@@ -311,5 +347,162 @@ def restore_controlled_document(
         register_service.DocumentConflictError,
         SQLAlchemyError,
     ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+def _review_write_errors() -> tuple[type[BaseException], ...]:
+    return (
+        register_service.DocumentNotFoundError,
+        review_service.ReviewNotFoundError,
+        review_service.ReviewRuleError,
+        review_service.ReviewConflictError,
+        SQLAlchemyError,
+    )
+
+
+@router.get("/reviews/tracker", response_model=ReviewTrackerOut)
+def get_review_tracker(_viewer: Viewer, db: Db) -> ReviewTrackerOut:
+    return review_service.list_tracker(db)
+
+
+@router.get(
+    "/controlled-documents/{document_id}/reviews",
+    response_model=DocumentReviewListOut,
+)
+def list_document_reviews(
+    _viewer: Viewer, db: Db, document_id: int
+) -> DocumentReviewListOut:
+    try:
+        return review_service.list_document_reviews(db, document_id)
+    except register_service.DocumentNotFoundError as error:
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/controlled-documents/{document_id}/reviews",
+    response_model=DocumentReviewOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_document_review(
+    manager: ReviewManager, db: Db, document_id: int, body: DocumentReviewCreate
+) -> DocumentReviewOut:
+    try:
+        return _commit(
+            db, review_service.create_review(db, document_id, body, _actor(manager))
+        )
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.get("/reviews/{review_id}", response_model=DocumentReviewOut)
+def get_document_review(_viewer: Viewer, db: Db, review_id: int) -> DocumentReviewOut:
+    try:
+        return review_service.get_review(db, review_id)
+    except review_service.ReviewNotFoundError as error:
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/start", response_model=DocumentReviewOut)
+def start_document_review(
+    reviewer: Reviewer, db: Db, review_id: int, body: DocumentReviewVersioned
+) -> DocumentReviewOut:
+    try:
+        return _commit(db, review_service.start_review(db, review_id, body, _actor(reviewer)))
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.patch("/reviews/{review_id}/feedback", response_model=DocumentReviewOut)
+def update_document_review_feedback(
+    reviewer: Reviewer, db: Db, review_id: int, body: DocumentReviewFeedbackUpdate
+) -> DocumentReviewOut:
+    try:
+        return _commit(
+            db, review_service.update_feedback(db, review_id, body, _actor(reviewer))
+        )
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/actions", response_model=DocumentReviewOut)
+def add_document_review_action(
+    reviewer: Reviewer, db: Db, review_id: int, body: DocumentReviewActionCreate
+) -> DocumentReviewOut:
+    try:
+        return _commit(db, review_service.add_action(db, review_id, body, _actor(reviewer)))
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/reviews/{review_id}/actions/{action_id}/resolve",
+    response_model=DocumentReviewOut,
+)
+def resolve_document_review_action(
+    reviewer: Reviewer,
+    db: Db,
+    review_id: int,
+    action_id: int,
+    body: DocumentReviewActionResolve,
+) -> DocumentReviewOut:
+    try:
+        return _commit(
+            db,
+            review_service.resolve_action(
+                db, review_id, action_id, body, _actor(reviewer)
+            ),
+        )
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/prepare-signoff", response_model=DocumentReviewOut)
+def prepare_document_review_signoff(
+    reviewer: Reviewer, db: Db, review_id: int, body: DocumentReviewVersioned
+) -> DocumentReviewOut:
+    try:
+        return _commit(
+            db, review_service.prepare_signoff(db, review_id, body, _actor(reviewer))
+        )
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/sign-off", response_model=DocumentReviewOut)
+def sign_off_document_review(
+    reviewer: Reviewer, db: Db, review_id: int, body: DocumentReviewSignOff
+) -> DocumentReviewOut:
+    try:
+        return _commit(db, review_service.sign_off(db, review_id, body, _actor(reviewer)))
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/approve", response_model=DocumentReviewOut)
+def approve_document_review(
+    approver: Approver, db: Db, review_id: int, body: DocumentReviewApprove
+) -> DocumentReviewOut:
+    try:
+        return _commit(db, review_service.approve(db, review_id, body, _actor(approver)))
+    except _review_write_errors() as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/reassign", response_model=DocumentReviewOut)
+def reassign_document_review(
+    manager: ReviewManager, db: Db, review_id: int, body: DocumentReviewReassign
+) -> DocumentReviewOut:
+    try:
+        return _commit(db, review_service.reassign(db, review_id, body, _actor(manager)))
+    except _review_write_errors() as error:
         db.rollback()
         raise _write_error(error) from error

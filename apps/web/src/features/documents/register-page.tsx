@@ -43,6 +43,7 @@ type Draft = {
   sharepointUrl: string;
   status: string;
   scheduleChangeReason: string;
+  requiresSecondaryApproval: boolean;
 };
 
 const EMPTY_DRAFT: Draft = {
@@ -58,6 +59,7 @@ const EMPTY_DRAFT: Draft = {
   sharepointUrl: "",
   status: "active",
   scheduleChangeReason: "",
+  requiresSecondaryApproval: false,
 };
 
 function fieldError(error: unknown, field: string): string | null {
@@ -101,6 +103,7 @@ function toDraft(row: ControlledDocument): Draft {
     sharepointUrl: row.sharepointUrl ?? "",
     status: row.status === "archived" ? "active" : row.status,
     scheduleChangeReason: "",
+    requiresSecondaryApproval: row.requiresSecondaryApproval,
   };
 }
 
@@ -501,6 +504,7 @@ export function DocumentsRegisterPage({
               documentOwner: form.documentOwner,
               sharepointUrl: form.sharepointUrl || null,
               status: form.status,
+              requiresSecondaryApproval: form.requiresSecondaryApproval,
             })
           }
         />
@@ -547,6 +551,7 @@ export function DocumentsRegisterPage({
                   sharepointUrl: form.sharepointUrl || null,
                   status: form.status,
                   scheduleChangeReason: form.scheduleChangeReason || null,
+                  requiresSecondaryApproval: form.requiresSecondaryApproval,
                 },
               })
             }
@@ -747,6 +752,21 @@ function DocumentForm({
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
+      </label>
+      <label className="flex cursor-pointer items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={form.requiresSecondaryApproval}
+          onChange={(e) => setForm({ ...form, requiresSecondaryApproval: e.target.checked })}
+        />
+        <span>
+          <span className="font-medium">Requires secondary approval</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            When enabled, completed reviews need a second approver before advancing the document
+            schedule.
+          </span>
+        </span>
       </label>
       {error != null &&
         !fieldError(error, "documentNumber") &&
