@@ -25,6 +25,7 @@ P = Permission
 VERSIONS = Path(__file__).parents[1] / "alembic" / "versions"
 MIGRATION = next(VERSIONS.glob("*-0013_users_roles_permissions.py"))
 PSM_MIGRATION = next(VERSIONS.glob("*-0015_process_safety_management.py"))
+DOCUMENTS_MIGRATION = next(VERSIONS.glob("*-0021_document_control_foundation.py"))
 COST_RECORDS = "/api/v1/quality/cost/records"
 
 
@@ -50,6 +51,8 @@ def test_standard_roles_are_the_specified_set() -> None:
         "SAFETY_ADMIN",
         "SAFETY_USER",
         "PSM_ADMIN",
+        "DOCUMENT_CONTROL_ADMIN",
+        "DOCUMENT_CONTROL_USER",
         "CONTRIBUTOR",
         "VIEWER",
     ]
@@ -77,6 +80,9 @@ def test_module_roles_stay_in_their_module() -> None:
     quality = {p.value.split(".")[0] for p in ROLES["QUALITY_ADMIN"].permissions}
     safety = {p.value.split(".")[0] for p in ROLES["SAFETY_ADMIN"].permissions}
     psm = {p.value.split(".")[0] for p in ROLES["PSM_ADMIN"].permissions}
+    document_control = {
+        p.value.split(".")[0] for p in ROLES["DOCUMENT_CONTROL_ADMIN"].permissions
+    }
     assert not quality & {
         "safety",
         "safetyRecord",
@@ -85,9 +91,29 @@ def test_module_roles_stay_in_their_module() -> None:
         "safetyDashboard",
         "psm",
         "notifications",
+        "documentControl",
     }
-    assert not safety & {"quality", "qualityCost", "car", "qualityDashboard"}
+    assert not safety & {"quality", "qualityCost", "car", "qualityDashboard", "documentControl"}
     assert psm == {"app", "psm", "notifications"}
+    assert document_control == {"app", "documentControl"}
+
+
+def test_document_control_user_cannot_approve_admin_archive_or_import() -> None:
+    granted = ROLES["DOCUMENT_CONTROL_USER"].permissions
+    assert {
+        P.DOCUMENT_CONTROL_VIEW,
+        P.DOCUMENT_CONTROL_CREATE,
+        P.DOCUMENT_CONTROL_EDIT,
+        P.DOCUMENT_CONTROL_MANAGE_REVIEWS,
+        P.DOCUMENT_CONTROL_REVIEW,
+        P.DOCUMENT_CONTROL_EXPORT,
+    } <= granted
+    assert not granted & {
+        P.DOCUMENT_CONTROL_APPROVE,
+        P.DOCUMENT_CONTROL_ADMIN,
+        P.DOCUMENT_CONTROL_ARCHIVE,
+        P.DOCUMENT_CONTROL_IMPORT,
+    }
 
 
 def test_quality_user_cannot_approve_or_close_cars() -> None:
@@ -110,20 +136,35 @@ def test_contributor_has_no_module_access() -> None:
 
 
 def test_migration_seed_matches_the_catalog_and_roles() -> None:
-    """0013 seeds the catalog and roles; 0015 adds ``psm.*``; 0018 adds ``notifications.*``."""
+    """0013 seeds the catalog and roles; 0015 adds ``psm.*``; 0018 adds ``notifications.*``;
+    0021 adds ``documentControl.*``."""
     notifications_migration = next(VERSIONS.glob("*-0018_notifications_email_platform.py"))
-    migration, psm, notifications = (
+    migration, psm, notifications, documents = (
         _migration(),
         _migration(PSM_MIGRATION),
         _migration(notifications_migration),
+        _migration(DOCUMENTS_MIGRATION),
     )
-    seeded = (*migration.PERMISSIONS, *psm.PERMISSIONS, *notifications.PERMISSIONS)
+    seeded = (
+        *migration.PERMISSIONS,
+        *psm.PERMISSIONS,
+        *notifications.PERMISSIONS,
+        *documents.PERMISSIONS,
+    )
     assert set(seeded) == {p.value for p in Permission}
     assert len(seeded) == len(set(seeded))
-    assert set(migration.MODULE_LABELS) | {"psm"} | set(notifications.MODULE_LABELS) == {
-        p.value.split(".")[0] for p in Permission
-    }
-    roles = [*migration.ROLES, psm.NEW_ROLE]
+    assert (
+        set(migration.MODULE_LABELS)
+        | {"psm"}
+        | set(notifications.MODULE_LABELS)
+        | set(documents.MODULE_LABELS)
+        == {p.value.split(".")[0] for p in Permission}
+    )
+    roles = [
+        *migration.ROLES,
+        psm.NEW_ROLE,
+        *((code, name, description) for code, name, description, _ in documents.NEW_ROLES),
+    ]
     assert {code for code, _, _ in roles} == set(ROLES)
     grants = {code: set(codes) for code, codes in migration.ROLE_PERMISSIONS.items()}
     for code, codes in psm.ROLE_GRANTS.items():
@@ -131,17 +172,22 @@ def test_migration_seed_matches_the_catalog_and_roles() -> None:
     grants[psm.NEW_ROLE[0]] = set(psm.NEW_ROLE_PERMISSIONS)
     for code, codes in notifications.ROLE_GRANTS.items():
         grants[code] |= set(codes)
+    for code, codes in documents.ROLE_GRANTS.items():
+        grants[code] |= set(codes)
+    for code, _, _, permissions in documents.NEW_ROLES:
+        grants[code] = set(permissions)
     for code, name, description in roles:
         assert (name, description) == (ROLES[code].name, ROLES[code].description)
         assert grants[code] == {p.value for p in ROLES[code].permissions}, code
 
 
 def test_migration_creates_no_user_accounts() -> None:
-    for path in (MIGRATION, PSM_MIGRATION):
+    for path in (MIGRATION, PSM_MIGRATION, DOCUMENTS_MIGRATION):
         source = path.read_text(encoding="utf-8").lower()
         assert "bulk_insert(users" not in source.replace(" ", "")
         assert "insert into core.users" not in source
         assert "user_roles (" not in source
+        assert "insert into core.user_roles" not in source
 
 
 # Principal ---------------------------------------------------------------------------

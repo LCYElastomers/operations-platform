@@ -262,6 +262,8 @@ by a DBA, not by the application:
 | `mechanical_integrity` | Reserved                                         |
 | `safety`               | Safety module tables                             |
 | `environmental`        | Reserved                                         |
+| `notifications`        | Shared email / notifications platform            |
+| `documents`            | Document Control (department catalog; register later) |
 
 Alembic stores its revision in `core.alembic_version` (configured in
 `alembic/env.py` from `app/db/base.py`), not in `public.alembic_version`.
@@ -275,6 +277,8 @@ Privileges the migrating role (`operations_api`) needs:
   first upgrade).
 - `USAGE, CREATE` on `quality`.
 - `USAGE, CREATE` on `safety`.
+- `USAGE, CREATE` on `notifications`.
+- `USAGE, CREATE` on `documents`.
 - No `CREATE` on `public` and no `CREATE` on the database.
 
 ```sql

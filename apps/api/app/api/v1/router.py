@@ -4,11 +4,12 @@ from app.api.v1 import health
 from app.assignments import router as assignments
 from app.auth import admin_router
 from app.auth import router as auth
+from app.documents import router as documents
+from app.notifications import router as notifications
 from app.quality.car import router as quality_cars
 from app.quality.cost import router as quality_cost
 from app.quality.moisture import ingestion_router as moisture_ingestion
 from app.quality.moisture import router as moisture
-from app.notifications import router as notifications
 from app.reports import router as reports
 from app.safety import router as safety
 from app.safety.observations import router as safety_observations
@@ -24,6 +25,7 @@ api_router.include_router(admin_router.router)
 api_router.include_router(notifications.router)
 api_router.include_router(admin_router.directory_router)
 api_router.include_router(assignments.router)
+api_router.include_router(documents.router)
 api_router.include_router(moisture.router)
 api_router.include_router(moisture_ingestion.router)
 api_router.include_router(quality_cost.router)

@@ -2,10 +2,11 @@
 
 Migration 0013 seeds these into ``core.roles`` and ``core.role_permissions``
 (with its own frozen copy; 0015 adds the ``psm.*`` permissions and PSM_ADMIN;
-a test keeps the migrations and this module equal). After that the
-database is authoritative: administrators may change a role's permissions,
-but standard roles cannot be deleted. ADMIN is the only standard role holding
-``users.manage`` and ``roles.manage``.
+0018 adds ``notifications.*``; 0021 adds ``documentControl.*`` and the
+Document Control roles; a test keeps the migrations and this module equal).
+After that the database is authoritative: administrators may change a role's
+permissions, but standard roles cannot be deleted. ADMIN is the only standard
+role holding ``users.manage`` and ``roles.manage``.
 """
 
 from dataclasses import dataclass
@@ -120,6 +121,18 @@ SAFETY_USER = (
 # Runs the whole PSM workflow, including for action owners who have no account.
 PSM_ADMIN = {P.APP_VIEW} | _group("psm") | _NOTIFICATIONS_VIEW
 
+DOCUMENT_CONTROL_ADMIN = {P.APP_VIEW} | _group("documentControl")
+
+DOCUMENT_CONTROL_USER = {
+    P.APP_VIEW,
+    P.DOCUMENT_CONTROL_VIEW,
+    P.DOCUMENT_CONTROL_CREATE,
+    P.DOCUMENT_CONTROL_EDIT,
+    P.DOCUMENT_CONTROL_MANAGE_REVIEWS,
+    P.DOCUMENT_CONTROL_REVIEW,
+    P.DOCUMENT_CONTROL_EXPORT,
+}
+
 CONTRIBUTOR = {P.APP_VIEW} | _ASSIGNMENTS_OWN | _ATTACHMENTS_USER | _COMMENTS_USER
 
 VIEWER = {
@@ -185,6 +198,21 @@ STANDARD_ROLES: tuple[RoleDefinition, ...] = (
         "scenarios, dispositions, actions, closure verification, reference data, imports and "
         "exports. No other Safety, Quality, user or role administration.",
         frozenset(PSM_ADMIN),
+    ),
+    RoleDefinition(
+        "DOCUMENT_CONTROL_ADMIN",
+        "Document Control Admin",
+        "Administers Document Control: department catalog, controlled documents, reviews, "
+        "approvals, imports and exports. No user, role, Quality or Safety administration.",
+        frozenset(DOCUMENT_CONTROL_ADMIN),
+    ),
+    RoleDefinition(
+        "DOCUMENT_CONTROL_USER",
+        "Document Control User",
+        "Views Document Control, creates and edits documents, manages and performs reviews, "
+        "and exports. Does not administer departments, approve as secondary approver, archive "
+        "or import.",
+        frozenset(DOCUMENT_CONTROL_USER),
     ),
     RoleDefinition(
         "CONTRIBUTOR",

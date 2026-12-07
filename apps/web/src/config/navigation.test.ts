@@ -23,6 +23,10 @@ const requiredRoutes = [
   "/safety/psm/audits",
   "/safety/psm/reports",
   "/safety/psm/settings",
+  "/documents",
+  "/documents/register",
+  "/documents/reviews",
+  "/documents/reports",
   "/environmental",
   "/procurement",
   "/sales",
@@ -171,6 +175,24 @@ describe("navigation config", () => {
 
   it("keeps Safety a top-level module alongside Quality", () => {
     expect(moduleItems.map((item) => item.id)).toContain("safety");
+  });
+
+  it("keeps Document Control as a top-level module with foundation routes", () => {
+    const ids = moduleItems.map((item) => item.id);
+    expect(ids).toContain("document-control");
+    const documents = moduleItems.find((item) => item.id === "document-control");
+    expect(documents?.children?.map((child) => [child.label, child.href])).toEqual([
+      ["Overview", "/documents"],
+      ["Document Register", "/documents/register"],
+      ["Reviews", "/documents/reviews"],
+      ["Reports", "/documents/reports"],
+    ]);
+    for (const child of documents?.children ?? []) {
+      expect(child.requires?.all).toContain("documentControl.view");
+    }
+    expect(
+      documents?.children?.find((child) => child.id === "document-control-reports")?.requires?.all,
+    ).toContain("documentControl.export");
   });
 
   it("keeps Quality and Mechanical Integrity as top-level modules", () => {

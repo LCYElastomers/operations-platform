@@ -45,7 +45,10 @@ def test_ingestion_batches_is_created_in_core(upgrade_sql: str) -> None:
 def test_no_objects_are_created_in_public(upgrade_sql: str) -> None:
     created = re.findall(r"CREATE (?:TABLE|INDEX \S+ ON) (\S+)", upgrade_sql)
     assert created
-    assert all(name.split(".")[0] in {"core", "quality", "safety"} for name in created), created
+    assert all(
+        name.split(".")[0] in {"core", "quality", "safety", "notifications", "documents"}
+        for name in created
+    ), created
     assert "public." not in upgrade_sql
 
 
@@ -460,4 +463,29 @@ def test_ounces_quantity_unit_migration_adds_only_ounces_code() -> None:
     assert "'quantity_unit', 'ounces', 'Ounces'" in source
     assert "ON CONFLICT (taxonomy, code) DO NOTHING" in source
     assert "incident_lopc_details" not in source
+
+
+def test_document_control_foundation_migration_from_source() -> None:
+    """Assert 0021 from source (offline head SQL may stop before this revision)."""
+    path = next(
+        (Path(__file__).resolve().parents[1] / "alembic" / "versions").glob(
+            "*-0021_document_control_foundation.py"
+        )
+    )
+    source = path.read_text(encoding="utf-8")
+    assert 'revision: str = "0021"' in source
+    assert 'down_revision: str | Sequence[str] | None = "0020"' in source
+    assert "CREATE SCHEMA {DOCUMENTS}" in source
+    assert 'DOCUMENTS = "documents"' in source
+    assert "departments" in source and "schema=DOCUMENTS" in source
+    for code in ("PROD", "QUAL", "MAINT", "ENV", "LAB", "SAFE", "ENG", "IT"):
+        assert f'"{code}"' in source
+    assert "ON CONFLICT (code) DO NOTHING" in source
+    assert "documentControl.view" in source
+    assert "DOCUMENT_CONTROL_ADMIN" in source
+    assert "DOCUMENT_CONTROL_USER" in source
+    assert "INSERT INTO core.user_roles" not in source
+    assert "controlled_documents" not in source
+    assert "document_reviews" not in source
+    assert "Cannot downgrade: users hold a Document Control role" in source
 

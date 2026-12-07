@@ -10,6 +10,7 @@ import {
   FilePlus2,
   FileSearch,
   FileSpreadsheet,
+  FileText,
   FlaskConical,
   Gauge,
   Grid2x2,
@@ -329,6 +330,57 @@ export const navigation: NavSection[] = [
                 description: "Departments, process nodes, email notifications and the PHA workbook import.",
               },
             ],
+          },
+        ],
+      },
+      {
+        id: "document-control",
+        label: "Document Control",
+        icon: FileText,
+        status: "in-development",
+        description:
+          "Centralized controlled documents, department ownership, periodic reviews and compliance reporting.",
+        children: [
+          {
+            id: "document-control-overview",
+            label: "Overview",
+            href: "/documents",
+            exact: true,
+            icon: LayoutDashboard,
+            status: "in-development",
+            requires: { all: ["documentControl.view"] },
+            description:
+              "Purpose of Document Control, foundation status and links into register, reviews and reports as they become available.",
+          },
+          {
+            id: "document-control-register",
+            label: "Document Register",
+            href: "/documents/register",
+            icon: ClipboardList,
+            status: "in-development",
+            requires: { all: ["documentControl.view"] },
+            description:
+              "The catalog of controlled documents. Document records are not available yet.",
+          },
+          {
+            id: "document-control-reviews",
+            label: "Reviews",
+            href: "/documents/reviews",
+            icon: ClipboardCheck,
+            status: "in-development",
+            requires: { all: ["documentControl.view"] },
+            description:
+              "Scheduled and in-progress controlled-document reviews. Review workflows are not available yet.",
+          },
+          {
+            id: "document-control-reports",
+            label: "Reports",
+            href: "/documents/reports",
+            icon: FileSpreadsheet,
+            status: "in-development",
+            requires: { all: ["documentControl.view", "documentControl.export"] },
+            description:
+              "Exports and compliance reports for Document Control. No reports are configured yet.",
           },
         ],
       },

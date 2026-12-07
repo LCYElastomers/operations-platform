@@ -55,7 +55,27 @@ describe("navigation by permission", () => {
     expect(visible).not.toContain("/quality/cars/new");
     expect(visible).not.toContain("/quality/cost/register");
     expect(visible.some((href) => href.startsWith("/safety"))).toBe(false);
+    expect(visible.some((href) => href.startsWith("/documents"))).toBe(false);
     expect(visible.some((href) => href.startsWith("/admin"))).toBe(false);
+  });
+
+  it("shows Document Control only with documentControl.view", () => {
+    const without = hrefs(filterNavigation(navigation, granted("app.view")));
+    expect(without.some((href) => href.startsWith("/documents"))).toBe(false);
+    const withView = hrefs(
+      filterNavigation(navigation, granted("app.view", "documentControl.view")),
+    );
+    expect(withView).toContain("/documents");
+    expect(withView).toContain("/documents/register");
+    expect(withView).toContain("/documents/reviews");
+    expect(withView).not.toContain("/documents/reports");
+    const withExport = hrefs(
+      filterNavigation(
+        navigation,
+        granted("app.view", "documentControl.view", "documentControl.export"),
+      ),
+    );
+    expect(withExport).toContain("/documents/reports");
   });
 
   it("drops a group with nothing left in it", () => {

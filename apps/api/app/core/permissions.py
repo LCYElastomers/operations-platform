@@ -6,7 +6,8 @@ implied by a name, so ``qualityCost.edit`` does not include ``qualityCost.view``
 unless a role grants both.
 
 Persistent copies live in ``core.permissions`` (seeded by migration 0013;
-Process Safety Management's ``psm.*`` by 0015); a test keeps them in step.
+Process Safety Management's ``psm.*`` by 0015; notifications by 0018;
+Document Control's ``documentControl.*`` by 0021); a test keeps them in step.
 Groups for features not built yet (attachments, comments, Safety actions and
 investigations) are defined so roles can hold them
 when the features arrive; no endpoint uses them today.
@@ -150,6 +151,17 @@ class Permission(StrEnum):
     PSM_ADMIN = "psm.admin"
     PSM_IMPORT = "psm.import"
     PSM_EXPORT = "psm.export"
+
+    DOCUMENT_CONTROL_VIEW = "documentControl.view"
+    DOCUMENT_CONTROL_CREATE = "documentControl.create"
+    DOCUMENT_CONTROL_EDIT = "documentControl.edit"
+    DOCUMENT_CONTROL_ARCHIVE = "documentControl.archive"
+    DOCUMENT_CONTROL_MANAGE_REVIEWS = "documentControl.manageReviews"
+    DOCUMENT_CONTROL_REVIEW = "documentControl.review"
+    DOCUMENT_CONTROL_APPROVE = "documentControl.approve"
+    DOCUMENT_CONTROL_EXPORT = "documentControl.export"
+    DOCUMENT_CONTROL_ADMIN = "documentControl.admin"
+    DOCUMENT_CONTROL_IMPORT = "documentControl.import"
 
     QUALITY_DASHBOARD_VIEW = "qualityDashboard.view"
     SAFETY_DASHBOARD_VIEW = "safetyDashboard.view"
