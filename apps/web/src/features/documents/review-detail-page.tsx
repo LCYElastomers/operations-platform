@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardCheck, ExternalLink } from "lucide-react";
+import { ClipboardCheck, Download, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import {
   addReviewAction,
   approveReview,
+  downloadReviewPdf,
   fetchDocumentReviews,
   fetchReview,
   prepareSignOff,
@@ -127,7 +128,9 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const canReview = has("documentControl.review") || has("documentControl.manageReviews");
   const canApprove = has("documentControl.approve");
   const canManageReviews = has("documentControl.manageReviews");
+  const canExport = has("documentControl.view") && has("documentControl.export");
   const queryClient = useQueryClient();
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
 
   const changesRef = useRef<HTMLElement>(null);
   const signoffRef = useRef<HTMLElement>(null);
@@ -187,7 +190,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         queryKey: ["documents", "reviews", "by-document", review.documentId],
       });
     }
-  }, [queryClient, reviewId, review?.documentId]);
+  }, [queryClient, reviewId, review]);
 
   const onMutationSuccess = (message: string) => {
     toast("success", message);
@@ -353,6 +356,34 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         cell: ({ row }) => row.original.outcomeLabel ?? "—",
       },
       {
+        id: "exports",
+        header: "Exports",
+        enableSorting: false,
+        cell: ({ row }) => {
+          if (!canExport || row.original.status !== "completed") {
+            return <span className="text-xs text-muted-foreground">—</span>;
+          }
+          return (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={pdfBusy !== null}
+              onClick={() => {
+                const id = row.original.id;
+                setPdfBusy(`history-${id}`);
+                void downloadReviewPdf(id, "packet")
+                  .then((name) => toast("success", "Complete Packet ready", name))
+                  .catch((error) => toast("error", describeError(error)))
+                  .finally(() => setPdfBusy(null));
+              }}
+            >
+              <Download className="size-3.5" />
+              {pdfBusy === `history-${row.original.id}` ? "Preparing…" : "Packet"}
+            </Button>
+          );
+        },
+      },
+      {
         id: "link",
         header: "",
         enableSorting: false,
@@ -369,7 +400,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           ),
       },
     ],
-    [reviewId],
+    [canExport, pdfBusy, reviewId],
   );
 
   if (reviewQuery.isPending) {
@@ -413,6 +444,33 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             <Link href="/documents/reviews" className={cn(buttonVariants({ variant: "outline" }))}>
               Back to tracker
             </Link>
+            {canExport ? (
+              <>
+                {(
+                  [
+                    ["review-sheet", "Review Sheet"],
+                    ["change-form", "Change Form"],
+                    ["packet", "Complete Packet"],
+                  ] as const
+                ).map(([type, label]) => (
+                  <Button
+                    key={type}
+                    variant="outline"
+                    disabled={pdfBusy !== null}
+                    onClick={() => {
+                      setPdfBusy(type);
+                      void downloadReviewPdf(reviewId, type)
+                        .then((name) => toast("success", `${label} ready`, name))
+                        .catch((error) => toast("error", describeError(error)))
+                        .finally(() => setPdfBusy(null));
+                    }}
+                  >
+                    <Download className="size-3.5" />
+                    {pdfBusy === type ? "Preparing…" : label}
+                  </Button>
+                ))}
+              </>
+            ) : null}
             {canManageReviews && !isCompleted ? (
               <Button variant="outline" onClick={() => setReassignOpen(true)}>
                 Reassign reviewer

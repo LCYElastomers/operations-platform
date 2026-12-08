@@ -4,20 +4,30 @@ DOCCTRL-010: foundation reads. DOCCTRL-020: department administration.
 DOCCTRL-030: controlled-document register. DOCCTRL-040: review lifecycle.
 DOCCTRL-040A: eligible reviewer directory for assignment.
 DOCCTRL-050: compliance dashboard.
+DOCCTRL-060: review PDF packets and management reports.
 """
 
 import datetime as dt
-from collections.abc import Iterator
+import logging
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.core.authorization import UserPrincipal, require_permission
+from app.core.authorization import UserPrincipal, ensure, require_permission
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
-from app.documents import dashboard_service, register_service, review_service, service
+from app.documents import (
+    dashboard_service,
+    register_service,
+    review_export,
+    review_service,
+    service,
+)
+from app.documents.review_pdf import REVIEW_PDF_TYPES
 from app.documents.schemas import (
     ActiveFilter,
     ComplianceDashboardOut,
@@ -49,12 +59,12 @@ from app.documents.schemas import (
     SetupOut,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 Viewer = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_VIEW))]
-Creator = Annotated[
-    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_CREATE))
-]
+Creator = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_CREATE))]
 Editor = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_EDIT))]
 Archiver = Annotated[
     UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ARCHIVE))
@@ -62,13 +72,12 @@ Archiver = Annotated[
 ReviewManager = Annotated[
     UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_MANAGE_REVIEWS))
 ]
-Reviewer = Annotated[
-    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_REVIEW))
-]
+Reviewer = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_REVIEW))]
 Approver = Annotated[
     UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_APPROVE))
 ]
 Admin = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ADMIN))]
+Exporter = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_EXPORT))]
 
 
 def _database_unavailable() -> HTTPException:
@@ -137,7 +146,18 @@ def get_db() -> Iterator[Session]:
         db.close()
 
 
+def review_export_sessions() -> Callable[[], AbstractContextManager[Session]]:
+    """Session factory for review-PDF audit writes (overridable in tests)."""
+    try:
+        return get_sessionmaker()
+    except DatabaseNotConfiguredError:
+        raise _database_unavailable() from None
+
+
 Db = Annotated[Session, Depends(get_db)]
+ReviewExportSessions = Annotated[
+    Callable[[], AbstractContextManager[Session]], Depends(review_export_sessions)
+]
 
 
 def _actor(principal: UserPrincipal) -> service.Actor:
@@ -164,9 +184,7 @@ def get_compliance_dashboard(
     review_status: Annotated[ReviewComplianceFilter, Query(alias="reviewStatus")] = "all",
     awaiting_approval: Annotated[bool, Query(alias="awaitingApproval")] = False,
     due_month: Annotated[str | None, Query(alias="dueMonth", max_length=7)] = None,
-    completed_month: Annotated[
-        str | None, Query(alias="completedMonth", max_length=7)
-    ] = None,
+    completed_month: Annotated[str | None, Query(alias="completedMonth", max_length=7)] = None,
 ) -> ComplianceDashboardOut:
     """Active-document compliance KPIs, charts, and actionable review list."""
     return dashboard_service.build_compliance_dashboard(
@@ -212,9 +230,7 @@ def list_departments(
             "permission_denied",
             "Listing inactive departments requires Document Control administration.",
         )
-    return service.list_departments(
-        db, include_inactive=include_inactive, active=active, q=q
-    )
+    return service.list_departments(db, include_inactive=include_inactive, active=active, q=q)
 
 
 @router.post(
@@ -284,9 +300,7 @@ def list_controlled_documents(
 
 
 @router.get("/controlled-documents/{document_id}", response_model=ControlledDocumentOut)
-def get_controlled_document(
-    _viewer: Viewer, db: Db, document_id: int
-) -> ControlledDocumentOut:
+def get_controlled_document(_viewer: Viewer, db: Db, document_id: int) -> ControlledDocumentOut:
     try:
         return register_service.get_controlled_document(db, document_id)
     except register_service.DocumentNotFoundError as error:
@@ -302,9 +316,7 @@ def create_controlled_document(
     creator: Creator, db: Db, body: ControlledDocumentCreate
 ) -> ControlledDocumentOut:
     try:
-        return _commit(
-            db, register_service.create_controlled_document(db, body, _actor(creator))
-        )
+        return _commit(db, register_service.create_controlled_document(db, body, _actor(creator)))
     except (register_service.DocumentRuleError, SQLAlchemyError) as error:
         db.rollback()
         raise _write_error(error) from error
@@ -320,9 +332,7 @@ def update_controlled_document(
     try:
         return _commit(
             db,
-            register_service.update_controlled_document(
-                db, document_id, body, _actor(editor)
-            ),
+            register_service.update_controlled_document(db, document_id, body, _actor(editor)),
         )
     except (
         register_service.DocumentNotFoundError,
@@ -344,9 +354,7 @@ def archive_controlled_document(
     try:
         return _commit(
             db,
-            register_service.archive_controlled_document(
-                db, document_id, body, _actor(archiver)
-            ),
+            register_service.archive_controlled_document(db, document_id, body, _actor(archiver)),
         )
     except (
         register_service.DocumentNotFoundError,
@@ -368,9 +376,7 @@ def restore_controlled_document(
     try:
         return _commit(
             db,
-            register_service.restore_controlled_document(
-                db, document_id, body, _actor(archiver)
-            ),
+            register_service.restore_controlled_document(db, document_id, body, _actor(archiver)),
         )
     except (
         register_service.DocumentNotFoundError,
@@ -411,9 +417,7 @@ def list_eligible_reviewers(
     "/controlled-documents/{document_id}/reviews",
     response_model=DocumentReviewListOut,
 )
-def list_document_reviews(
-    _viewer: Viewer, db: Db, document_id: int
-) -> DocumentReviewListOut:
+def list_document_reviews(_viewer: Viewer, db: Db, document_id: int) -> DocumentReviewListOut:
     try:
         return review_service.list_document_reviews(db, document_id)
     except register_service.DocumentNotFoundError as error:
@@ -429,9 +433,7 @@ def create_document_review(
     manager: ReviewManager, db: Db, document_id: int, body: DocumentReviewCreate
 ) -> DocumentReviewOut:
     try:
-        return _commit(
-            db, review_service.create_review(db, document_id, body, _actor(manager))
-        )
+        return _commit(db, review_service.create_review(db, document_id, body, _actor(manager)))
     except _review_write_errors() as error:
         db.rollback()
         raise _write_error(error) from error
@@ -443,6 +445,65 @@ def get_document_review(_viewer: Viewer, db: Db, review_id: int) -> DocumentRevi
         return review_service.get_review(db, review_id)
     except review_service.ReviewNotFoundError as error:
         raise _write_error(error) from error
+
+
+@router.get(
+    "/reviews/{review_id}/pdf",
+    responses={
+        200: {"content": {"application/pdf": {}}},
+        403: {"description": "Missing documentControl.export"},
+        404: {"description": "No such review"},
+        422: {"description": "Invalid export type"},
+    },
+)
+def download_review_pdf(
+    exporter: Exporter,
+    db: Db,
+    sessions: ReviewExportSessions,
+    review_id: int,
+    type: Annotated[str, Query(alias="type")] = "review-sheet",
+) -> Response:
+    """Review sheet, change form, or complete packet PDF for one review cycle."""
+    ensure(exporter, Permission.DOCUMENT_CONTROL_VIEW, Permission.DOCUMENT_CONTROL_EXPORT)
+    pdf_type = type.strip().lower()
+    if pdf_type not in REVIEW_PDF_TYPES:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_pdf_type",
+            "Export type must be review-sheet, change-form, or packet.",
+        )
+    try:
+        # Render first; audit in a dedicated session so a failed audit cannot imply success.
+        result = review_export.render_review_pdf_export(db, review_id, pdf_type, exporter)  # type: ignore[arg-type]
+        with sessions() as audit_db:
+            review_export.audit_review_pdf_export(
+                audit_db,
+                review_id=review_id,
+                pdf_type=pdf_type,  # type: ignore[arg-type]
+                principal=exporter,
+                result=result,
+            )
+            audit_db.commit()
+        logger.info(
+            "event=report_export result=ok report=document-review-%s format=pdf user=%s review=%s",
+            pdf_type,
+            exporter.user_id,
+            review_id,
+        )
+    except review_service.ReviewNotFoundError as error:
+        raise _write_error(error) from error
+    except SQLAlchemyError:
+        logger.exception("event=report_export result=error report=document-review-%s", pdf_type)
+        raise _database_unavailable() from None
+    return Response(
+        content=result.body,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{result.filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/reviews/{review_id}/start", response_model=DocumentReviewOut)
@@ -461,9 +522,7 @@ def update_document_review_feedback(
     reviewer: Reviewer, db: Db, review_id: int, body: DocumentReviewFeedbackUpdate
 ) -> DocumentReviewOut:
     try:
-        return _commit(
-            db, review_service.update_feedback(db, review_id, body, _actor(reviewer))
-        )
+        return _commit(db, review_service.update_feedback(db, review_id, body, _actor(reviewer)))
     except _review_write_errors() as error:
         db.rollback()
         raise _write_error(error) from error
@@ -494,9 +553,7 @@ def resolve_document_review_action(
     try:
         return _commit(
             db,
-            review_service.resolve_action(
-                db, review_id, action_id, body, _actor(reviewer)
-            ),
+            review_service.resolve_action(db, review_id, action_id, body, _actor(reviewer)),
         )
     except _review_write_errors() as error:
         db.rollback()
@@ -508,9 +565,7 @@ def prepare_document_review_signoff(
     reviewer: Reviewer, db: Db, review_id: int, body: DocumentReviewVersioned
 ) -> DocumentReviewOut:
     try:
-        return _commit(
-            db, review_service.prepare_signoff(db, review_id, body, _actor(reviewer))
-        )
+        return _commit(db, review_service.prepare_signoff(db, review_id, body, _actor(reviewer)))
     except _review_write_errors() as error:
         db.rollback()
         raise _write_error(error) from error

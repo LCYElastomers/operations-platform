@@ -1,5 +1,6 @@
 """Every exportable report, by key. A new dashboard adds its definition here."""
 
+from app.documents import reports as document_reports
 from app.quality.car import reports as car_reports
 from app.quality.cost import reports as cost_reports
 from app.reports.definitions import ReportDefinition
@@ -18,6 +19,11 @@ DEFINITIONS: tuple[ReportDefinition, ...] = (
     safety_reports.OBSERVATIONS,
     psm_reports.RECOMMENDATIONS,
     psm_reports.ACTIONS,
+    document_reports.REGISTER,
+    document_reports.OVERDUE,
+    document_reports.UPCOMING,
+    document_reports.DEPARTMENT,
+    document_reports.COMPLETED,
 )
 
 REPORTS: dict[str, ReportDefinition] = {d.key: d for d in DEFINITIONS}

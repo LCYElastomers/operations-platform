@@ -325,6 +325,6 @@ def setup_status(db: Session) -> SetupOut:
         active_department_count=active,
         document_register_ready=True,
         reviews_ready=True,
-        reports_ready=False,
+        reports_ready=True,
         default_document_type=DEFAULT_DOCUMENT_TYPE,
     )

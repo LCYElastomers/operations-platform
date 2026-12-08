@@ -1,4 +1,4 @@
-import { apiGet, apiSend } from "@/lib/api-client";
+import { ApiError, apiGet, apiSend, APP_HEADER } from "@/lib/api-client";
 
 export type Department = {
   id: number;
@@ -446,6 +446,45 @@ export function fetchDocumentReviews(
 
 export function fetchReview(id: number): Promise<DocumentReview> {
   return apiGet<DocumentReview>(`/api/v1/documents/reviews/${id}`);
+}
+
+export type ReviewPdfType = "review-sheet" | "change-form" | "packet";
+
+const PDF_FILENAME = /filename="([^"]+)"/;
+
+/** Downloads a review PDF packet and triggers a browser save. */
+export async function downloadReviewPdf(
+  reviewId: number,
+  type: ReviewPdfType,
+): Promise<string> {
+  const response = await fetch(
+    `/api/v1/documents/reviews/${reviewId}/pdf?type=${encodeURIComponent(type)}`,
+    { headers: { Accept: "application/pdf", ...APP_HEADER } },
+  );
+  if (!response.ok) {
+    let detail: { error?: string; message?: string } | undefined;
+    try {
+      const body = (await response.json()) as { detail?: { error?: string; message?: string } };
+      detail = body.detail;
+    } catch {
+      detail = undefined;
+    }
+    throw new ApiError(response.status, `GET review PDF failed: ${response.status}`, detail);
+  }
+  const blob = await response.blob();
+  const filename =
+    PDF_FILENAME.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ??
+    `review-${reviewId}-${type}.pdf`;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
 }
 
 export function createDocumentReview(
