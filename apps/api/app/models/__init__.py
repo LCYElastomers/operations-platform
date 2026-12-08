@@ -17,6 +17,7 @@ from app.db.base import Base
 from app.documents.models import (
     ControlledDocument,
     Department,
+    DocumentClassification,
     DocumentReview,
     DocumentReviewAction,
 )
@@ -82,6 +83,7 @@ __all__ = [
     "CostRecordReference",
     "ControlledDocument",
     "Department",
+    "DocumentClassification",
     "DocumentReview",
     "DocumentReviewAction",
     "FinishingMeasurement",

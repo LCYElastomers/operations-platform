@@ -20,14 +20,17 @@ import { cn } from "@/lib/utils";
 import {
   archiveControlledDocument,
   createControlledDocument,
+  fetchClassificationReference,
   fetchControlledDocuments,
   fetchDepartmentReference,
   fetchDocumentTypes,
   restoreControlledDocument,
   updateControlledDocument,
   type ControlledDocument,
+  type DocumentClassification,
   type DocumentStatus,
   type ReviewCompliance,
+  type ReviewFrequencyUnit,
 } from "./api";
 
 type Draft = {
@@ -35,8 +38,11 @@ type Draft = {
   title: string;
   departmentId: string;
   documentType: string;
+  classificationId: string;
   revision: string;
+  revisionEffectiveDate: string;
   reviewFrequencyDays: string;
+  reviewFrequencyUnit: ReviewFrequencyUnit;
   dueNext: string;
   lastCompletedOn: string;
   documentOwner: string;
@@ -51,8 +57,11 @@ const EMPTY_DRAFT: Draft = {
   title: "",
   departmentId: "",
   documentType: "sop",
-  revision: "0",
-  reviewFrequencyDays: "365",
+  classificationId: "",
+  revision: "New",
+  revisionEffectiveDate: "",
+  reviewFrequencyDays: "1",
+  reviewFrequencyUnit: "years",
   dueNext: "",
   lastCompletedOn: "",
   documentOwner: "",
@@ -95,8 +104,11 @@ function toDraft(row: ControlledDocument): Draft {
     title: row.title,
     departmentId: String(row.departmentId),
     documentType: row.documentType,
+    classificationId: row.classificationId != null ? String(row.classificationId) : "",
     revision: row.revision,
+    revisionEffectiveDate: row.revisionEffectiveDate ?? "",
     reviewFrequencyDays: String(row.reviewFrequencyDays),
+    reviewFrequencyUnit: (row.reviewFrequencyUnit as ReviewFrequencyUnit) || "days",
     dueNext: row.dueNext ?? "",
     lastCompletedOn: row.lastCompletedOn ?? "",
     documentOwner: row.documentOwner,
@@ -104,6 +116,26 @@ function toDraft(row: ControlledDocument): Draft {
     status: row.status === "archived" ? "active" : row.status,
     scheduleChangeReason: "",
     requiresSecondaryApproval: row.requiresSecondaryApproval,
+  };
+}
+
+function payloadFromDraft(form: Draft) {
+  return {
+    documentNumber: form.documentNumber,
+    title: form.title,
+    departmentId: Number(form.departmentId),
+    documentType: form.documentType,
+    classificationId: form.classificationId ? Number(form.classificationId) : null,
+    revision: form.revision,
+    revisionEffectiveDate: form.revisionEffectiveDate || null,
+    reviewFrequencyDays: Number(form.reviewFrequencyDays) || 1,
+    reviewFrequencyUnit: form.reviewFrequencyUnit,
+    dueNext: form.dueNext || null,
+    lastCompletedOn: form.lastCompletedOn || null,
+    documentOwner: form.documentOwner,
+    sharepointUrl: form.sharepointUrl || null,
+    status: form.status,
+    requiresSecondaryApproval: form.requiresSecondaryApproval,
   };
 }
 
@@ -124,6 +156,7 @@ export function DocumentsRegisterPage({
   const [draftQ, setDraftQ] = useState("");
   const [departmentId, setDepartmentId] = useState("");
   const [documentType, setDocumentType] = useState("");
+  const [classificationId, setClassificationId] = useState("");
   const [reviewStatus, setReviewStatus] = useState<ReviewCompliance | "all">("all");
   const [status, setStatus] = useState<DocumentStatus | "all">("active");
   const [creating, setCreating] = useState(false);
@@ -137,6 +170,10 @@ export function DocumentsRegisterPage({
     queryKey: ["documents", "departments", "reference"],
     queryFn: fetchDepartmentReference,
   });
+  const classifications = useQuery({
+    queryKey: ["documents", "classifications", "reference"],
+    queryFn: fetchClassificationReference,
+  });
   const types = useQuery({
     queryKey: ["documents", "document-types"],
     queryFn: fetchDocumentTypes,
@@ -145,13 +182,14 @@ export function DocumentsRegisterPage({
     queryKey: [
       "documents",
       "controlled-documents",
-      { q, departmentId, documentType, reviewStatus, status },
+      { q, departmentId, documentType, classificationId, reviewStatus, status },
     ],
     queryFn: () =>
       fetchControlledDocuments({
         q: q || undefined,
         departmentId: departmentId ? Number(departmentId) : undefined,
         documentType: documentType || undefined,
+        classificationId: classificationId ? Number(classificationId) : undefined,
         reviewStatus,
         status,
       }),
@@ -230,8 +268,22 @@ export function DocumentsRegisterPage({
         header: "Document Type",
       },
       {
+        id: "classification",
+        header: "Classification",
+        cell: ({ row }) => row.original.classificationName ?? "—",
+      },
+      {
         accessorKey: "revision",
         header: "Revision",
+      },
+      {
+        accessorKey: "revisionEffectiveDate",
+        header: "Effective",
+        cell: ({ row }) => row.original.revisionEffectiveDate ?? "—",
+      },
+      {
+        accessorKey: "reviewFrequencyLabel",
+        header: "Frequency",
       },
       {
         accessorKey: "dueNext",
@@ -327,6 +379,7 @@ export function DocumentsRegisterPage({
     setQ("");
     setDepartmentId("");
     setDocumentType("");
+    setClassificationId("");
     setReviewStatus("all");
     setStatus("active");
   };
@@ -335,6 +388,7 @@ export function DocumentsRegisterPage({
     Boolean(q) ||
     Boolean(departmentId) ||
     Boolean(documentType) ||
+    Boolean(classificationId) ||
     reviewStatus !== "all" ||
     status !== "active";
 
@@ -348,6 +402,13 @@ export function DocumentsRegisterPage({
   const typeOptions = [
     { value: "", label: "All types" },
     ...(types.data?.documentTypes.map((t) => ({ value: t.code, label: t.name })) ?? []),
+  ];
+  const classificationOptions = [
+    { value: "", label: "All classifications" },
+    ...(classifications.data?.classifications.map((c) => ({
+      value: String(c.id),
+      label: c.name,
+    })) ?? []),
   ];
 
   return (
@@ -368,6 +429,9 @@ export function DocumentsRegisterPage({
                   documentType: types.data?.defaultCode ?? "sop",
                   departmentId: departments.data?.departments[0]
                     ? String(departments.data.departments[0].id)
+                    : "",
+                  classificationId: classifications.data?.classifications[0]
+                    ? String(classifications.data.classifications[0].id)
                     : "",
                 });
                 setFormError(null);
@@ -416,6 +480,13 @@ export function DocumentsRegisterPage({
           options={typeOptions}
           placeholder={false}
           onChange={(e) => setDocumentType(e.target.value)}
+        />
+        <FilterSelect
+          label="Classification"
+          value={classificationId}
+          options={classificationOptions}
+          placeholder={false}
+          onChange={(e) => setClassificationId(e.target.value)}
         />
         <FilterSelect
           label="Review status"
@@ -489,24 +560,10 @@ export function DocumentsRegisterPage({
           error={formError}
           pending={create.isPending}
           departments={departments.data?.departments ?? []}
+          classifications={classifications.data?.classifications ?? []}
           types={types.data?.documentTypes ?? []}
           onCancel={() => setCreating(false)}
-          onSubmit={() =>
-            create.mutate({
-              documentNumber: form.documentNumber,
-              title: form.title,
-              departmentId: Number(form.departmentId),
-              documentType: form.documentType,
-              revision: form.revision,
-              reviewFrequencyDays: Number(form.reviewFrequencyDays) || 365,
-              dueNext: form.dueNext || null,
-              lastCompletedOn: form.lastCompletedOn || null,
-              documentOwner: form.documentOwner,
-              sharepointUrl: form.sharepointUrl || null,
-              status: form.status,
-              requiresSecondaryApproval: form.requiresSecondaryApproval,
-            })
-          }
+          onSubmit={() => create.mutate(payloadFromDraft(form))}
         />
       </Dialog>
 
@@ -531,6 +588,7 @@ export function DocumentsRegisterPage({
             error={formError}
             pending={update.isPending}
             departments={departments.data?.departments ?? []}
+            classifications={classifications.data?.classifications ?? []}
             types={types.data?.documentTypes ?? []}
             originalDueNext={editing.dueNext}
             onCancel={() => setEditing(null)}
@@ -539,19 +597,8 @@ export function DocumentsRegisterPage({
                 id: editing.id,
                 body: {
                   version: editing.version,
-                  documentNumber: form.documentNumber,
-                  title: form.title,
-                  departmentId: Number(form.departmentId),
-                  documentType: form.documentType,
-                  revision: form.revision,
-                  reviewFrequencyDays: Number(form.reviewFrequencyDays) || 365,
-                  dueNext: form.dueNext || null,
-                  lastCompletedOn: form.lastCompletedOn || null,
-                  documentOwner: form.documentOwner,
-                  sharepointUrl: form.sharepointUrl || null,
-                  status: form.status,
+                  ...payloadFromDraft(form),
                   scheduleChangeReason: form.scheduleChangeReason || null,
-                  requiresSecondaryApproval: form.requiresSecondaryApproval,
                 },
               })
             }
@@ -606,6 +653,7 @@ function DocumentForm({
   error,
   pending,
   departments,
+  classifications,
   types,
   originalDueNext,
   onCancel,
@@ -617,6 +665,7 @@ function DocumentForm({
   error: unknown;
   pending: boolean;
   departments: { id: number; name: string; code: string }[];
+  classifications: DocumentClassification[];
   types: { code: string; name: string }[];
   originalDueNext?: string | null;
   onCancel: () => void;
@@ -686,22 +735,70 @@ function DocumentForm({
           ))}
         </select>
       </label>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Classification</span>
+        <select
+          className="w-full rounded-md border bg-background px-3 py-2 text-sm shadow-xs"
+          value={form.classificationId}
+          onChange={(e) => setForm({ ...form, classificationId: e.target.value })}
+        >
+          <option value="">Unspecified</option>
+          {classifications.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name} ({c.code})
+            </option>
+          ))}
+        </select>
+        {fieldError(error, "classificationId") && (
+          <span className="block text-xs text-destructive">
+            {fieldError(error, "classificationId")}
+          </span>
+        )}
+      </label>
       <TextField
         label="Revision"
         value={form.revision}
         required
         maxLength={50}
+        hint='Text labels are allowed (for example "New" or "A").'
         error={fieldError(error, "revision")}
         onChange={(e) => setForm({ ...form, revision: e.target.value })}
       />
       <TextField
-        label="Review frequency (days)"
-        type="number"
-        min={1}
-        value={form.reviewFrequencyDays}
-        required
-        onChange={(e) => setForm({ ...form, reviewFrequencyDays: e.target.value })}
+        label="Revision effective date"
+        type="date"
+        value={form.revisionEffectiveDate}
+        error={fieldError(error, "revisionEffectiveDate")}
+        onChange={(e) => setForm({ ...form, revisionEffectiveDate: e.target.value })}
       />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField
+          label="Review frequency"
+          type="number"
+          min={1}
+          value={form.reviewFrequencyDays}
+          required
+          error={fieldError(error, "reviewFrequencyDays")}
+          onChange={(e) => setForm({ ...form, reviewFrequencyDays: e.target.value })}
+        />
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">Frequency unit</span>
+          <select
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm shadow-xs"
+            value={form.reviewFrequencyUnit}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                reviewFrequencyUnit: e.target.value as ReviewFrequencyUnit,
+              })
+            }
+          >
+            <option value="days">Days</option>
+            <option value="months">Months</option>
+            <option value="years">Years</option>
+          </select>
+        </label>
+      </div>
       <TextField
         label="Next review due"
         type="date"
@@ -730,6 +827,7 @@ function DocumentForm({
         value={form.documentOwner}
         required
         maxLength={200}
+        hint="Free-text name; the owner does not need an Operations Platform login."
         error={fieldError(error, "documentOwner")}
         onChange={(e) => setForm({ ...form, documentOwner: e.target.value })}
       />

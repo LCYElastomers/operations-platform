@@ -27,6 +27,7 @@ from app.documents.reference import (
     REVIEW_OUTCOMES,
     REVIEW_STATUSES,
 )
+from app.documents.review_schedule import format_frequency_label
 from app.reports import theme
 from app.safety.site_calendar import SITE_TIME_ZONE
 
@@ -416,11 +417,34 @@ def _draw_review_sheet(
                     sharepoint_display if sharepoint else (document.sharepoint_url or "—"),
                     sharepoint,
                 ),
-                ("Review Frequency", f"{review.frequency_days_snapshot} days", None),
+                (
+                    "Review Frequency",
+                    format_frequency_label(
+                        review.frequency_days_snapshot,
+                        getattr(review, "frequency_unit_snapshot", None) or "days",
+                    ),
+                    None,
+                ),
             ),
             (
                 ("Original Scheduled Due Date", _site_date(review.due_date), None),
                 ("Workflow Status", REVIEW_STATUSES.get(review.status, review.status), None),
+            ),
+            (
+                (
+                    "Revision Effective Date",
+                    _site_date(getattr(document, "revision_effective_date", None)),
+                    None,
+                ),
+                (
+                    "Classification",
+                    (
+                        document.classification.name
+                        if getattr(document, "classification", None) is not None
+                        else "—"
+                    ),
+                    None,
+                ),
             ),
         ]
     )

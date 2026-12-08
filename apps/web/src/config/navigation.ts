@@ -26,6 +26,7 @@ import {
   Settings,
   ShieldCheck,
   TableProperties,
+  Tags,
   TrendingDown,
   Truck,
   UserRound,
@@ -395,6 +396,16 @@ export const navigation: NavSection[] = [
                 requires: { all: ["documentControl.admin"] },
                 description:
                   "Maintain the Document Control department catalog: add, edit, deactivate and reactivate departments.",
+              },
+              {
+                id: "document-control-classifications",
+                label: "Classifications",
+                href: "/documents/classifications",
+                icon: Tags,
+                status: "in-development",
+                requires: { all: ["documentControl.admin"] },
+                description:
+                  "Maintain document classifications used on the controlled-document register.",
               },
             ],
           },

@@ -20,6 +20,7 @@ from app.documents.reference import (
     REVIEW_OUTCOMES,
 )
 from app.documents.register_service import review_compliance
+from app.documents.review_schedule import format_frequency_label
 from app.reports.definitions import ReportContent, ReportContext, ReportDefinition
 from app.reports.model import Column, Kpi, Table
 
@@ -32,6 +33,7 @@ class DocumentReportFilters(BaseModel):
 
     department_id: int | None = Field(default=None, alias="departmentId")
     document_type: str | None = Field(default=None, alias="documentType")
+    classification_id: int | None = Field(default=None, alias="classificationId")
     review_status: Literal["all", "current", "due_soon", "overdue", "unscheduled"] = Field(
         default="all", alias="reviewStatus"
     )
@@ -52,6 +54,16 @@ def _filter_labels(filters: DocumentReportFilters, db: Session) -> list[tuple[st
     if filters.department_id is not None:
         department = db.get(Department, filters.department_id)
         labels.append(("Department", department.name if department else str(filters.department_id)))
+    if filters.classification_id is not None:
+        from app.documents.models import DocumentClassification
+
+        classification = db.get(DocumentClassification, filters.classification_id)
+        labels.append(
+            (
+                "Classification",
+                classification.name if classification else str(filters.classification_id),
+            )
+        )
     if filters.document_type:
         labels.append(
             (
@@ -82,7 +94,10 @@ def _active_documents(ctx: ReportContext) -> list[ControlledDocument]:
     filters: DocumentReportFilters = ctx.filters  # type: ignore[assignment]
     statement = (
         select(ControlledDocument)
-        .options(joinedload(ControlledDocument.department))
+        .options(
+            joinedload(ControlledDocument.department),
+            joinedload(ControlledDocument.classification),
+        )
         .join(Department)
         .order_by(ControlledDocument.document_number, ControlledDocument.id)
     )
@@ -94,6 +109,10 @@ def _active_documents(ctx: ReportContext) -> list[ControlledDocument]:
         statement = statement.where(ControlledDocument.department_id == filters.department_id)
     if filters.document_type:
         statement = statement.where(ControlledDocument.document_type == filters.document_type)
+    if filters.classification_id is not None:
+        statement = statement.where(
+            ControlledDocument.classification_id == filters.classification_id
+        )
     rows = list(ctx.session.scalars(statement).unique())
     if filters.review_status != "all":
         rows = [
@@ -108,8 +127,11 @@ REGISTER_COLUMNS = [
     Column("Document Number", "text", 18),
     Column("Title", "text", 36),
     Column("Type", "text", 16),
+    Column("Classification", "text", 14),
     Column("Department", "text", 18),
     Column("Revision", "text", 10),
+    Column("Effective Date", "date", 12),
+    Column("Frequency", "text", 14),
     Column("Owner", "text", 18),
     Column("Status", "text", 12),
     Column("Due Next", "date", 12),
@@ -124,13 +146,17 @@ def build_register(ctx: ReportContext) -> ReportContent:
     rows_out: list[list] = []
     for document in _active_documents(ctx):
         compliance = review_compliance(document.due_next, today=ctx.today)
+        unit = document.review_frequency_unit or "days"
         rows_out.append(
             [
                 _safe_text(document.document_number),
                 _safe_text(document.title),
                 DOCUMENT_TYPES.get(document.document_type, document.document_type),
+                document.classification.name if document.classification else None,
                 document.department.name,
                 _safe_text(document.revision),
+                document.revision_effective_date,
+                format_frequency_label(document.review_frequency_days, unit),
                 _safe_text(document.document_owner),
                 document.status,
                 document.due_next,
@@ -148,7 +174,7 @@ def build_register(ctx: ReportContext) -> ReportContent:
                 columns=REGISTER_COLUMNS,
                 rows=rows_out,
                 sheet="Register",
-                pdf_columns=[0, 1, 3, 7, 9],
+                pdf_columns=[0, 1, 3, 4, 10, 12],
                 pdf_row_limit=40,
             )
         ],
@@ -179,7 +205,7 @@ def build_overdue(ctx: ReportContext) -> ReportContent:
                 columns=REGISTER_COLUMNS,
                 rows=content.tables[0].rows,
                 sheet="Overdue",
-                pdf_columns=[0, 1, 3, 7, 9],
+                pdf_columns=[0, 1, 3, 4, 10, 12],
                 pdf_row_limit=40,
             )
         ],
@@ -210,7 +236,7 @@ def build_upcoming(ctx: ReportContext) -> ReportContent:
                 columns=REGISTER_COLUMNS,
                 rows=content.tables[0].rows,
                 sheet="Upcoming",
-                pdf_columns=[0, 1, 3, 7, 9],
+                pdf_columns=[0, 1, 3, 4, 10, 12],
                 pdf_row_limit=40,
             )
         ],

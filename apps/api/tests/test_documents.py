@@ -57,6 +57,14 @@ def test_document_types_default_to_sop() -> None:
         "form",
         "checklist",
         "manual",
+        "method",
+        "matrix",
+        "register",
+        "map",
+        "evaluation",
+        "reference",
+        "chart",
+        "rms",
         "other",
     ]
     payload = list_document_types()

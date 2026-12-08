@@ -9,11 +9,16 @@ import { PageHeader } from "@/components/common/page-header";
 import { panelClassName } from "@/components/common/panel";
 import { cn } from "@/lib/utils";
 
-import { fetchDepartmentReference, fetchDocumentTypes } from "./api";
+import {
+  fetchClassificationReference,
+  fetchDepartmentReference,
+  fetchDocumentTypes,
+} from "./api";
 
 type ReportFilters = {
   departmentId: string;
   documentType: string;
+  classificationId: string;
   reviewStatus: string;
   status: string;
   from: string;
@@ -23,6 +28,7 @@ type ReportFilters = {
 const EMPTY_FILTERS: ReportFilters = {
   departmentId: "",
   documentType: "",
+  classificationId: "",
   reviewStatus: "all",
   status: "active",
   from: "",
@@ -67,6 +73,9 @@ function exportFilters(filters: ReportFilters) {
   return {
     ...(filters.departmentId ? { departmentId: Number(filters.departmentId) } : {}),
     ...(filters.documentType ? { documentType: filters.documentType } : {}),
+    ...(filters.classificationId
+      ? { classificationId: Number(filters.classificationId) }
+      : {}),
     ...(filters.reviewStatus && filters.reviewStatus !== "all"
       ? { reviewStatus: filters.reviewStatus }
       : {}),
@@ -92,6 +101,10 @@ export function DocumentsReportsPage({
     queryKey: ["documents", "document-types"],
     queryFn: fetchDocumentTypes,
   });
+  const classifications = useQuery({
+    queryKey: ["documents", "classifications", "reference"],
+    queryFn: fetchClassificationReference,
+  });
 
   const departmentOptions = useMemo(
     () => [
@@ -115,6 +128,17 @@ export function DocumentsReportsPage({
     [documentTypes.data?.documentTypes],
   );
 
+  const classificationOptions = useMemo(
+    () => [
+      { value: "", label: "All classifications" },
+      ...(classifications.data?.classifications ?? []).map((row) => ({
+        value: String(row.id),
+        label: row.name,
+      })),
+    ],
+    [classifications.data?.classifications],
+  );
+
   return (
     <div className="space-y-5">
       <PageHeader eyebrow="Document Control" title={title} description={description} />
@@ -136,6 +160,15 @@ export function DocumentsReportsPage({
           placeholder={false}
           options={typeOptions}
           onChange={(event) => setFilters({ ...filters, documentType: event.target.value })}
+        />
+        <FilterSelect
+          label="Classification"
+          value={filters.classificationId}
+          placeholder={false}
+          options={classificationOptions}
+          onChange={(event) =>
+            setFilters({ ...filters, classificationId: event.target.value })
+          }
         />
         <FilterSelect
           label="Review status"

@@ -26,11 +26,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.documents.reference import (
+    CLASSIFICATION_CODE_PATTERN,
     DEPARTMENT_CODE_PATTERN,
     DOCUMENT_SOURCES,
     DOCUMENT_STATUSES,
     DOCUMENT_TYPES,
     MAX_ARCHIVE_REASON,
+    MAX_CLASSIFICATION_DESCRIPTION,
     MAX_DEPARTMENT_DESCRIPTION,
     MAX_DOCUMENT_NUMBER,
     MAX_DOCUMENT_OWNER,
@@ -42,6 +44,7 @@ from app.documents.reference import (
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
     REVIEW_ACTION_STATUSES,
+    REVIEW_FREQUENCY_UNITS,
     REVIEW_OUTCOMES,
     REVIEW_STATUSES,
 )
@@ -104,6 +107,50 @@ class Department(Base):
     )
 
 
+class DocumentClassification(Base):
+    """Configurable document classification (workbook alignment).
+
+    Soft-deactivate with ``active=false``; codes are immutable after create.
+    """
+
+    __tablename__ = "document_classifications"
+    __table_args__ = (
+        UniqueConstraint("code"),
+        CheckConstraint(f"code ~ '{CLASSIFICATION_CODE_PATTERN}'", name="code"),
+        CheckConstraint(
+            "name = btrim(name) AND name <> '' AND char_length(name) <= 200",
+            name="name",
+        ),
+        CheckConstraint(
+            "description IS NULL OR ("
+            "description = btrim(description) AND description <> '' "
+            f"AND char_length(description) <= {MAX_CLASSIFICATION_DESCRIPTION})",
+            name="description",
+        ),
+        CheckConstraint("display_order >= 0", name="display_order"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    controlled_documents: Mapped[list["ControlledDocument"]] = relationship(
+        back_populates="classification"
+    )
+
+
 class ControlledDocument(Base):
     """Master register row for a controlled document.
 
@@ -111,6 +158,11 @@ class ControlledDocument(Base):
     per department + document type on the normalized key. Review compliance is
     derived on read from ``due_next`` and is never stored. Soft-archive via
     ``status='archived'`` plus archive columns; never hard-delete.
+
+    ``review_frequency_days`` stores the interval count for the unit in
+    ``review_frequency_unit`` (days, months, or years). Document owners are
+    free-text names and need not be application users. Revision remains text so
+    labels such as ``New`` are preserved.
     """
 
     __tablename__ = "controlled_documents"
@@ -132,6 +184,10 @@ class ControlledDocument(Base):
         CheckConstraint(_in("document_type", DOCUMENT_TYPES), name="document_type"),
         CheckConstraint(_text("revision", MAX_DOCUMENT_REVISION), name="revision"),
         CheckConstraint("review_frequency_days >= 1", name="review_frequency_days"),
+        CheckConstraint(
+            _in("review_frequency_unit", REVIEW_FREQUENCY_UNITS),
+            name="review_frequency_unit",
+        ),
         CheckConstraint(
             _text("document_owner", MAX_DOCUMENT_OWNER), name="document_owner"
         ),
@@ -163,6 +219,7 @@ class ControlledDocument(Base):
         Index("ix_controlled_documents_status", "status"),
         Index("ix_controlled_documents_due_next", "due_next"),
         Index("ix_controlled_documents_document_type", "document_type"),
+        Index("ix_controlled_documents_classification_id", "classification_id"),
         {"schema": DOCUMENTS_SCHEMA},
     )
 
@@ -174,8 +231,15 @@ class ControlledDocument(Base):
     department_id: Mapped[int] = mapped_column(
         ForeignKey(f"{DOCUMENTS_SCHEMA}.departments.id"), nullable=False
     )
+    classification_id: Mapped[int | None] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_classifications.id")
+    )
     revision: Mapped[str] = mapped_column(Text, nullable=False)
+    revision_effective_date: Mapped[dt.date | None] = mapped_column(Date)
     review_frequency_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_frequency_unit: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'days'")
+    )
     due_next: Mapped[dt.date | None] = mapped_column(Date)
     last_completed_on: Mapped[dt.date | None] = mapped_column(Date)
     document_owner: Mapped[str] = mapped_column(Text, nullable=False)
@@ -200,6 +264,9 @@ class ControlledDocument(Base):
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
 
     department: Mapped[Department] = relationship(back_populates="controlled_documents")
+    classification: Mapped[DocumentClassification | None] = relationship(
+        back_populates="controlled_documents"
+    )
     reviews: Mapped[list["DocumentReview"]] = relationship(back_populates="document")
 
 
@@ -218,6 +285,10 @@ class DocumentReview(Base):
             name="outcome",
         ),
         CheckConstraint("frequency_days_snapshot >= 1", name="frequency_days_snapshot"),
+        CheckConstraint(
+            _in("frequency_unit_snapshot", REVIEW_FREQUENCY_UNITS),
+            name="frequency_unit_snapshot",
+        ),
         CheckConstraint("version >= 1", name="version"),
         CheckConstraint(
             _text("general_findings", MAX_REVIEW_NOTES, optional=True),
@@ -256,6 +327,9 @@ class DocumentReview(Base):
     assigned_reviewer_user_id: Mapped[str] = mapped_column(Text, nullable=False)
     due_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     frequency_days_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
+    frequency_unit_snapshot: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'days'")
+    )
     started_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     outcome: Mapped[str | None] = mapped_column(Text)
     general_findings: Mapped[str | None] = mapped_column(Text)

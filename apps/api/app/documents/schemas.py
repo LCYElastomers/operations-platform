@@ -8,6 +8,9 @@ from pydantic import Field
 from app.core.schemas import CamelModel
 from app.documents.reference import (
     MAX_ARCHIVE_REASON,
+    MAX_CLASSIFICATION_CODE_LENGTH,
+    MAX_CLASSIFICATION_DESCRIPTION,
+    MAX_CLASSIFICATION_NAME,
     MAX_DEPARTMENT_CODE_LENGTH,
     MAX_DEPARTMENT_DESCRIPTION,
     MAX_DEPARTMENT_NAME,
@@ -18,6 +21,7 @@ from app.documents.reference import (
     MAX_SCHEDULE_CHANGE_REASON,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
+    ReviewFrequencyUnit,
 )
 
 ActiveFilter = Literal["all", "active", "inactive"]
@@ -62,6 +66,32 @@ class DocumentTypeListOut(CamelModel):
     default_code: str = Field(description="Default type for document creation.")
 
 
+class ClassificationOut(CamelModel):
+    id: int
+    code: str
+    name: str
+    description: str | None = None
+    active: bool
+    display_order: int
+
+
+class ClassificationListOut(CamelModel):
+    classifications: list[ClassificationOut]
+
+
+class ClassificationCreate(CamelModel):
+    name: str = Field(min_length=1, max_length=MAX_CLASSIFICATION_NAME)
+    code: str = Field(min_length=2, max_length=MAX_CLASSIFICATION_CODE_LENGTH)
+    description: str | None = Field(default=None, max_length=MAX_CLASSIFICATION_DESCRIPTION)
+    display_order: int = Field(ge=0, default=0)
+
+
+class ClassificationUpdate(CamelModel):
+    name: str = Field(min_length=1, max_length=MAX_CLASSIFICATION_NAME)
+    description: str | None = Field(default=None, max_length=MAX_CLASSIFICATION_DESCRIPTION)
+    display_order: int = Field(ge=0)
+
+
 class SetupOut(CamelModel):
     """Module readiness without fabricated compliance metrics."""
 
@@ -83,8 +113,14 @@ class ControlledDocumentOut(CamelModel):
     department_id: int
     department_code: str
     department_name: str
+    classification_id: int | None = None
+    classification_code: str | None = None
+    classification_name: str | None = None
     revision: str
+    revision_effective_date: dt.date | None = None
     review_frequency_days: int
+    review_frequency_unit: ReviewFrequencyUnit = "days"
+    review_frequency_label: str
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None
     document_owner: str
@@ -112,8 +148,11 @@ class ControlledDocumentCreate(CamelModel):
     title: str = Field(min_length=1, max_length=MAX_DOCUMENT_TITLE)
     department_id: int = Field(ge=1)
     document_type: str = Field(min_length=1, max_length=50)
+    classification_id: int | None = Field(default=None, ge=1)
     revision: str = Field(min_length=1, max_length=MAX_DOCUMENT_REVISION)
+    revision_effective_date: dt.date | None = None
     review_frequency_days: int = Field(ge=1, default=365)
+    review_frequency_unit: ReviewFrequencyUnit = "days"
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None
     document_owner: str = Field(min_length=1, max_length=MAX_DOCUMENT_OWNER)
@@ -130,8 +169,11 @@ class ControlledDocumentUpdate(CamelModel):
     title: str = Field(min_length=1, max_length=MAX_DOCUMENT_TITLE)
     department_id: int = Field(ge=1)
     document_type: str = Field(min_length=1, max_length=50)
+    classification_id: int | None = Field(default=None, ge=1)
     revision: str = Field(min_length=1, max_length=MAX_DOCUMENT_REVISION)
+    revision_effective_date: dt.date | None = None
     review_frequency_days: int = Field(ge=1)
+    review_frequency_unit: ReviewFrequencyUnit = "days"
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None
     document_owner: str = Field(min_length=1, max_length=MAX_DOCUMENT_OWNER)
@@ -198,6 +240,8 @@ class DocumentReviewOut(CamelModel):
     due_date: dt.date
     started_at: dt.datetime | None = None
     frequency_days_snapshot: int
+    frequency_unit_snapshot: ReviewFrequencyUnit = "days"
+    frequency_label: str = ""
     outcome: str | None = None
     outcome_label: str | None = None
     general_findings: str | None = None

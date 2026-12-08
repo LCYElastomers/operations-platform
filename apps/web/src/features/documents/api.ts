@@ -26,6 +26,7 @@ export type SetupStatus = {
 };
 
 export type DepartmentActiveFilter = "all" | "active" | "inactive";
+export type ClassificationActiveFilter = DepartmentActiveFilter;
 
 export type DepartmentCreateInput = {
   name: string;
@@ -43,6 +44,30 @@ export type DepartmentUpdateInput = {
 export type ReviewCompliance = "current" | "due_soon" | "overdue" | "unscheduled";
 export type DocumentStatus = "draft" | "active" | "inactive" | "archived";
 
+export type ReviewFrequencyUnit = "days" | "months" | "years";
+
+export type DocumentClassification = {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  active: boolean;
+  displayOrder: number;
+};
+
+export type ClassificationCreateInput = {
+  name: string;
+  code: string;
+  description?: string | null;
+  displayOrder?: number;
+};
+
+export type ClassificationUpdateInput = {
+  name: string;
+  description?: string | null;
+  displayOrder: number;
+};
+
 export type ControlledDocument = {
   id: number;
   documentNumber: string;
@@ -52,8 +77,14 @@ export type ControlledDocument = {
   departmentId: number;
   departmentCode: string;
   departmentName: string;
+  classificationId: number | null;
+  classificationCode: string | null;
+  classificationName: string | null;
   revision: string;
+  revisionEffectiveDate: string | null;
   reviewFrequencyDays: number;
+  reviewFrequencyUnit: ReviewFrequencyUnit | string;
+  reviewFrequencyLabel: string;
   dueNext: string | null;
   lastCompletedOn: string | null;
   documentOwner: string;
@@ -77,8 +108,11 @@ export type ControlledDocumentCreateInput = {
   title: string;
   departmentId: number;
   documentType: string;
+  classificationId?: number | null;
   revision: string;
+  revisionEffectiveDate?: string | null;
   reviewFrequencyDays: number;
+  reviewFrequencyUnit?: ReviewFrequencyUnit;
   dueNext?: string | null;
   lastCompletedOn?: string | null;
   documentOwner: string;
@@ -240,6 +274,65 @@ export function reactivateDepartment(id: number): Promise<Department> {
   return apiSend<Department>("POST", `/api/v1/documents/departments/${id}/reactivate`);
 }
 
+export function fetchClassificationReference(): Promise<{
+  classifications: DocumentClassification[];
+}> {
+  return apiGet<{ classifications: DocumentClassification[] }>(
+    "/api/v1/documents/classifications/reference",
+  );
+}
+
+export function fetchClassifications(options?: {
+  includeInactive?: boolean;
+  active?: ClassificationActiveFilter;
+  q?: string;
+}): Promise<{ classifications: DocumentClassification[] }> {
+  const params = new URLSearchParams();
+  if (options?.includeInactive) params.set("include_inactive", "true");
+  if (options?.active) params.set("active", options.active);
+  if (options?.q?.trim()) params.set("q", options.q.trim());
+  const query = params.toString();
+  return apiGet<{ classifications: DocumentClassification[] }>(
+    `/api/v1/documents/classifications${query ? `?${query}` : ""}`,
+  );
+}
+
+export function createClassification(
+  body: ClassificationCreateInput,
+): Promise<DocumentClassification> {
+  return apiSend<DocumentClassification>("POST", "/api/v1/documents/classifications", {
+    name: body.name,
+    code: body.code,
+    description: body.description ?? null,
+    displayOrder: body.displayOrder ?? 0,
+  });
+}
+
+export function updateClassification(
+  id: number,
+  body: ClassificationUpdateInput,
+): Promise<DocumentClassification> {
+  return apiSend<DocumentClassification>("PATCH", `/api/v1/documents/classifications/${id}`, {
+    name: body.name,
+    description: body.description ?? null,
+    displayOrder: body.displayOrder,
+  });
+}
+
+export function deactivateClassification(id: number): Promise<DocumentClassification> {
+  return apiSend<DocumentClassification>(
+    "POST",
+    `/api/v1/documents/classifications/${id}/deactivate`,
+  );
+}
+
+export function reactivateClassification(id: number): Promise<DocumentClassification> {
+  return apiSend<DocumentClassification>(
+    "POST",
+    `/api/v1/documents/classifications/${id}/reactivate`,
+  );
+}
+
 export function fetchDocumentTypes(): Promise<{
   documentTypes: DocumentType[];
   defaultCode: string;
@@ -253,6 +346,7 @@ export function fetchControlledDocuments(options?: {
   q?: string;
   departmentId?: number;
   documentType?: string;
+  classificationId?: number;
   reviewStatus?: ReviewCompliance | "all";
   status?: DocumentStatus | "all";
 }): Promise<{ documents: ControlledDocument[] }> {
@@ -260,6 +354,9 @@ export function fetchControlledDocuments(options?: {
   if (options?.q?.trim()) params.set("q", options.q.trim());
   if (options?.departmentId) params.set("department_id", String(options.departmentId));
   if (options?.documentType) params.set("document_type", options.documentType);
+  if (options?.classificationId) {
+    params.set("classification_id", String(options.classificationId));
+  }
   if (options?.reviewStatus && options.reviewStatus !== "all") {
     params.set("review_status", options.reviewStatus);
   }

@@ -21,6 +21,7 @@ from app.core.authorization import UserPrincipal, ensure, require_permission
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
 from app.documents import (
+    classification_service,
     dashboard_service,
     register_service,
     review_export,
@@ -30,6 +31,10 @@ from app.documents import (
 from app.documents.review_pdf import REVIEW_PDF_TYPES
 from app.documents.schemas import (
     ActiveFilter,
+    ClassificationCreate,
+    ClassificationListOut,
+    ClassificationOut,
+    ClassificationUpdate,
     ComplianceDashboardOut,
     ControlledDocumentArchive,
     ControlledDocumentCreate,
@@ -99,6 +104,12 @@ def _error(status_code: int, error: str, message: str, **extra: Any) -> HTTPExce
 def _write_error(error: Exception) -> HTTPException:
     if isinstance(error, service.DepartmentNotFoundError):
         return _error(status.HTTP_404_NOT_FOUND, "department_not_found", "No such department.")
+    if isinstance(error, classification_service.ClassificationNotFoundError):
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "classification_not_found",
+            "No such classification.",
+        )
     if isinstance(error, register_service.DocumentNotFoundError):
         return _error(status.HTTP_404_NOT_FOUND, "document_not_found", "No such document.")
     if isinstance(error, review_service.ReviewNotFoundError):
@@ -121,6 +132,7 @@ def _write_error(error: Exception) -> HTTPException:
         error,
         (
             service.DepartmentRuleError,
+            classification_service.ClassificationRuleError,
             register_service.DocumentRuleError,
             review_service.ReviewRuleError,
         ),
@@ -279,6 +291,104 @@ def reactivate_department(admin: Admin, db: Db, department_id: int) -> Departmen
         raise _write_error(error) from error
 
 
+@router.get("/classifications/reference", response_model=ClassificationListOut)
+def get_classification_reference(_viewer: Viewer, db: Db) -> ClassificationListOut:
+    return classification_service.list_classification_reference(db)
+
+
+@router.get("/classifications", response_model=ClassificationListOut)
+def list_classifications(
+    viewer: Viewer,
+    db: Db,
+    include_inactive: Annotated[bool, Query()] = False,
+    active: Annotated[ActiveFilter | None, Query()] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+) -> ClassificationListOut:
+    wants_inactive = include_inactive or active in {"all", "inactive"}
+    if wants_inactive and not viewer.has(Permission.DOCUMENT_CONTROL_ADMIN):
+        raise _error(
+            status.HTTP_403_FORBIDDEN,
+            "permission_denied",
+            "Listing inactive classifications requires Document Control administration.",
+        )
+    return classification_service.list_classifications(
+        db, include_inactive=include_inactive, active=active, q=q
+    )
+
+
+@router.post(
+    "/classifications",
+    response_model=ClassificationOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_classification(
+    admin: Admin, db: Db, body: ClassificationCreate
+) -> ClassificationOut:
+    try:
+        return _commit(
+            db, classification_service.create_classification(db, body, _actor(admin))
+        )
+    except (classification_service.ClassificationRuleError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.patch("/classifications/{classification_id}", response_model=ClassificationOut)
+def update_classification(
+    admin: Admin, db: Db, classification_id: int, body: ClassificationUpdate
+) -> ClassificationOut:
+    try:
+        return _commit(
+            db,
+            classification_service.update_classification(
+                db, classification_id, body, _actor(admin)
+            ),
+        )
+    except (
+        classification_service.ClassificationNotFoundError,
+        classification_service.ClassificationRuleError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/classifications/{classification_id}/deactivate", response_model=ClassificationOut
+)
+def deactivate_classification(
+    admin: Admin, db: Db, classification_id: int
+) -> ClassificationOut:
+    try:
+        return _commit(
+            db,
+            classification_service.deactivate_classification(
+                db, classification_id, _actor(admin)
+            ),
+        )
+    except (classification_service.ClassificationNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/classifications/{classification_id}/reactivate", response_model=ClassificationOut
+)
+def reactivate_classification(
+    admin: Admin, db: Db, classification_id: int
+) -> ClassificationOut:
+    try:
+        return _commit(
+            db,
+            classification_service.reactivate_classification(
+                db, classification_id, _actor(admin)
+            ),
+        )
+    except (classification_service.ClassificationNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
 @router.get("/controlled-documents", response_model=ControlledDocumentListOut)
 def list_controlled_documents(
     _viewer: Viewer,
@@ -286,6 +396,7 @@ def list_controlled_documents(
     q: Annotated[str | None, Query(max_length=200)] = None,
     department_id: Annotated[int | None, Query(ge=1)] = None,
     document_type: Annotated[str | None, Query(max_length=50)] = None,
+    classification_id: Annotated[int | None, Query(ge=1)] = None,
     review_status: Annotated[ReviewComplianceFilter, Query()] = "all",
     status_filter: Annotated[DocumentStatusFilter, Query(alias="status")] = "active",
 ) -> ControlledDocumentListOut:
@@ -294,6 +405,7 @@ def list_controlled_documents(
         q=q,
         department_id=department_id,
         document_type=document_type,
+        classification_id=classification_id,
         review_compliance_filter=review_status,
         status=status_filter,
     )

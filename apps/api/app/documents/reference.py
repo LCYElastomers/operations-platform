@@ -17,6 +17,14 @@ DocumentTypeCode = Literal[
     "form",
     "checklist",
     "manual",
+    "method",
+    "matrix",
+    "register",
+    "map",
+    "evaluation",
+    "reference",
+    "chart",
+    "rms",
     "other",
 ]
 
@@ -28,6 +36,14 @@ DOCUMENT_TYPES: dict[str, str] = {
     "form": "Form",
     "checklist": "Checklist",
     "manual": "Manual",
+    "method": "Method",
+    "matrix": "Matrix",
+    "register": "Register",
+    "map": "Map",
+    "evaluation": "Evaluation",
+    "reference": "Reference",
+    "chart": "Chart",
+    "rms": "RMS",
     "other": "Other",
 }
 
@@ -66,6 +82,30 @@ REVIEW_COMPLIANCE_LABELS: dict[str, str] = {
 # OperatorHub-aligned review window (America/Chicago calendar dates).
 DUE_SOON_DAYS = 30
 DEFAULT_REVIEW_FREQUENCY_DAYS = 365
+
+ReviewFrequencyUnit = Literal["days", "months", "years"]
+
+REVIEW_FREQUENCY_UNITS: dict[str, str] = {
+    "days": "Days",
+    "months": "Months",
+    "years": "Years",
+}
+
+DEFAULT_REVIEW_FREQUENCY_UNIT: ReviewFrequencyUnit = "days"
+
+# Seeded by migration 0025 into documents.document_classifications
+# (code, name, display_order). Admins may add/edit/deactivate rows.
+CLASSIFICATIONS: tuple[tuple[str, str, int], ...] = (
+    ("CTRL", "Controlled", 1),
+    ("REF", "Reference", 2),
+    ("EXT", "External", 3),
+    ("INFO", "Informational", 4),
+)
+
+CLASSIFICATION_CODE_PATTERN = "^[A-Z][A-Z0-9]{1,15}$"
+MAX_CLASSIFICATION_NAME = 200
+MAX_CLASSIFICATION_DESCRIPTION = 1000
+MAX_CLASSIFICATION_CODE_LENGTH = 16
 
 # Seeded by migration 0021 into documents.departments (code, name, display_order).
 DEPARTMENTS: tuple[tuple[str, str, int], ...] = (

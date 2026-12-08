@@ -13,11 +13,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit.recorder import AuditChange, record_changes
-from app.documents.models import ControlledDocument, Department
+from app.documents.models import ControlledDocument, Department, DocumentClassification
 from app.documents.reference import (
     DEFAULT_DOCUMENT_SOURCE,
     DEFAULT_DOCUMENT_STATUS,
     DEFAULT_DOCUMENT_TYPE,
+    DEFAULT_REVIEW_FREQUENCY_UNIT,
     DOCUMENT_SOURCES,
     DOCUMENT_STATUSES,
     DOCUMENT_TYPES,
@@ -31,8 +32,10 @@ from app.documents.reference import (
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
     REVIEW_COMPLIANCE_LABELS,
+    REVIEW_FREQUENCY_UNITS,
     ReviewComplianceCode,
 )
+from app.documents.review_schedule import format_frequency_label
 from app.documents.schemas import (
     ControlledDocumentArchive,
     ControlledDocumentCreate,
@@ -253,6 +256,38 @@ def _department(db: Session, department_id: int, *, require_active: bool) -> Dep
     return row
 
 
+def _classification(
+    db: Session, classification_id: int | None, *, require_active: bool
+) -> DocumentClassification | None:
+    if classification_id is None:
+        return None
+    row = db.get(DocumentClassification, classification_id)
+    if row is None:
+        raise DocumentRuleError(
+            "classification_not_found",
+            "Select a classification.",
+            field="classificationId",
+        )
+    if require_active and not row.active:
+        raise DocumentRuleError(
+            "classification_inactive",
+            "Select an active classification.",
+            field="classificationId",
+        )
+    return row
+
+
+def _normalize_frequency_unit(value: str | None) -> str:
+    code = (value or DEFAULT_REVIEW_FREQUENCY_UNIT).strip().casefold()
+    if code not in REVIEW_FREQUENCY_UNITS:
+        raise DocumentRuleError(
+            "review_frequency_unit_invalid",
+            "Select days, months, or years for the review frequency.",
+            field="reviewFrequencyUnit",
+        )
+    return code
+
+
 def _snapshot(row: ControlledDocument) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -261,8 +296,13 @@ def _snapshot(row: ControlledDocument) -> dict[str, Any]:
         "title": row.title,
         "document_type": row.document_type,
         "department_id": row.department_id,
+        "classification_id": row.classification_id,
         "revision": row.revision,
+        "revision_effective_date": (
+            row.revision_effective_date.isoformat() if row.revision_effective_date else None
+        ),
         "review_frequency_days": row.review_frequency_days,
+        "review_frequency_unit": row.review_frequency_unit,
         "due_next": row.due_next.isoformat() if row.due_next else None,
         "last_completed_on": (
             row.last_completed_on.isoformat() if row.last_completed_on else None
@@ -282,18 +322,26 @@ def _snapshot(row: ControlledDocument) -> dict[str, Any]:
 
 def _out(row: ControlledDocument, *, today: dt.date) -> ControlledDocumentOut:
     dept = row.department
+    classification = row.classification
+    unit = row.review_frequency_unit or DEFAULT_REVIEW_FREQUENCY_UNIT
     compliance = review_compliance(row.due_next, today=today)
     return ControlledDocumentOut(
         id=row.id,
         document_number=row.document_number,
         title=row.title,
         document_type=row.document_type,
-        document_type_label=DOCUMENT_TYPES[row.document_type],
+        document_type_label=DOCUMENT_TYPES.get(row.document_type, row.document_type),
         department_id=row.department_id,
         department_code=dept.code,
         department_name=dept.name,
+        classification_id=row.classification_id,
+        classification_code=classification.code if classification else None,
+        classification_name=classification.name if classification else None,
         revision=row.revision,
+        revision_effective_date=row.revision_effective_date,
         review_frequency_days=row.review_frequency_days,
+        review_frequency_unit=unit,  # type: ignore[arg-type]
+        review_frequency_label=format_frequency_label(row.review_frequency_days, unit),
         due_next=row.due_next,
         last_completed_on=row.last_completed_on,
         document_owner=row.document_owner,
@@ -386,6 +434,7 @@ def list_controlled_documents(
     q: str | None = None,
     department_id: int | None = None,
     document_type: str | None = None,
+    classification_id: int | None = None,
     review_compliance_filter: ReviewComplianceFilter = "all",
     status: DocumentStatusFilter = "active",
     today: dt.date | None = None,
@@ -394,7 +443,10 @@ def list_controlled_documents(
     soon = as_of + dt.timedelta(days=DUE_SOON_DAYS)
     statement = (
         select(ControlledDocument)
-        .options(joinedload(ControlledDocument.department))
+        .options(
+            joinedload(ControlledDocument.department),
+            joinedload(ControlledDocument.classification),
+        )
         .join(Department)
     )
 
@@ -412,6 +464,8 @@ def list_controlled_documents(
         statement = statement.where(ControlledDocument.department_id == department_id)
     if document_type:
         statement = statement.where(ControlledDocument.document_type == document_type)
+    if classification_id is not None:
+        statement = statement.where(ControlledDocument.classification_id == classification_id)
 
     text = q.strip() if q else ""
     if text:
@@ -457,7 +511,10 @@ def get_controlled_document(db: Session, document_id: int) -> ControlledDocument
     row = db.get(
         ControlledDocument,
         document_id,
-        options=(joinedload(ControlledDocument.department),),
+        options=(
+            joinedload(ControlledDocument.department),
+            joinedload(ControlledDocument.classification),
+        ),
     )
     if row is None:
         raise DocumentNotFoundError(document_id)
@@ -477,7 +534,11 @@ def create_controlled_document(
     status = _normalize_status(request.status or DEFAULT_DOCUMENT_STATUS)
     source = _normalize_source(request.source or DEFAULT_DOCUMENT_SOURCE)
     source_id = _normalize_source_id(request.source_id)
+    frequency_unit = _normalize_frequency_unit(request.review_frequency_unit)
     department = _department(db, request.department_id, require_active=True)
+    classification = _classification(
+        db, request.classification_id, require_active=True
+    )
     _assert_unique(
         db,
         department_id=department.id,
@@ -491,8 +552,11 @@ def create_controlled_document(
         title=title,
         document_type=document_type,
         department_id=department.id,
+        classification_id=classification.id if classification else None,
         revision=revision,
+        revision_effective_date=request.revision_effective_date,
         review_frequency_days=request.review_frequency_days,
+        review_frequency_unit=frequency_unit,
         due_next=request.due_next,
         last_completed_on=request.last_completed_on,
         document_owner=owner,
@@ -508,6 +572,7 @@ def create_controlled_document(
         updated_by=actor.actor_id,
     )
     row.department = department
+    row.classification = classification
     db.add(row)
     change_set = uuid.uuid4()
     try:
@@ -550,10 +615,19 @@ def update_controlled_document(
     owner = _normalize_owner(request.document_owner)
     url = validate_sharepoint_url(request.sharepoint_url)
     status = _normalize_status(request.status)
+    frequency_unit = _normalize_frequency_unit(request.review_frequency_unit)
     department = _department(
         db,
         request.department_id,
         require_active=request.department_id != row.department_id,
+    )
+    classification = _classification(
+        db,
+        request.classification_id,
+        require_active=(
+            request.classification_id is not None
+            and request.classification_id != row.classification_id
+        ),
     )
 
     if request.due_next != row.due_next:
@@ -583,8 +657,11 @@ def update_controlled_document(
     row.title = title
     row.document_type = document_type
     row.department_id = department.id
+    row.classification_id = classification.id if classification else None
     row.revision = revision
+    row.revision_effective_date = request.revision_effective_date
     row.review_frequency_days = request.review_frequency_days
+    row.review_frequency_unit = frequency_unit
     row.due_next = request.due_next
     row.last_completed_on = request.last_completed_on
     row.document_owner = owner

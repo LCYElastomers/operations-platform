@@ -30,7 +30,7 @@ from app.documents.reference import (
     REVIEW_STATUSES,
 )
 from app.documents.register_service import DocumentNotFoundError, review_compliance
-from app.documents.review_schedule import calculate_next_review_schedule
+from app.documents.review_schedule import calculate_next_review_schedule, format_frequency_label
 from app.documents.review_workflow import (
     ReviewCommand,
     ReviewState,
@@ -296,6 +296,7 @@ def _snapshot(review: DocumentReview) -> dict[str, Any]:
         "assigned_reviewer_user_id": review.assigned_reviewer_user_id,
         "due_date": review.due_date.isoformat(),
         "frequency_days_snapshot": review.frequency_days_snapshot,
+        "frequency_unit_snapshot": getattr(review, "frequency_unit_snapshot", None) or "days",
         "started_at": review.started_at.isoformat() if review.started_at else None,
         "outcome": review.outcome,
         "general_findings": review.general_findings,
@@ -449,6 +450,11 @@ def _out(review: DocumentReview, *, names: dict[str, str], today: dt.date) -> Do
         due_date=review.due_date,
         started_at=review.started_at,
         frequency_days_snapshot=review.frequency_days_snapshot,
+        frequency_unit_snapshot=getattr(review, "frequency_unit_snapshot", None) or "days",
+        frequency_label=format_frequency_label(
+            review.frequency_days_snapshot,
+            getattr(review, "frequency_unit_snapshot", None) or "days",
+        ),
         outcome=review.outcome,
         outcome_label=outcome_label,
         general_findings=review.general_findings,
@@ -529,6 +535,7 @@ def _complete_review(
         previous_due_next=document.due_next,
         review_frequency_days=review.frequency_days_snapshot,
         completed_at=actor.now,
+        review_frequency_unit=getattr(review, "frequency_unit_snapshot", None) or "days",
     )
     document.last_completed_on = schedule.completed_date
     document.due_next = schedule.next_due_date
@@ -807,6 +814,7 @@ def create_review(
         assigned_reviewer_user_id=reviewer_id,
         due_date=due_date,
         frequency_days_snapshot=document.review_frequency_days,
+        frequency_unit_snapshot=document.review_frequency_unit or "days",
         requires_secondary_approval=document.requires_secondary_approval,
         version=1,
         created_at=actor.now,
