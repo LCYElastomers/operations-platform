@@ -7,12 +7,14 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit.recorder import AuditChange, record_changes
 from app.auth import people
+from app.auth.models import Role, RolePermission, User, UserRole
+from app.core.permissions import Permission
 from app.documents import register_service
 from app.documents.models import ControlledDocument, DocumentReview, DocumentReviewAction
 from app.documents.reference import (
@@ -48,6 +50,8 @@ from app.documents.schemas import (
     DocumentReviewReassign,
     DocumentReviewSignOff,
     DocumentReviewVersioned,
+    EligibleReviewerListOut,
+    EligibleReviewerOut,
     NextStepOut,
     NextStepPrimaryActionOut,
     ReviewTrackerItemOut,
@@ -55,6 +59,9 @@ from app.documents.schemas import (
 )
 from app.documents.service import Actor
 from app.safety.site_calendar import site_today
+
+REVIEWER_PERMISSION = Permission.DOCUMENT_CONTROL_REVIEW.value
+MAX_REVIEWER_SEARCH_RESULTS = 50
 
 ENTITY_TYPE = "documents.document_review"
 
@@ -168,6 +175,96 @@ def require_assigned(actor: Actor, review: DocumentReview) -> None:
             "not_assigned_reviewer",
             "Only the assigned reviewer can perform this action.",
         )
+
+
+def _eligible_reviewer_statement(*, q: str | None = None):
+    filters = [
+        User.status == "active",
+        Role.active.is_(True),
+        RolePermission.permission_code == REVIEWER_PERMISSION,
+    ]
+    text = q.strip() if q else ""
+    if text:
+        pattern = f"%{text}%"
+        filters.append(or_(User.name.ilike(pattern), User.email.ilike(pattern)))
+    return (
+        select(User.id, User.name, User.email)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.code == UserRole.role_code)
+        .join(RolePermission, RolePermission.role_code == Role.code)
+        .where(*filters)
+        .group_by(User.id, User.name, User.email)
+        .order_by(func.lower(User.name), User.email)
+        .limit(MAX_REVIEWER_SEARCH_RESULTS)
+    )
+
+
+def user_has_review_permission(db: Session, user_id: uuid.UUID) -> bool:
+    return (
+        db.scalar(
+            select(User.id)
+            .join(UserRole, UserRole.user_id == User.id)
+            .join(Role, Role.code == UserRole.role_code)
+            .join(RolePermission, RolePermission.role_code == Role.code)
+            .where(
+                User.id == user_id,
+                User.status == "active",
+                Role.active.is_(True),
+                RolePermission.permission_code == REVIEWER_PERMISSION,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def require_eligible_reviewer(db: Session, reviewer_id: str) -> uuid.UUID:
+    """Active platform user who effectively holds ``documentControl.review``."""
+    text = reviewer_id.strip()
+    if not text:
+        raise ReviewRuleError(
+            "reviewer_required",
+            "Select an assigned reviewer.",
+            field="assignedReviewerUserId",
+        )
+    try:
+        reviewer_uuid = uuid.UUID(text)
+    except ValueError as error:
+        raise ReviewRuleError(
+            "reviewer_invalid",
+            "Select a valid platform user as reviewer.",
+            field="assignedReviewerUserId",
+        ) from error
+    user = db.get(User, reviewer_uuid)
+    if user is None:
+        raise ReviewRuleError(
+            "reviewer_not_found",
+            "Select a valid platform user as reviewer.",
+            field="assignedReviewerUserId",
+        )
+    if user.status != "active":
+        raise ReviewRuleError(
+            "reviewer_inactive",
+            "Assigned reviewer must be an active platform user.",
+            field="assignedReviewerUserId",
+        )
+    if not user_has_review_permission(db, reviewer_uuid):
+        raise ReviewRuleError(
+            "reviewer_not_eligible",
+            "Assigned reviewer must have Document Control review permission.",
+            field="assignedReviewerUserId",
+        )
+    return reviewer_uuid
+
+
+def list_eligible_reviewers(db: Session, *, q: str | None = None) -> EligibleReviewerListOut:
+    rows = db.execute(_eligible_reviewer_statement(q=q)).all()
+    return EligibleReviewerListOut(
+        reviewers=[
+            EligibleReviewerOut(id=str(user_id), name=name, email=email)
+            for user_id, name, email in rows
+        ]
+    )
 
 
 def _action_counts(review: DocumentReview) -> tuple[int, int]:
@@ -683,27 +780,8 @@ def create_review(
             "Restore the document before scheduling a review.",
             field="documentId",
         )
-    reviewer_id = body.assigned_reviewer_user_id.strip()
-    if not reviewer_id:
-        raise ReviewRuleError(
-            "reviewer_required",
-            "Select an assigned reviewer.",
-            field="assignedReviewerUserId",
-        )
-    try:
-        reviewer_uuid = uuid.UUID(reviewer_id)
-    except ValueError as error:
-        raise ReviewRuleError(
-            "reviewer_invalid",
-            "Select a valid platform user as reviewer.",
-            field="assignedReviewerUserId",
-        ) from error
-    if not people.is_active_user(db, reviewer_uuid):
-        raise ReviewRuleError(
-            "reviewer_inactive",
-            "Assigned reviewer must be an active platform user.",
-            field="assignedReviewerUserId",
-        )
+    reviewer_uuid = require_eligible_reviewer(db, body.assigned_reviewer_user_id)
+    reviewer_id = str(reviewer_uuid)
 
     open_count = (
         db.scalar(
@@ -1076,27 +1154,8 @@ def reassign(
     db: Session, review_id: int, body: DocumentReviewReassign, actor: Actor
 ) -> DocumentReviewOut:
     review = _locked_review(db, review_id, body.version)
-    reviewer_id = body.assigned_reviewer_user_id.strip()
-    if not reviewer_id:
-        raise ReviewRuleError(
-            "reviewer_required",
-            "Select an assigned reviewer.",
-            field="assignedReviewerUserId",
-        )
-    try:
-        reviewer_uuid = uuid.UUID(reviewer_id)
-    except ValueError as error:
-        raise ReviewRuleError(
-            "reviewer_invalid",
-            "Select a valid platform user as reviewer.",
-            field="assignedReviewerUserId",
-        ) from error
-    if not people.is_active_user(db, reviewer_uuid):
-        raise ReviewRuleError(
-            "reviewer_inactive",
-            "Assigned reviewer must be an active platform user.",
-            field="assignedReviewerUserId",
-        )
+    reviewer_uuid = require_eligible_reviewer(db, body.assigned_reviewer_user_id)
+    reviewer_id = str(reviewer_uuid)
     try:
         apply_review_command(
             _state(review),

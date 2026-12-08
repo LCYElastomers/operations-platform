@@ -11,11 +11,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from postgres_support import requires_postgres
 from principals import as_user
-from sqlalchemy import Connection, Engine, select, text
+from sqlalchemy import Connection, Engine, insert, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.audit.models import AuditEvent
-from app.auth.models import User
+from app.auth.models import User, UserRole
 from app.core.authorization import get_user_principal
 from app.core.config import Settings, get_settings
 from app.core.permissions import Permission
@@ -27,7 +27,9 @@ from app.documents.review_service import (
     add_action,
     create_review,
     get_review,
+    list_eligible_reviewers,
     prepare_signoff,
+    reassign,
     resolve_action,
     sign_off,
     start_review,
@@ -37,6 +39,7 @@ from app.documents.schemas import (
     DocumentReviewActionCreate,
     DocumentReviewActionResolve,
     DocumentReviewCreate,
+    DocumentReviewReassign,
     DocumentReviewSignOff,
     DocumentReviewVersioned,
 )
@@ -129,32 +132,67 @@ def app(maker: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch) -> FastAP
     return application
 
 
-def _ensure_user(db: Session, user_id: str, email: str) -> None:
-    existing = db.get(User, uuid.UUID(user_id))
-    if existing is not None:
-        return
+def _ensure_user(
+    db: Session,
+    user_id: str,
+    email: str,
+    *,
+    name: str | None = None,
+    status: str = "active",
+    roles: tuple[str, ...] = (),
+) -> uuid.UUID:
+    user_uuid = uuid.UUID(user_id)
+    existing = db.get(User, user_uuid)
     now = dt.datetime.now(dt.UTC)
-    db.add(
-        User(
-            id=uuid.UUID(user_id),
-            email=email.lower(),
-            name=email.split("@")[0],
-            status="active",
-            password_hash=None,
-            created_at=now,
-            created_by="test",
-            updated_at=now,
-            updated_by="test",
+    if existing is None:
+        db.add(
+            User(
+                id=user_uuid,
+                email=email.lower(),
+                name=name or email.split("@")[0],
+                status=status,
+                password_hash=None,
+                created_at=now,
+                created_by="test",
+                updated_at=now,
+                updated_by="test",
+            )
         )
-    )
+        db.flush()
+    else:
+        existing.email = email.lower()
+        existing.name = name or existing.name
+        existing.status = status
+        existing.updated_at = now
+        existing.updated_by = "test"
+        db.flush()
+    for role in roles:
+        already = db.scalar(
+            select(UserRole.user_id).where(
+                UserRole.user_id == user_uuid, UserRole.role_code == role
+            )
+        )
+        if already is None:
+            db.execute(
+                insert(UserRole).values(
+                    user_id=user_uuid, role_code=role, assigned_by="test"
+                )
+            )
     db.flush()
+    return user_uuid
 
 
 def _document(db: Session, *, secondary: bool = False):
     actor = Actor("00000000-0000-4000-8000-000000000001", dt.datetime.now(dt.UTC))
     qual = db.scalar(select(Department).where(Department.code == "QUAL"))
     assert qual is not None
-    _ensure_user(db, REVIEWER, "reviewer@example.com")
+    _ensure_user(
+        db,
+        REVIEWER,
+        "reviewer@example.com",
+        name="Eligible Reviewer",
+        roles=("DOCUMENT_CONTROL_USER",),
+    )
     _ensure_user(db, APPROVER, "approver@example.com")
     doc = create_controlled_document(
         db,
@@ -390,4 +428,143 @@ def test_secondary_approval_and_http_tracker(app: FastAPI, db_session: Session) 
         setup = client.get("/api/v1/documents/setup")
         assert setup.json()["reviewsReady"] is True
 
+    app.dependency_overrides.clear()
+
+
+@requires_postgres
+def test_eligible_reviewer_search_and_assignment_rules(
+    app: FastAPI, db_session: Session
+) -> None:
+    doc, actor = _document(db_session)
+    eligible_id = str(uuid.uuid4())
+    other_eligible_id = str(uuid.uuid4())
+    inactive_id = str(uuid.uuid4())
+    unauthorized_id = str(uuid.uuid4())
+    _ensure_user(
+        db_session,
+        eligible_id,
+        "alice.review@example.com",
+        name="Alice Reviewer",
+        roles=("DOCUMENT_CONTROL_USER",),
+    )
+    _ensure_user(
+        db_session,
+        other_eligible_id,
+        "bob.review@example.com",
+        name="Bob Reviewer",
+        roles=("DOCUMENT_CONTROL_ADMIN",),
+    )
+    _ensure_user(
+        db_session,
+        inactive_id,
+        "inactive.review@example.com",
+        name="Inactive Reviewer",
+        status="inactive",
+        roles=("DOCUMENT_CONTROL_USER",),
+    )
+    _ensure_user(
+        db_session,
+        unauthorized_id,
+        "viewer.only@example.com",
+        name="Viewer Only",
+        roles=("VIEWER",),
+    )
+    db_session.commit()
+
+    listed = list_eligible_reviewers(db_session)
+    ids = {row.id for row in listed.reviewers}
+    assert eligible_id in ids
+    assert other_eligible_id in ids
+    assert REVIEWER in ids
+    assert inactive_id not in ids
+    assert unauthorized_id not in ids
+
+    searched = list_eligible_reviewers(db_session, q="alice.review")
+    assert [row.id for row in searched.reviewers] == [eligible_id]
+    by_name = list_eligible_reviewers(db_session, q="Bob Reviewer")
+    assert [row.id for row in by_name.reviewers] == [other_eligible_id]
+
+    with pytest.raises(ReviewRuleError) as inactive:
+        create_review(
+            db_session,
+            doc.id,
+            DocumentReviewCreate(assigned_reviewer_user_id=inactive_id),
+            actor,
+        )
+    assert inactive.value.error == "reviewer_inactive"
+    assert inactive.value.field == "assignedReviewerUserId"
+    db_session.rollback()
+
+    with pytest.raises(ReviewRuleError) as unauthorized:
+        create_review(
+            db_session,
+            doc.id,
+            DocumentReviewCreate(assigned_reviewer_user_id=unauthorized_id),
+            actor,
+        )
+    assert unauthorized.value.error == "reviewer_not_eligible"
+    assert unauthorized.value.field == "assignedReviewerUserId"
+    db_session.rollback()
+
+    review = create_review(
+        db_session,
+        doc.id,
+        DocumentReviewCreate(assigned_reviewer_user_id=eligible_id),
+        actor,
+    )
+    db_session.commit()
+    assert review.assigned_reviewer_user_id == eligible_id
+
+    with pytest.raises(ReviewRuleError) as reassign_inactive:
+        reassign(
+            db_session,
+            review.id,
+            DocumentReviewReassign(version=review.version, assigned_reviewer_user_id=inactive_id),
+            actor,
+        )
+    assert reassign_inactive.value.error == "reviewer_inactive"
+    db_session.rollback()
+
+    with pytest.raises(ReviewRuleError) as reassign_unauthorized:
+        reassign(
+            db_session,
+            review.id,
+            DocumentReviewReassign(
+                version=review.version, assigned_reviewer_user_id=unauthorized_id
+            ),
+            actor,
+        )
+    assert reassign_unauthorized.value.error == "reviewer_not_eligible"
+    db_session.rollback()
+
+    moved = reassign(
+        db_session,
+        review.id,
+        DocumentReviewReassign(
+            version=review.version, assigned_reviewer_user_id=other_eligible_id
+        ),
+        actor,
+    )
+    db_session.commit()
+    assert moved.assigned_reviewer_user_id == other_eligible_id
+
+    app.dependency_overrides[get_user_principal] = lambda: as_user(
+        P.DOCUMENT_CONTROL_VIEW,
+        P.DOCUMENT_CONTROL_MANAGE_REVIEWS,
+    )
+    with TestClient(app) as client:
+        directory = client.get("/api/v1/documents/reviewers?q=alice.review")
+        assert directory.status_code == 200, directory.text
+        payload = directory.json()["reviewers"]
+        assert len(payload) == 1
+        assert payload[0]["id"] == eligible_id
+        assert payload[0]["email"] == "alice.review@example.com"
+
+        forbidden = client.post(
+            f"/api/v1/documents/reviews/{review.id}/reassign",
+            json={"version": moved.version, "assignedReviewerUserId": unauthorized_id},
+            headers=HEADERS,
+        )
+        assert forbidden.status_code == 422
+        assert forbidden.json()["detail"]["error"] == "reviewer_not_eligible"
     app.dependency_overrides.clear()

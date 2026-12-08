@@ -2,6 +2,7 @@
 
 DOCCTRL-010: foundation reads. DOCCTRL-020: department administration.
 DOCCTRL-030: controlled-document register. DOCCTRL-040: review lifecycle.
+DOCCTRL-040A: eligible reviewer directory for assignment.
 """
 
 import datetime as dt
@@ -40,6 +41,7 @@ from app.documents.schemas import (
     DocumentReviewVersioned,
     DocumentStatusFilter,
     DocumentTypeListOut,
+    EligibleReviewerListOut,
     ReviewComplianceFilter,
     ReviewTrackerOut,
     SetupOut,
@@ -364,6 +366,16 @@ def _review_write_errors() -> tuple[type[BaseException], ...]:
 @router.get("/reviews/tracker", response_model=ReviewTrackerOut)
 def get_review_tracker(_viewer: Viewer, db: Db) -> ReviewTrackerOut:
     return review_service.list_tracker(db)
+
+
+@router.get("/reviewers", response_model=EligibleReviewerListOut)
+def list_eligible_reviewers(
+    _viewer: Viewer,
+    db: Db,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+) -> EligibleReviewerListOut:
+    """Active users with effective ``documentControl.review`` permission."""
+    return review_service.list_eligible_reviewers(db, q=q)
 
 
 @router.get(

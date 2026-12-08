@@ -297,3 +297,13 @@ class ReviewTrackerItemOut(CamelModel):
 
 class ReviewTrackerOut(CamelModel):
     items: list[ReviewTrackerItemOut]
+
+
+class EligibleReviewerOut(CamelModel):
+    id: str
+    name: str
+    email: str
+
+
+class EligibleReviewerListOut(CamelModel):
+    reviewers: list[EligibleReviewerOut]

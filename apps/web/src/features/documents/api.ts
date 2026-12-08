@@ -313,6 +313,25 @@ export type ReviewTrackerItem = {
   reviewDueDate: string | null;
 };
 
+export type EligibleReviewer = {
+  id: string;
+  name: string;
+  email: string;
+};
+
+export function fetchEligibleReviewers(
+  q = "",
+  signal?: AbortSignal,
+): Promise<{ reviewers: EligibleReviewer[] }> {
+  const params = new URLSearchParams();
+  if (q.trim()) params.set("q", q.trim());
+  const query = params.toString();
+  return apiGet<{ reviewers: EligibleReviewer[] }>(
+    `/api/v1/documents/reviewers${query ? `?${query}` : ""}`,
+    { signal },
+  );
+}
+
 export function fetchReviewTracker(): Promise<{ items: ReviewTrackerItem[] }> {
   return apiGet<{ items: ReviewTrackerItem[] }>("/api/v1/documents/reviews/tracker");
 }

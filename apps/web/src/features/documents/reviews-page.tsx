@@ -25,6 +25,7 @@ import {
   type ReviewCompliance,
   type ReviewTrackerItem,
 } from "./api";
+import { ReviewerSelect } from "./reviewer-select";
 
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -334,7 +335,7 @@ export function DocumentsReviewsPage({
           setFormError(null);
         }}
         title="Schedule review"
-        description="Create an open review cycle for this document. The assigned reviewer must match their user ID."
+        description="Create an open review cycle for this document. Only active users with Document Control review permission can be assigned."
       >
         {scheduling && (
           <form
@@ -349,15 +350,14 @@ export function DocumentsReviewsPage({
               {" — "}
               {scheduling.title}
             </p>
-            <TextField
-              label="Assigned reviewer user ID"
+            <ReviewerSelect
+              id="schedule-reviewer"
               value={createForm.assignedReviewerUserId}
               required
-              maxLength={64}
-              hint="Enter the reviewer's platform user UUID."
+              hint="Search active users who can perform Document Control reviews."
               error={fieldError(formError, "assignedReviewerUserId")}
-              onChange={(e) =>
-                setCreateForm({ ...createForm, assignedReviewerUserId: e.target.value })
+              onChange={(assignedReviewerUserId) =>
+                setCreateForm({ ...createForm, assignedReviewerUserId })
               }
             />
             <TextField

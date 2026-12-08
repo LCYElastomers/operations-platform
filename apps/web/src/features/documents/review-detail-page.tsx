@@ -33,6 +33,7 @@ import {
   type DocumentReviewAction,
   type ReviewStatus,
 } from "./api";
+import { ReviewerSelect } from "./reviewer-select";
 
 const STATUS_ORDER: ReviewStatus[] = [
   "scheduled",
@@ -867,13 +868,15 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             reassign.mutate();
           }}
         >
-          <TextField
-            label="New reviewer user ID"
+          <ReviewerSelect
+            id="reassign-reviewer"
+            label="New reviewer"
             value={reassignUserId}
+            selectedLabel={review.assignedReviewerName}
             required
-            maxLength={64}
+            hint="Search active users who can perform Document Control reviews."
             error={fieldError(reassignError, "assignedReviewerUserId")}
-            onChange={(e) => setReassignUserId(e.target.value)}
+            onChange={setReassignUserId}
           />
           {reassignError != null && !fieldError(reassignError, "assignedReviewerUserId") && (
             <p role="alert" className="text-sm text-destructive">
