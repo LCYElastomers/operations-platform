@@ -96,6 +96,8 @@ type BarChartProps = {
   loading?: boolean;
   /** Below the plot, e.g. a data table alternative to the chart. */
   footer?: React.ReactNode;
+  /** Invoked when a category axis label/bar is clicked (filters, drill-down). */
+  onCategoryClick?: (category: string, index: number) => void;
   className?: string;
 };
 
@@ -114,6 +116,7 @@ export function BarChart({
   emptyState,
   loading = false,
   footer,
+  onCategoryClick,
   className,
 }: BarChartProps) {
   const hasData = [...series, ...lines].some((s) => s.values.some((value) => value !== null));
@@ -144,6 +147,7 @@ export function BarChart({
           orientation={orientation}
           height={height}
           showValues={showValues}
+          onCategoryClick={onCategoryClick}
         />
       ) : (
         <div className="flex flex-1 items-center justify-center">
@@ -174,6 +178,7 @@ function BarChartBody({
   orientation,
   height,
   showValues,
+  onCategoryClick,
 }: {
   title: string;
   categories: string[];
@@ -185,10 +190,13 @@ function BarChartBody({
   orientation: "vertical" | "horizontal";
   height: number;
   showValues: boolean;
+  onCategoryClick?: (category: string, index: number) => void;
 }) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const categoriesRef = useRef(categories);
+  const onCategoryClickRef = useRef(onCategoryClick);
 
   const toggle = (name: string) =>
     setHidden((current) => {
@@ -198,6 +206,11 @@ function BarChartBody({
     });
 
   useEffect(() => {
+    categoriesRef.current = categories;
+    onCategoryClickRef.current = onCategoryClick;
+  }, [categories, onCategoryClick]);
+
+  useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
 
@@ -205,6 +218,16 @@ function BarChartBody({
     chartRef.current = chart;
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(element);
+    chart.on("click", (params) => {
+      const handler = onCategoryClickRef.current;
+      if (!handler) return;
+      const index =
+        typeof params.dataIndex === "number"
+          ? params.dataIndex
+          : categoriesRef.current.indexOf(String(params.name ?? ""));
+      if (index < 0 || index >= categoriesRef.current.length) return;
+      handler(categoriesRef.current[index], index);
+    });
 
     return () => {
       observer.disconnect();
@@ -234,7 +257,13 @@ function BarChartBody({
       {legend.length > 1 && (
         <ChartLegend series={legend} hidden={hidden} onToggle={toggle} label="Series" />
       )}
-      <div ref={containerRef} role="img" aria-label={`${title} chart`} style={{ height }} className="w-full" />
+      <div
+        ref={containerRef}
+        role="img"
+        aria-label={`${title} chart`}
+        style={{ height }}
+        className={cn("w-full", onCategoryClick && "cursor-pointer")}
+      />
     </div>
   );
 }

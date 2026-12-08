@@ -307,3 +307,72 @@ class EligibleReviewerOut(CamelModel):
 
 class EligibleReviewerListOut(CamelModel):
     reviewers: list[EligibleReviewerOut]
+
+
+class DashboardKpisOut(CamelModel):
+    total_active: int
+    current: int
+    due_soon: int
+    overdue: int
+    unscheduled: int
+    awaiting_approval: int
+
+
+class ComplianceSliceOut(CamelModel):
+    code: str
+    label: str
+    count: int
+    percent: float
+
+
+class MonthCountOut(CamelModel):
+    year: int
+    month: int
+    label: str
+    count: int
+
+
+class DepartmentComplianceOut(CamelModel):
+    department_id: int
+    code: str
+    name: str
+    current: int
+    due_soon: int
+    overdue: int
+    unscheduled: int
+    total: int
+
+
+class DashboardDocumentItemOut(CamelModel):
+    document_id: int
+    document_number: str
+    title: str
+    document_type: str
+    department_id: int
+    department_code: str
+    department_name: str
+    review_frequency_days: int
+    due_next: dt.date | None = None
+    last_completed_on: dt.date | None = None
+    review_compliance: str
+    review_compliance_label: str
+    days_until_due: int | None = None
+    days_overdue: int | None = None
+    sharepoint_url: str | None = None
+    open_review_id: int | None = None
+    open_review_status: str | None = None
+    open_review_status_label: str | None = None
+    assigned_reviewer_user_id: str | None = None
+    assigned_reviewer_name: str | None = None
+    review_due_date: dt.date | None = None
+
+
+class ComplianceDashboardOut(CamelModel):
+    as_of: dt.date
+    due_soon_days: int
+    kpis: DashboardKpisOut
+    compliance: list[ComplianceSliceOut]
+    upcoming_by_month: list[MonthCountOut]
+    by_department: list[DepartmentComplianceOut]
+    completion_trend: list[MonthCountOut]
+    items: list[DashboardDocumentItemOut]

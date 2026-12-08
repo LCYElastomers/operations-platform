@@ -3,6 +3,7 @@
 DOCCTRL-010: foundation reads. DOCCTRL-020: department administration.
 DOCCTRL-030: controlled-document register. DOCCTRL-040: review lifecycle.
 DOCCTRL-040A: eligible reviewer directory for assignment.
+DOCCTRL-050: compliance dashboard.
 """
 
 import datetime as dt
@@ -16,9 +17,10 @@ from sqlalchemy.orm import Session
 from app.core.authorization import UserPrincipal, require_permission
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
-from app.documents import register_service, review_service, service
+from app.documents import dashboard_service, register_service, review_service, service
 from app.documents.schemas import (
     ActiveFilter,
+    ComplianceDashboardOut,
     ControlledDocumentArchive,
     ControlledDocumentCreate,
     ControlledDocumentListOut,
@@ -150,6 +152,33 @@ def _commit[T](db: Session, result: T) -> T:
 @router.get("/setup", response_model=SetupOut)
 def get_setup(_viewer: Viewer, db: Db) -> SetupOut:
     return service.setup_status(db)
+
+
+@router.get("/dashboard", response_model=ComplianceDashboardOut)
+def get_compliance_dashboard(
+    _viewer: Viewer,
+    db: Db,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    department_id: Annotated[int | None, Query(alias="departmentId", ge=1)] = None,
+    document_type: Annotated[str | None, Query(alias="documentType")] = None,
+    review_status: Annotated[ReviewComplianceFilter, Query(alias="reviewStatus")] = "all",
+    awaiting_approval: Annotated[bool, Query(alias="awaitingApproval")] = False,
+    due_month: Annotated[str | None, Query(alias="dueMonth", max_length=7)] = None,
+    completed_month: Annotated[
+        str | None, Query(alias="completedMonth", max_length=7)
+    ] = None,
+) -> ComplianceDashboardOut:
+    """Active-document compliance KPIs, charts, and actionable review list."""
+    return dashboard_service.build_compliance_dashboard(
+        db,
+        q=q,
+        department_id=department_id,
+        document_type=document_type,
+        review_compliance_filter=review_status,  # type: ignore[arg-type]
+        awaiting_approval=awaiting_approval,
+        due_month=due_month,
+        completed_month=completed_month,
+    )
 
 
 @router.get("/document-types", response_model=DocumentTypeListOut)

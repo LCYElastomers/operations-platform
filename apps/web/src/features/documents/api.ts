@@ -96,6 +96,106 @@ export function fetchSetup(): Promise<SetupStatus> {
   return apiGet<SetupStatus>("/api/v1/documents/setup");
 }
 
+export type DashboardKpis = {
+  totalActive: number;
+  current: number;
+  dueSoon: number;
+  overdue: number;
+  unscheduled: number;
+  awaitingApproval: number;
+};
+
+export type ComplianceSlice = {
+  code: ReviewCompliance | string;
+  label: string;
+  count: number;
+  percent: number;
+};
+
+export type MonthCount = {
+  year: number;
+  month: number;
+  label: string;
+  count: number;
+};
+
+export type DepartmentCompliance = {
+  departmentId: number;
+  code: string;
+  name: string;
+  current: number;
+  dueSoon: number;
+  overdue: number;
+  unscheduled: number;
+  total: number;
+};
+
+export type DashboardDocumentItem = {
+  documentId: number;
+  documentNumber: string;
+  title: string;
+  documentType: string;
+  departmentId: number;
+  departmentCode: string;
+  departmentName: string;
+  reviewFrequencyDays: number;
+  dueNext: string | null;
+  lastCompletedOn: string | null;
+  reviewCompliance: ReviewCompliance | string;
+  reviewComplianceLabel: string;
+  daysUntilDue: number | null;
+  daysOverdue: number | null;
+  sharepointUrl: string | null;
+  openReviewId: number | null;
+  openReviewStatus: string | null;
+  openReviewStatusLabel: string | null;
+  assignedReviewerUserId: string | null;
+  assignedReviewerName: string | null;
+  reviewDueDate: string | null;
+};
+
+export type ComplianceDashboard = {
+  asOf: string;
+  dueSoonDays: number;
+  kpis: DashboardKpis;
+  compliance: ComplianceSlice[];
+  upcomingByMonth: MonthCount[];
+  byDepartment: DepartmentCompliance[];
+  completionTrend: MonthCount[];
+  items: DashboardDocumentItem[];
+};
+
+export type ComplianceDashboardQuery = {
+  q?: string;
+  departmentId?: string;
+  documentType?: string;
+  reviewStatus?: ReviewCompliance | "all";
+  awaitingApproval?: boolean;
+  dueMonth?: string;
+  completedMonth?: string;
+};
+
+export function fetchComplianceDashboard(
+  query: ComplianceDashboardQuery = {},
+  signal?: AbortSignal,
+): Promise<ComplianceDashboard> {
+  const params = new URLSearchParams();
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  if (query.departmentId) params.set("departmentId", query.departmentId);
+  if (query.documentType) params.set("documentType", query.documentType);
+  if (query.reviewStatus && query.reviewStatus !== "all") {
+    params.set("reviewStatus", query.reviewStatus);
+  }
+  if (query.awaitingApproval) params.set("awaitingApproval", "true");
+  if (query.dueMonth) params.set("dueMonth", query.dueMonth);
+  if (query.completedMonth) params.set("completedMonth", query.completedMonth);
+  const qs = params.toString();
+  return apiGet<ComplianceDashboard>(
+    `/api/v1/documents/dashboard${qs ? `?${qs}` : ""}`,
+    { signal },
+  );
+}
+
 export function fetchDepartmentReference(): Promise<{ departments: Department[] }> {
   return apiGet<{ departments: Department[] }>("/api/v1/documents/departments/reference");
 }

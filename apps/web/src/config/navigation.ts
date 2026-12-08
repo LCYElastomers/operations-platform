@@ -350,7 +350,7 @@ export const navigation: NavSection[] = [
             status: "in-development",
             requires: { all: ["documentControl.view"] },
             description:
-              "Purpose of Document Control, foundation status and links into register, reviews and reports as they become available.",
+              "Compliance dashboard for active controlled documents: KPIs, charts, and an actionable review list.",
           },
           {
             id: "document-control-register",
