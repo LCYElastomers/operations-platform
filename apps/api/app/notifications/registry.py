@@ -62,6 +62,18 @@ PERMIT_VARIABLES = COMMON_VARIABLES + (
     "permit.url",
 )
 
+DOCUMENT_CONTROL_VARIABLES = COMMON_VARIABLES + (
+    "document.number",
+    "document.title",
+    "document.department",
+    "document.type",
+    "document.owner",
+    "review.due_date",
+    "review.status",
+    "review.url",
+    "assigned_reviewer.name",
+)
+
 EVENT_TYPES: tuple[EventTypeDef, ...] = (
     EventTypeDef(
         "psm.action.assigned",
@@ -209,6 +221,55 @@ EVENT_TYPES: tuple[EventTypeDef, ...] = (
         "notifications",
         "Administration Test Center send; never a production business event.",
         COMMON_VARIABLES + ("test.note",),
+    ),
+    EventTypeDef(
+        "document_control.review.assigned",
+        "Document Control review assigned",
+        "documentControl",
+        "A reviewer was assigned to a controlled-document review.",
+        DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.reassigned",
+        "Document Control review reassigned",
+        "documentControl",
+        "The assigned reviewer for a controlled-document review changed.",
+        DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.changes_required",
+        "Document Control changes required",
+        "documentControl",
+        "A required change was recorded on a controlled-document review.",
+        DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.ready_for_signoff",
+        "Document Control ready for sign-off",
+        "documentControl",
+        "All required changes were resolved and the review is ready for sign-off.",
+        DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.approval_requested",
+        "Document Control approval requested",
+        "documentControl",
+        "Secondary approval is required to complete a controlled-document review.",
+        DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.completed",
+        "Document Control review completed",
+        "documentControl",
+        "A controlled-document review was formally completed.",
+        DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.document.archived",
+        "Document Control document archived",
+        "documentControl",
+        "A controlled document was archived.",
+        DOCUMENT_CONTROL_VARIABLES,
     ),
 )
 

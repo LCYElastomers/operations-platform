@@ -2,8 +2,9 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import create_engine, pool
+from sqlalchemy.engine import make_url
 
-from app.core.config import get_settings
+from app.core.config import PRODUCTION_SHAPED_DATABASE_NAME, get_settings
 from app.db.base import ALEMBIC_VERSION_SCHEMA, ALEMBIC_VERSION_TABLE, MANAGED_SCHEMAS
 from app.models import Base
 
@@ -24,10 +25,22 @@ def include_name(name: str | None, type_: str, parent_names: object) -> bool:
 
 
 def _database_url() -> str:
-    database_url = get_settings().database_url
+    settings = get_settings()
+    database_url = settings.database_url
     if database_url is None:
         raise RuntimeError("DATABASE_URL must be set to run migrations")
-    return database_url.get_secret_value()
+    url = database_url.get_secret_value()
+    # Belt-and-suspenders: even if settings validation is bypassed, refuse the
+    # production-shaped database outside production.
+    if (
+        settings.environment != "production"
+        and make_url(url).database == PRODUCTION_SHAPED_DATABASE_NAME
+    ):
+        raise RuntimeError(
+            "Refusing Alembic against operations_platform when "
+            f"ENVIRONMENT={settings.environment}; use operations_platform_dev"
+        )
+    return url
 
 
 def _configure(**kwargs: object) -> None:

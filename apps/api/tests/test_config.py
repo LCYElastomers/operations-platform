@@ -86,3 +86,48 @@ def test_database_url_is_not_exposed_in_repr(monkeypatch: pytest.MonkeyPatch) ->
     assert "fixture-pw" not in repr(settings)
     assert settings.database_url is not None
     assert "fixture-pw" in settings.database_url.get_secret_value()
+
+
+@pytest.mark.parametrize("environment", ["development", "test"])
+def test_operations_platform_database_is_refused_outside_production(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://u:placeholder-pw@192.168.50.12:5432/operations_platform",
+    )
+
+    with pytest.raises(ValueError, match="must not target operations_platform"):
+        Settings(_env_file=None)
+
+
+def test_operations_platform_dev_is_allowed_in_development(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://u:placeholder-pw@192.168.50.12:5432/operations_platform_dev",
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url is not None
+    assert settings.database_url.get_secret_value().endswith("/operations_platform_dev")
+
+
+def test_operations_platform_remains_allowed_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("MOISTURE_DATA_SOURCE", "database")
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://u:placeholder-pw@db:5432/operations_platform",
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url is not None
+    assert settings.database_url.get_secret_value().endswith("/operations_platform")

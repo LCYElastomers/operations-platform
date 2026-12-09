@@ -3,6 +3,11 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+# Exact database name used by production. Development and test settings must
+# never point here; use operations_platform_dev / operations_platform_test.
+PRODUCTION_SHAPED_DATABASE_NAME = "operations_platform"
 
 # Identifiers that appear in logs (connector IDs, source systems, batch IDs)
 # are restricted to characters that cannot break log lines.
@@ -197,6 +202,19 @@ class Settings(BaseSettings):
             raise ValueError("SESSION_COOKIE_SECURE=false is not allowed in production")
         if self.session_idle_minutes > self.session_absolute_hours * 60:
             raise ValueError("SESSION_IDLE_MINUTES cannot exceed SESSION_ABSOLUTE_HOURS")
+        return self
+
+    @model_validator(mode="after")
+    def _development_database_is_isolated(self) -> Self:
+        """Refuse the production-shaped database name outside production."""
+        if self.environment == "production" or self.database_url is None:
+            return self
+        database_name = make_url(self.database_url.get_secret_value()).database
+        if database_name == PRODUCTION_SHAPED_DATABASE_NAME:
+            raise ValueError(
+                "DATABASE_URL must not target operations_platform when "
+                f"ENVIRONMENT={self.environment}; use operations_platform_dev"
+            )
         return self
 
     @model_validator(mode="after")

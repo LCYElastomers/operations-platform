@@ -2,10 +2,11 @@
 
 Safety
 ------
-Writes only to ``operations_platform_test``. Refuses production environment and
-any other database name. Never modifies the source workbook.
+Writes only to ``operations_platform_dev`` (or the shared test DB). Refuses
+production environment and any other database name. Never modifies the source
+workbook.
 
-Usage (from apps/api, with DATABASE_URL pointing at operations_platform_test)::
+Usage (from apps/api, with DATABASE_URL pointing at operations_platform_dev)::
 
     .\\.venv\\Scripts\\python.exe scripts\\seed_docctrl_dev_dataset.py
     .\\.venv\\Scripts\\python.exe scripts\\seed_docctrl_dev_dataset.py --validate-only
@@ -58,7 +59,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKBOOK = ROOT / "docs" / "QMS-001-1 Master Document List.xlsx"
 SEED_VERSION = "v1"
 SOURCE = "spreadsheet"
-ALLOWED_DATABASE_NAMES = frozenset({"operations_platform_test"})
+ALLOWED_DATABASE_NAMES = frozenset({"operations_platform_dev", "operations_platform_test"})
 FORBIDDEN_ENVIRONMENTS = frozenset({"production", "prod"})
 
 REVIEWER_ID = uuid.UUID("00000000-0000-4000-8000-d0c7e1000001")
@@ -124,7 +125,7 @@ def _load_process_database_url() -> tuple[str, str, str]:
     if not url:
         _die(
             "DATABASE_URL is not set in the process environment. "
-            "Point it at operations_platform_test before seeding."
+            "Point it at operations_platform_dev before seeding."
         )
     if environment in FORBIDDEN_ENVIRONMENTS:
         _die(f"ENVIRONMENT={environment} is not allowed for this seed.")

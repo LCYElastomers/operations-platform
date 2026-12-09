@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit.recorder import AuditChange, record_changes
+from app.documents import notifications as document_notifications
 from app.documents.models import ControlledDocument, Department, DocumentClassification
 from app.documents.reference import (
     DEFAULT_DOCUMENT_SOURCE,
@@ -739,6 +740,7 @@ def archive_controlled_document(
         old_value=old,
         new_value=_snapshot(row),
     )
+    document_notifications.notify_document_archived(db, document=row, actor=actor)
     db.flush()
     return _out(row, today=site_today(actor.now))
 

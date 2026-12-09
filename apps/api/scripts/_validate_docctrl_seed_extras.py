@@ -15,7 +15,7 @@ from app.documents.register_service import list_controlled_documents
 from app.documents.review_pdf import render_review_pdf
 from app.documents.review_service import _names_for_reviews
 
-ALLOWED = {"operations_platform_test"}
+ALLOWED = {"operations_platform_dev", "operations_platform_test"}
 
 
 def main() -> int:

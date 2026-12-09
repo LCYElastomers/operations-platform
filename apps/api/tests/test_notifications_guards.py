@@ -48,13 +48,27 @@ SECRET = "re_FIXTURE_notifications_secret_0123456789"  # noqa: S105
 NOTIFICATION_PERMISSIONS = {p for p in Permission if p.value.startswith("notifications.")}
 
 
-def _migration() -> ModuleType:
-    path = next(VERSIONS.glob("*-0018_notifications_email_platform.py"))
-    spec = importlib.util.spec_from_file_location("migration_0018_guard", path)
+def _load_migration(path: Path, name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _migration() -> ModuleType:
+    path = next(VERSIONS.glob("*-0018_notifications_email_platform.py"))
+    return _load_migration(path, "migration_0018_guard")
+
+
+def _notification_event_seed_migrations() -> list[ModuleType]:
+    """Every Alembic revision that seeds notification_event_types rows."""
+    modules: list[ModuleType] = []
+    for path in sorted(VERSIONS.glob("*.py")):
+        module = _load_migration(path, f"migration_guard_{path.stem}")
+        if hasattr(module, "EVENT_TYPE_SEEDS"):
+            modules.append(module)
+    return modules
 
 
 def _python_files(root: Path) -> list[Path]:
@@ -71,7 +85,7 @@ def test_migration_follows_0017_and_creates_every_model_table() -> None:
         table.name for table in Base.metadata.tables.values() if table.schema == "notifications"
     }
     assert modeled == set(migration.TABLES_CREATE_ORDER)
-    assert migration.TABLES_DROP_ORDER == tuple(reversed(migration.TABLES_CREATE_ORDER))
+    assert tuple(reversed(migration.TABLES_CREATE_ORDER)) == migration.TABLES_DROP_ORDER
 
 
 def test_no_notification_table_stores_a_secret() -> None:
@@ -90,9 +104,11 @@ def test_no_notification_table_stores_a_secret() -> None:
 
 
 def test_migration_seeds_match_the_registry() -> None:
-    migration = _migration()
-    seeded = {code: (name, module, description, set(variables))
-              for code, name, module, description, variables in migration.EVENT_TYPE_SEEDS}
+    seeded: dict[str, tuple[str, str, str, set[str]]] = {}
+    for migration in _notification_event_seed_migrations():
+        for code, name, module, description, variables in migration.EVENT_TYPE_SEEDS:
+            assert code not in seeded, f"duplicate notification event seed {code}"
+            seeded[code] = (name, module, description, set(variables))
     assert set(seeded) == set(registry.BY_CODE)
     for code, (name, module, description, variables) in seeded.items():
         event = registry.BY_CODE[code]
@@ -123,6 +139,24 @@ def test_migration_ships_disabled_and_unpublished() -> None:
         "permissions",
     }
     assert "INSERT INTO core.users" not in source and "user_roles" not in source
+
+
+def test_document_control_notification_migration_is_disabled_draft_only() -> None:
+    path = next(VERSIONS.glob("*-0028_document_control_notifications.py"))
+    source = path.read_text(encoding="utf-8")
+    migration = _load_migration(path, "migration_0028_guard")
+    assert (migration.revision, migration.down_revision) == ("0028", "0027")
+    assert len(migration.EVENT_TYPE_SEEDS) == 7
+    assert all(code.startswith("document_control.") for code, *_ in migration.EVENT_TYPE_SEEDS)
+    assert all(code == code.lower() for code, *_ in migration.EVENT_TYPE_SEEDS)
+    assert '"enabled": False' in source
+    assert '"status": "draft"' in source
+    assert '"status": "published"' not in source
+    assert "enabled\": True" not in source and '"enabled": True' not in source
+    # Additive seed only — no permission or user changes.
+    assert "INSERT INTO core.users" not in source
+    assert "role_permissions" not in source
+    assert "psm.action.assigned" not in {code for code, *_ in migration.EVENT_TYPE_SEEDS}
 
 
 def test_migration_permissions_and_grants_match_the_catalog_and_roles() -> None:
@@ -672,7 +706,8 @@ def test_the_notifications_package_never_logs_secrets_or_message_content() -> No
                 if isinstance(n, ast.Name | ast.Attribute)
             }
             if used & sensitive:
-                offenders.append(f"{path.relative_to(APP)}:{node.lineno}: {sorted(used & sensitive)}")
+                rel = path.relative_to(APP)
+                offenders.append(f"{rel}:{node.lineno}: {sorted(used & sensitive)}")
     assert scanned >= 3  # the adapter and the worker do log; this is not a vacuous scan
     assert offenders == []
 

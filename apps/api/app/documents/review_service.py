@@ -15,6 +15,7 @@ from app.audit.recorder import AuditChange, record_changes
 from app.auth import people
 from app.auth.models import Role, RolePermission, User, UserRole
 from app.core.permissions import Permission
+from app.documents import notifications as document_notifications
 from app.documents import register_service
 from app.documents.models import ControlledDocument, DocumentReview, DocumentReviewAction
 from app.documents.reference import (
@@ -848,6 +849,7 @@ def create_review(
         old_value=None,
         new_value=_snapshot(review),
     )
+    document_notifications.notify_review_assigned(db, review=review, actor=actor)
     db.flush()
     names = _names_for_reviews(db, [review])
     return _out(review, names=names, today=site_today(actor.now))
@@ -913,6 +915,7 @@ def add_action(
         raise _workflow_rule(error) from error
 
     old = _snapshot(review)
+    previous_status = review.status
     action = DocumentReviewAction(
         review_id=review.id,
         description=_required_action_text(body.description, field="description"),
@@ -943,6 +946,11 @@ def add_action(
         old_value=old,
         new_value=_snapshot(review),
     )
+    if (
+        previous_status != "changes_required"
+        and review.status == "changes_required"
+    ):
+        document_notifications.notify_changes_required(db, review=review, actor=actor)
     db.flush()
     loaded = _load_review(db, review_id)
     if loaded is None:
@@ -1054,6 +1062,8 @@ def prepare_signoff(
         old_value=old,
         new_value=_snapshot(review),
     )
+    if review.status == "ready_for_signoff":
+        document_notifications.notify_ready_for_signoff(db, review=review, actor=actor)
     db.flush()
     loaded = _load_review(db, review_id)
     if loaded is None:
@@ -1112,6 +1122,9 @@ def sign_off(
     )
     if transition.completed:
         _complete_review(db, review=review, actor=actor, change_set_id=change_set)
+        document_notifications.notify_review_completed(db, review=review, actor=actor)
+    elif review.status == "pending_approval":
+        document_notifications.notify_approval_requested(db, review=review, actor=actor)
     db.flush()
     loaded = _load_review(db, review_id)
     if loaded is None:
@@ -1150,6 +1163,7 @@ def approve(
         new_value=_snapshot(review),
     )
     _complete_review(db, review=review, actor=actor, change_set_id=change_set)
+    document_notifications.notify_review_completed(db, review=review, actor=actor)
     db.flush()
     loaded = _load_review(db, review_id)
     if loaded is None:
@@ -1188,6 +1202,8 @@ def reassign(
         old_value=old,
         new_value=audit_new,
     )
+    if previous != reviewer_id:
+        document_notifications.notify_review_reassigned(db, review=review, actor=actor)
     db.flush()
     loaded = _load_review(db, review_id)
     if loaded is None:
