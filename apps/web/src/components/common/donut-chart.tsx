@@ -79,13 +79,14 @@ export function buildDonutOption(
           data?: DonutSlice;
         };
         const marker = typeof param.marker === "string" ? param.marker : "";
-        const count = typeof param.value === "number" ? param.value : 0;
-        const percent =
+        const count = typeof param.value === "number" && Number.isFinite(param.value) ? param.value : 0;
+        const rawPercent =
           typeof param.data?.percent === "number"
             ? param.data.percent
             : typeof param.percent === "number"
               ? Math.round(param.percent * 10) / 10
               : 0;
+        const percent = Number.isFinite(rawPercent) ? rawPercent : 0;
         return `<div style="display:flex;justify-content:space-between;gap:16px;line-height:1.6">
           <span>${marker}${escapeHtml(param.name ?? "")}</span>
           <strong style="font-variant-numeric:tabular-nums">${count.toLocaleString()} · ${percent}%</strong>

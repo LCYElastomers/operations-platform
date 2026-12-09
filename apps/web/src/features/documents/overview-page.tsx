@@ -527,57 +527,36 @@ export function DocumentsOverviewPage({
             }}
           />
 
-          {!loading && data && data.kpis.totalActive === 0 ? (
-            <EmptyState
-              icon={ClipboardList}
-              title={filtered ? "No documents match these filters" : "No active controlled documents"}
-              description={
-                filtered
-                  ? "Clear filters or broaden the search to see compliance metrics."
-                  : "Add documents on the register to populate compliance KPIs and charts."
-              }
-              action={
-                filtered ? (
-                  <Button variant="outline" size="sm" onClick={clearFilters}>
-                    Clear Filters
-                  </Button>
-                ) : (
-                  <Link href="/documents/register" className={buttonVariants({ variant: "outline" })}>
-                    Open register
-                  </Link>
-                )
-              }
-            />
-          ) : (
-            <Charts
-              data={data}
-              loading={loading}
-              filters={filters}
-              onCompliance={toggleCompliance}
-              onDepartment={(departmentId) =>
-                setFilter({
-                  departmentId:
-                    filters.departmentId === String(departmentId) ? "" : String(departmentId),
-                })
-              }
-              onDueMonth={(key) => {
-                setViewAll(false);
-                setFilter({
-                  dueMonth: filters.dueMonth === key ? "" : key,
-                  awaitingApproval: false,
-                  completedMonth: "",
-                });
-              }}
-              onCompletedMonth={(key) => {
-                setViewAll(false);
-                setFilter({
-                  completedMonth: filters.completedMonth === key ? "" : key,
-                  awaitingApproval: false,
-                  dueMonth: "",
-                });
-              }}
-            />
-          )}
+          <Charts
+            data={data}
+            loading={loading}
+            filtered={filtered}
+            onClearFilters={clearFilters}
+            filters={filters}
+            onCompliance={toggleCompliance}
+            onDepartment={(departmentId) =>
+              setFilter({
+                departmentId:
+                  filters.departmentId === String(departmentId) ? "" : String(departmentId),
+              })
+            }
+            onDueMonth={(key) => {
+              setViewAll(false);
+              setFilter({
+                dueMonth: filters.dueMonth === key ? "" : key,
+                awaitingApproval: false,
+                completedMonth: "",
+              });
+            }}
+            onCompletedMonth={(key) => {
+              setViewAll(false);
+              setFilter({
+                completedMonth: filters.completedMonth === key ? "" : key,
+                awaitingApproval: false,
+                dueMonth: "",
+              });
+            }}
+          />
 
           <section aria-labelledby="documents-actionable-heading" className="space-y-3">
             <div className="flex flex-wrap items-end justify-between gap-3">
@@ -807,6 +786,8 @@ function KpiRow({
 function Charts({
   data,
   loading,
+  filtered,
+  onClearFilters,
   filters,
   onCompliance,
   onDepartment,
@@ -815,77 +796,137 @@ function Charts({
 }: {
   data: ComplianceDashboard | undefined;
   loading: boolean;
+  filtered: boolean;
+  onClearFilters: () => void;
   filters: ComplianceDashboardQuery;
   onCompliance: (code: ReviewCompliance) => void;
   onDepartment: (departmentId: number) => void;
   onDueMonth: (key: string) => void;
   onCompletedMonth: (key: string) => void;
 }) {
+  const totalActive = data?.kpis.totalActive ?? 0;
+  const emptyRegister = !loading && Boolean(data) && totalActive === 0;
+
   const donut = (data?.compliance ?? []).map((slice) => ({
     code: String(slice.code),
     name: slice.label,
     value: slice.count,
-    percent: slice.percent,
+    // API already guards divide-by-zero; keep a finite percent for tooltips.
+    percent: Number.isFinite(slice.percent) ? slice.percent : 0,
     color: COMPLIANCE_COLORS[slice.code] ?? undefined,
   }));
+  const hasCompliance = donut.some((slice) => slice.value > 0);
 
   const departments = data?.byDepartment ?? [];
-  const deptCategories = departments.map((row) => row.code);
-  const deptSeries = [
-    {
-      name: "Current",
-      stack: "compliance",
-      color: COMPLIANCE_COLORS.current,
-      values: departments.map((row) => row.current),
-    },
-    {
-      name: "Due Soon",
-      stack: "compliance",
-      color: COMPLIANCE_COLORS.due_soon,
-      values: departments.map((row) => row.dueSoon),
-    },
-    {
-      name: "Overdue",
-      stack: "compliance",
-      color: COMPLIANCE_COLORS.overdue,
-      values: departments.map((row) => row.overdue),
-    },
-    {
-      name: "Unscheduled",
-      stack: "compliance",
-      color: COMPLIANCE_COLORS.unscheduled,
-      values: departments.map((row) => row.unscheduled),
-    },
-  ];
+  const hasDepartmentData = departments.some((row) => row.total > 0);
+  const deptCategories = hasDepartmentData ? departments.map((row) => row.code) : [];
+  const deptSeries = hasDepartmentData
+    ? [
+        {
+          name: "Current",
+          stack: "compliance",
+          color: COMPLIANCE_COLORS.current,
+          values: departments.map((row) => row.current),
+        },
+        {
+          name: "Due Soon",
+          stack: "compliance",
+          color: COMPLIANCE_COLORS.due_soon,
+          values: departments.map((row) => row.dueSoon),
+        },
+        {
+          name: "Overdue",
+          stack: "compliance",
+          color: COMPLIANCE_COLORS.overdue,
+          values: departments.map((row) => row.overdue),
+        },
+        {
+          name: "Unscheduled",
+          stack: "compliance",
+          color: COMPLIANCE_COLORS.unscheduled,
+          values: departments.map((row) => row.unscheduled),
+        },
+      ]
+    : [];
 
   const upcoming = data?.upcomingByMonth ?? [];
+  const hasUpcoming = upcoming.some((row) => row.count > 0);
   const completion = data?.completionTrend ?? [];
   const hasCompletion = completion.some((row) => row.count > 0);
+
+  const emptyAction = filtered ? (
+    <Button type="button" variant="outline" size="sm" onClick={onClearFilters}>
+      Clear Filters
+    </Button>
+  ) : (
+    <Link href="/documents/register" className={buttonVariants({ variant: "outline", size: "sm" })}>
+      Open register
+    </Link>
+  );
+
+  const noDocumentsTitle = filtered
+    ? "No documents match these filters"
+    : "No active controlled documents";
+  const noDocumentsDescription = filtered
+    ? "Clear filters or broaden the search to see compliance metrics."
+    : "Add documents on the register to populate this chart.";
 
   return (
     <section aria-label="Compliance charts" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <DonutChart
         title="Compliance Donut"
         description="Share of active documents by schedule status. Click a slice to filter the list."
-        slices={donut}
+        slices={hasCompliance ? donut : []}
         height={CHART_HEIGHT}
         loading={loading}
+        emptyState={
+          <EmptyState
+            variant="plain"
+            icon={ClipboardList}
+            title={noDocumentsTitle}
+            description={noDocumentsDescription}
+            action={emptyAction}
+            className="py-8"
+          />
+        }
         onSliceClick={(slice) => onCompliance(slice.code as ReviewCompliance)}
       />
       <BarChart
         title="Upcoming Reviews"
         description="Active documents with a next review date in the next 12 months. Click a month to filter."
-        categories={upcoming.map((row) => row.label)}
-        series={[
-          {
-            name: "Reviews due",
-            color: filters.dueMonth ? "#1d4ed8" : "#2563eb",
-            values: upcoming.map((row) => row.count),
-          },
-        ]}
+        categories={hasUpcoming ? upcoming.map((row) => row.label) : []}
+        series={
+          hasUpcoming
+            ? [
+                {
+                  name: "Reviews due",
+                  color: filters.dueMonth ? "#1d4ed8" : "#2563eb",
+                  values: upcoming.map((row) => row.count),
+                },
+              ]
+            : []
+        }
         height={CHART_HEIGHT}
         loading={loading}
         labelRotate={40}
+        emptyState={
+          <EmptyState
+            variant="plain"
+            icon={CalendarClock}
+            title={
+              emptyRegister
+                ? noDocumentsTitle
+                : "No upcoming reviews in the next 12 months"
+            }
+            description={
+              emptyRegister
+                ? noDocumentsDescription
+                : "Scheduled next-review dates in the coming year will appear here."
+            }
+            action={emptyRegister ? emptyAction : undefined}
+            className="py-8"
+          />
+        }
         onCategoryClick={(_label, index) => {
           const row = upcoming[index];
           if (row) onDueMonth(monthKey(row.year, row.month));
@@ -898,6 +939,20 @@ function Charts({
         series={deptSeries}
         height={CHART_HEIGHT}
         loading={loading}
+        emptyState={
+          <EmptyState
+            variant="plain"
+            icon={ClipboardList}
+            title={noDocumentsTitle}
+            description={
+              filtered
+                ? "Clear filters to compare departments again."
+                : "Department compliance stacks appear once active documents are on the register."
+            }
+            action={emptyAction}
+            className="py-8"
+          />
+        }
         onCategoryClick={(_label, index) => {
           const row = departments[index];
           if (row) onDepartment(row.departmentId);
@@ -925,8 +980,17 @@ function Charts({
           <EmptyState
             variant="plain"
             icon={CheckCircle2}
-            title="No completed digital review cycles yet"
-            description="Monthly completion trends populate as reviews are signed off and completed."
+            title={
+              emptyRegister && filtered
+                ? noDocumentsTitle
+                : "No completed digital review cycles yet"
+            }
+            description={
+              emptyRegister && filtered
+                ? noDocumentsDescription
+                : "Monthly completion trends populate as reviews are signed off and completed."
+            }
+            action={emptyRegister && filtered ? emptyAction : undefined}
             className="py-8"
           />
         }

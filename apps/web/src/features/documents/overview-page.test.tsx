@@ -197,7 +197,9 @@ describe("DocumentsOverviewPage", () => {
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    const { fetchComplianceDashboard } = await import("./api");
+    vi.mocked(fetchComplianceDashboard).mockResolvedValue(dashboard);
     act(() => {
       root?.unmount();
     });
@@ -272,5 +274,45 @@ describe("DocumentsOverviewPage", () => {
     await settle();
 
     expect(container.textContent).toContain("SOP-2");
+  });
+
+  it("keeps all four chart panels when the register is empty", async () => {
+    const { fetchComplianceDashboard } = await import("./api");
+    vi.mocked(fetchComplianceDashboard).mockResolvedValueOnce({
+      ...dashboard,
+      kpis: {
+        totalActive: 0,
+        current: 0,
+        dueSoon: 0,
+        overdue: 0,
+        unscheduled: 0,
+        awaitingApproval: 0,
+      },
+      compliance: dashboard.compliance.map((slice) => ({ ...slice, count: 0, percent: 0 })),
+      upcomingByMonth: dashboard.upcomingByMonth.map((row) => ({ ...row, count: 0 })),
+      byDepartment: dashboard.byDepartment.map((row) => ({
+        ...row,
+        current: 0,
+        dueSoon: 0,
+        overdue: 0,
+        unscheduled: 0,
+        total: 0,
+      })),
+      completionTrend: dashboard.completionTrend.map((row) => ({ ...row, count: 0 })),
+      items: [],
+    });
+
+    await renderPage();
+
+    expect(container.querySelector('[aria-label="Compliance KPIs"]')).toBeTruthy();
+    expect(container.querySelectorAll('[aria-label="Compliance KPIs"] button')).toHaveLength(6);
+    expect(container.querySelector('[aria-label="Compliance charts"]')?.className).toContain(
+      "lg:grid-cols-2",
+    );
+    expect(container.querySelector('[data-chart="Compliance Donut"]')).toBeTruthy();
+    expect(container.querySelector('[data-chart="Upcoming Reviews"]')).toBeTruthy();
+    expect(container.querySelector('[data-chart="Compliance by Department"]')).toBeTruthy();
+    expect(container.querySelector('[data-chart="Review Completion Trend"]')).toBeTruthy();
+    expect(container.textContent).toContain("No documents in this view");
   });
 });

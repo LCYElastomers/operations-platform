@@ -38,6 +38,18 @@ describe("buildDonutOption", () => {
     expect(html).toContain("&lt;b&gt;Current&lt;/b&gt;");
     expect(html).toContain("100%");
   });
+
+  it("treats non-finite percents as zero in tooltips", () => {
+    const option = buildDonutOption([{ code: "x", name: "Current", value: 0, percent: Number.NaN }]);
+    const formatter = (option.tooltip as { formatter: (p: unknown) => string }).formatter;
+    const html = formatter({
+      name: "Current",
+      marker: "",
+      value: 0,
+      data: { code: "x", name: "Current", value: 0, percent: Number.NaN },
+    });
+    expect(html).toContain("0 · 0%");
+  });
 });
 
 describe("DonutChart", () => {
