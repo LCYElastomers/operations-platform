@@ -46,37 +46,47 @@ export function WorkflowsPage({ title, description }: { title: string; descripti
       ) : rows.length === 0 ? (
         <EmptyState icon={GitBranch} title="No workflows" description="Seeded workflows appear here after migration." />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
-          <Section title="Workflows">
-            <ul className="space-y-1">
-              {rows.map((workflow) => (
-                <li key={workflow.id}>
-                  <button
-                    type="button"
-                    className={`w-full rounded-md px-2 py-1.5 text-left text-sm ${
-                      selected?.id === workflow.id ? "bg-muted font-medium" : "hover:bg-muted/60"
-                    }`}
-                    onClick={() => setSelectedId(workflow.id)}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span>{workflow.displayName}</span>
-                      <StatusBadge tone={workflow.enabled ? "success" : "neutral"}>
-                        {workflow.enabled ? "On" : "Off"}
-                      </StatusBadge>
-                    </span>
-                    <span className="block font-mono text-xs text-muted-foreground">{workflow.eventTypeCode}</span>
-                  </button>
-                </li>
-              ))}
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)]">
+          <Section title="Workflows" className="lg:sticky lg:top-4 lg:self-start">
+            <ul className="max-h-[min(28rem,60vh)] space-y-1 overflow-y-auto overflow-x-hidden">
+              {rows.map((workflow) => {
+                const isSelected = selected?.id === workflow.id;
+                return (
+                  <li key={workflow.id} className="min-w-0">
+                    <button
+                      type="button"
+                      aria-current={isSelected ? "true" : undefined}
+                      aria-label={`${workflow.displayName} (${workflow.eventTypeCode})`}
+                      title={workflow.eventTypeCode}
+                      className={`flex w-full min-w-0 flex-col gap-0.5 overflow-hidden rounded-md px-2 py-1.5 text-left text-sm ${
+                        isSelected ? "bg-muted font-medium" : "hover:bg-muted/60"
+                      }`}
+                      onClick={() => setSelectedId(workflow.id)}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate font-medium">{workflow.displayName}</span>
+                        <StatusBadge tone={workflow.enabled ? "success" : "neutral"}>
+                          {workflow.enabled ? "On" : "Off"}
+                        </StatusBadge>
+                      </span>
+                      <span className="block min-w-0 truncate font-mono text-xs font-normal text-muted-foreground">
+                        {workflow.eventTypeCode}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </Section>
 
           {selected && (
-            <WorkflowEditor
-              workflow={selected}
-              canManage={canManage}
-              hasPublishedTemplate={publishedTemplateIds.has(selected.templateId)}
-            />
+            <div className="min-w-0">
+              <WorkflowEditor
+                workflow={selected}
+                canManage={canManage}
+                hasPublishedTemplate={publishedTemplateIds.has(selected.templateId)}
+              />
+            </div>
           )}
         </div>
       )}

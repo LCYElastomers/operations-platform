@@ -6,11 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OverviewPage } from "./overview-page";
 import { SettingsPage } from "./settings-page";
+import { TemplatesPage } from "./templates-page";
+
+const LONG_TEMPLATE_CODE = "document_control.review.approval_requested";
 
 vi.mock("@/features/auth/use-session", () => ({
   usePermissions: () => ({
     has: (code: string) =>
-      code === "notifications.settings.manage" || code === "notifications.view",
+      code === "notifications.settings.manage" ||
+      code === "notifications.view" ||
+      code === "notifications.templates.manage",
   }),
 }));
 
@@ -47,6 +52,54 @@ vi.mock("./use-notifications", () => ({
       emailRedirectTo: null,
       emergencyPause: false,
     },
+  }),
+  useTemplates: () => ({
+    isPending: false,
+    isError: false,
+    error: null,
+    data: [
+      {
+        id: 1,
+        code: LONG_TEMPLATE_CODE,
+        displayName: "Document Control approval requested",
+        description: "",
+        moduleCode: "documentControl",
+        active: true,
+        currentPublishedRevisionId: null,
+        draftRevision: {
+          id: 10,
+          templateId: 1,
+          revisionNumber: 1,
+          status: "draft",
+          subjectTemplate: "Approval Requested: {{document.number}}",
+          htmlTemplate: "<p>Hello</p>",
+          textTemplate: "Hello",
+          variableSchemaJson: {},
+          createdAt: "2026-12-09T00:00:00Z",
+          createdBy: "test",
+          publishedAt: null,
+          publishedBy: null,
+        },
+        publishedRevision: null,
+        createdAt: "2026-12-09T00:00:00Z",
+        updatedAt: "2026-12-09T00:00:00Z",
+      },
+    ],
+  }),
+  useEventTypes: () => ({
+    isPending: false,
+    isError: false,
+    error: null,
+    data: [
+      {
+        code: LONG_TEMPLATE_CODE,
+        displayName: "Document Control approval requested",
+        moduleCode: "documentControl",
+        description: "Secondary approval required",
+        active: true,
+        variables: ["document.number", "review.url"],
+      },
+    ],
   }),
   useNotificationsMutation: () => ({
     isPending: false,
@@ -99,5 +152,28 @@ describe("Email Management UI", () => {
     expect(container.textContent).toContain("noreply@example.com");
     expect(container.querySelector('input[type="password"]')).toBeNull();
     expect(container.textContent).toContain("Pause all shared email delivery");
+  });
+
+  it("keeps long template identifiers inside the sidebar list items", () => {
+    renderPage(<TemplatesPage title="Templates" description="Email templates" />);
+    expect(container.textContent).toContain("Document Control approval requested");
+    expect(container.textContent).toContain(LONG_TEMPLATE_CODE);
+
+    const selected = container.querySelector('button[aria-current="true"]');
+    expect(selected).not.toBeNull();
+    expect(selected?.getAttribute("title")).toBe(LONG_TEMPLATE_CODE);
+    expect(selected?.className).toContain("min-w-0");
+
+    const identifier = Array.from(selected?.querySelectorAll("span") ?? []).find((el) =>
+      el.textContent?.includes(LONG_TEMPLATE_CODE),
+    );
+    expect(identifier?.className).toMatch(/truncate/);
+    expect(identifier?.className).toMatch(/min-w-0/);
+    expect(selected?.className).toMatch(/overflow-hidden/);
+    expect(selected?.getAttribute("aria-label")).toContain(LONG_TEMPLATE_CODE);
+
+    const layout = container.querySelector(".grid");
+    expect(layout?.className).toContain("min-w-0");
+    expect(layout?.className).toMatch(/minmax\(0,1fr\)/);
   });
 });

@@ -52,36 +52,50 @@ export function TemplatesPage({ title, description }: { title: string; descripti
       ) : rows.length === 0 ? (
         <EmptyState icon={FileText} title="No templates" description="Seeded templates appear here after migration." />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
-          <Section title="Templates">
-            <ul className="space-y-1">
-              {rows.map((template) => (
-                <li key={template.id}>
-                  <button
-                    type="button"
-                    className={`w-full rounded-md px-2 py-1.5 text-left text-sm ${
-                      selected?.id === template.id ? "bg-muted font-medium" : "hover:bg-muted/60"
-                    }`}
-                    onClick={() => setSelectedId(template.id)}
-                  >
-                    <span className="block">{template.displayName}</span>
-                    <span className="block font-mono text-xs text-muted-foreground">{template.code}</span>
-                  </button>
-                </li>
-              ))}
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)]">
+          <Section title="Templates" className="lg:sticky lg:top-4 lg:self-start">
+            <ul className="max-h-[min(28rem,60vh)] space-y-1 overflow-y-auto overflow-x-hidden">
+              {rows.map((template) => {
+                const isSelected = selected?.id === template.id;
+                return (
+                  <li key={template.id} className="min-w-0">
+                    <button
+                      type="button"
+                      aria-current={isSelected ? "true" : undefined}
+                      aria-label={`${template.displayName} (${template.code})`}
+                      title={template.code}
+                      className={`flex w-full min-w-0 flex-col gap-0.5 overflow-hidden rounded-md px-2 py-1.5 text-left text-sm ${
+                        isSelected ? "bg-muted font-medium" : "hover:bg-muted/60"
+                      }`}
+                      onClick={() => setSelectedId(template.id)}
+                    >
+                      <span className="block min-w-0 truncate font-medium">{template.displayName}</span>
+                      <span className="block min-w-0 truncate font-mono text-xs font-normal text-muted-foreground">
+                        {template.code}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </Section>
 
           {selected && (
-            <TemplateEditor
-              template={selected}
-              canManage={canManage}
-              eventTypeCodes={(eventTypes.data ?? []).map((e) => e.code)}
-              variables={
-                (eventTypes.data ?? []).find((e) => e.moduleCode === selected.moduleCode)?.variables ??
-                Object.keys(selected.draftRevision?.variableSchemaJson ?? selected.publishedRevision?.variableSchemaJson ?? {})
-              }
-            />
+            <div className="min-w-0">
+              <TemplateEditor
+                template={selected}
+                canManage={canManage}
+                eventTypeCodes={(eventTypes.data ?? []).map((e) => e.code)}
+                variables={
+                  (eventTypes.data ?? []).find((e) => e.moduleCode === selected.moduleCode)?.variables ??
+                  Object.keys(
+                    selected.draftRevision?.variableSchemaJson ??
+                      selected.publishedRevision?.variableSchemaJson ??
+                      {},
+                  )
+                }
+              />
+            </div>
           )}
         </div>
       )}
@@ -205,13 +219,14 @@ function TemplateEditor({
           </p>
         ) : (
           <div className="space-y-3">
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="text-sm font-medium">Event type (for validate / publish)</span>
               <select
-                className={inputClass}
+                className={`${inputClass} max-w-full truncate`}
                 value={eventTypeCode}
                 onChange={(e) => setEventTypeCode(e.target.value)}
                 disabled={!canManage}
+                title={eventTypeCode}
               >
                 {eventTypeCodes.map((code) => (
                   <option key={code} value={code}>

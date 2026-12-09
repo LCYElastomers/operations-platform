@@ -29,22 +29,28 @@ export function Section({
   description,
   children,
   actions,
+  className,
 }: {
   title: string;
   description?: string;
   children: React.ReactNode;
   actions?: React.ReactNode;
+  className?: string;
 }) {
   return (
-    <section className="rounded-lg border p-4">
+    <section className={cn("min-w-0 overflow-hidden rounded-lg border p-4", className)}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold">{title}</h3>
-          {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold break-words">{title}</h3>
+          {description && (
+            <p className="mt-0.5 text-xs break-all text-muted-foreground" title={description}>
+              {description}
+            </p>
+          )}
         </div>
-        {actions}
+        {actions ? <div className="shrink-0">{actions}</div> : null}
       </div>
-      <div className="mt-3">{children}</div>
+      <div className="mt-3 min-w-0">{children}</div>
     </section>
   );
 }
