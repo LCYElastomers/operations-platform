@@ -32,16 +32,18 @@ import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 import {
+  fetchClassificationReference,
   fetchComplianceDashboard,
   fetchDepartmentReference,
   fetchDocumentTypes,
+  fetchEligibleReviewers,
   type ComplianceDashboard,
   type ComplianceDashboardQuery,
   type DashboardDocumentItem,
   type ReviewCompliance,
 } from "./api";
 
-const CHART_HEIGHT = 280;
+const CHART_HEIGHT = 320;
 
 const COMPLIANCE_COLORS: Record<string, string> = {
   current: "#059669",
@@ -53,9 +55,11 @@ const COMPLIANCE_COLORS: Record<string, string> = {
 const EMPTY_QUERY: ComplianceDashboardQuery = {
   q: "",
   departmentId: "",
+  classificationId: "",
   documentType: "",
   reviewStatus: "all",
   awaitingApproval: false,
+  assignedReviewerUserId: "",
   dueMonth: "",
   completedMonth: "",
 };
@@ -96,13 +100,38 @@ function daysLabel(item: DashboardDocumentItem): string {
   return "—";
 }
 
+function truncateText(value: string, max = 56): string {
+  if (value.length <= max) return value;
+  return `${value.slice(0, max - 1)}…`;
+}
+
 function queryActive(query: ComplianceDashboardQuery): boolean {
   return (
     Boolean(query.q?.trim()) ||
     Boolean(query.departmentId) ||
+    Boolean(query.classificationId) ||
     Boolean(query.documentType) ||
     (query.reviewStatus != null && query.reviewStatus !== "all") ||
     Boolean(query.awaitingApproval) ||
+    Boolean(query.assignedReviewerUserId) ||
+    Boolean(query.dueMonth) ||
+    Boolean(query.completedMonth)
+  );
+}
+
+/** Overdue, due soon, or any open review that still needs action. */
+function isActionableItem(item: DashboardDocumentItem): boolean {
+  if (item.reviewCompliance === "overdue" || item.reviewCompliance === "due_soon") {
+    return true;
+  }
+  return Boolean(item.openReviewId && item.openReviewStatus && item.openReviewStatus !== "completed");
+}
+
+function listAlreadyScoped(query: ComplianceDashboardQuery): boolean {
+  return (
+    (query.reviewStatus != null && query.reviewStatus !== "all") ||
+    Boolean(query.awaitingApproval) ||
+    Boolean(query.assignedReviewerUserId) ||
     Boolean(query.dueMonth) ||
     Boolean(query.completedMonth)
   );
@@ -123,15 +152,25 @@ export function DocumentsOverviewPage({
 
   const [draftQ, setDraftQ] = useState("");
   const [filters, setFilters] = useState<ComplianceDashboardQuery>(EMPTY_QUERY);
+  const [viewAll, setViewAll] = useState(false);
   const deferredQ = useDeferredValue(filters.q ?? "");
 
   const departments = useQuery({
     queryKey: ["documents", "departments", "reference"],
     queryFn: fetchDepartmentReference,
   });
+  const classifications = useQuery({
+    queryKey: ["documents", "classifications", "reference"],
+    queryFn: fetchClassificationReference,
+  });
   const documentTypes = useQuery({
     queryKey: ["documents", "document-types"],
     queryFn: fetchDocumentTypes,
+  });
+  const reviewers = useQuery({
+    queryKey: ["documents", "reviewers", "dashboard"],
+    queryFn: ({ signal }) => fetchEligibleReviewers("", signal),
+    staleTime: 60_000,
   });
 
   const dashboardQuery = useMemo(
@@ -154,9 +193,11 @@ export function DocumentsOverviewPage({
   const clearFilters = () => {
     setDraftQ("");
     setFilters(EMPTY_QUERY);
+    setViewAll(false);
   };
 
   const toggleCompliance = (code: ReviewCompliance | "all") => {
+    setViewAll(false);
     setFilter({
       reviewStatus: filters.reviewStatus === code ? "all" : code,
       awaitingApproval: false,
@@ -165,35 +206,64 @@ export function DocumentsOverviewPage({
     });
   };
 
+  const listItems = useMemo(() => {
+    const rows = data?.items ?? [];
+    if (viewAll || listAlreadyScoped(filters)) return rows;
+    return rows.filter(isActionableItem);
+  }, [data?.items, filters, viewAll]);
+
   const columns = useMemo<DataTableColumn<DashboardDocumentItem>[]>(
     () => [
       {
         accessorKey: "documentNumber",
         header: "Document #",
         cell: ({ row }) => (
-          <span className="font-mono text-xs font-medium">{row.original.documentNumber}</span>
+          <span
+            className="block max-w-[9rem] truncate font-mono text-xs font-medium"
+            title={row.original.documentNumber}
+          >
+            {row.original.documentNumber}
+          </span>
         ),
       },
       {
         accessorKey: "title",
         header: "Title",
-        cell: ({ row }) => <span className="font-medium">{row.original.title}</span>,
+        cell: ({ row }) => (
+          <span className="block max-w-[16rem] truncate font-medium" title={row.original.title}>
+            {truncateText(row.original.title)}
+          </span>
+        ),
       },
       {
         id: "department",
         header: "Department",
-        cell: ({ row }) => row.original.departmentName,
+        cell: ({ row }) => (
+          <span className="block max-w-[9rem] truncate" title={row.original.departmentName}>
+            {row.original.departmentName}
+          </span>
+        ),
       },
       {
         id: "dueNext",
         header: "Next review",
-        cell: ({ row }) => row.original.dueNext ?? "—",
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums">{row.original.dueNext ?? "—"}</span>
+        ),
       },
       {
         id: "days",
         header: "Days",
         cell: ({ row }) => (
-          <span className="tabular-nums text-sm">{daysLabel(row.original)}</span>
+          <span
+            className={cn(
+              "whitespace-nowrap tabular-nums text-sm",
+              row.original.reviewCompliance === "overdue" && "font-medium text-destructive",
+              row.original.reviewCompliance === "due_soon" && "font-medium text-amber-700",
+            )}
+          >
+            {daysLabel(row.original)}
+          </span>
         ),
       },
       {
@@ -208,8 +278,20 @@ export function DocumentsOverviewPage({
       {
         id: "reviewer",
         header: "Assigned reviewer",
-        cell: ({ row }) =>
-          row.original.assignedReviewerName ?? row.original.assignedReviewerUserId ?? "—",
+        cell: ({ row }) => (
+          <span
+            className="block max-w-[9rem] truncate"
+            title={
+              row.original.assignedReviewerName ??
+              row.original.assignedReviewerUserId ??
+              undefined
+            }
+          >
+            {row.original.assignedReviewerName ??
+              row.original.assignedReviewerUserId ??
+              "—"}
+          </span>
+        ),
       },
       {
         id: "workflow",
@@ -234,7 +316,10 @@ export function DocumentsOverviewPage({
             return (
               <Link
                 href={`/documents/reviews/${item.openReviewId}`}
-                className={cn(buttonVariants({ size: "sm", variant: "ghost" }))}
+                className={cn(
+                  buttonVariants({ size: "sm", variant: "default" }),
+                  "whitespace-nowrap",
+                )}
               >
                 Manage Review
               </Link>
@@ -244,7 +329,10 @@ export function DocumentsOverviewPage({
             return (
               <Link
                 href="/documents/reviews"
-                className={cn(buttonVariants({ size: "sm", variant: "ghost" }))}
+                className={cn(
+                  buttonVariants({ size: "sm", variant: "outline" }),
+                  "whitespace-nowrap",
+                )}
               >
                 Schedule Review
               </Link>
@@ -256,6 +344,8 @@ export function DocumentsOverviewPage({
     ],
     [canManageReviews, showManage],
   );
+
+  const showingActionableDefault = !viewAll && !listAlreadyScoped(filters);
 
   return (
     <div className="space-y-5">
@@ -294,7 +384,7 @@ export function DocumentsOverviewPage({
             >
               Search
             </Button>
-            {filtered ? (
+            {filtered || viewAll ? (
               <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
                 Clear Filters
               </Button>
@@ -330,6 +420,26 @@ export function DocumentsOverviewPage({
           ]}
         />
         <FilterSelect
+          label="Classification"
+          value={filters.classificationId ?? ""}
+          placeholder={false}
+          onChange={(event) =>
+            setFilter({
+              classificationId: event.target.value,
+              completedMonth: "",
+            })
+          }
+          options={[
+            { value: "", label: "All classifications" },
+            ...(classifications.data?.classifications ?? [])
+              .filter((row) => row.active)
+              .map((row) => ({
+                value: String(row.id),
+                label: `${row.code} — ${row.name}`,
+              })),
+          ]}
+        />
+        <FilterSelect
           label="Document type"
           value={filters.documentType ?? ""}
           placeholder={false}
@@ -346,18 +456,35 @@ export function DocumentsOverviewPage({
           label="Review status"
           value={filters.reviewStatus ?? "all"}
           placeholder={false}
-          onChange={(event) =>
+          onChange={(event) => {
+            setViewAll(false);
             setFilter({
               reviewStatus: event.target.value as ReviewCompliance | "all",
               awaitingApproval: false,
-            })
-          }
+            });
+          }}
           options={[
             { value: "all", label: "All statuses" },
             { value: "overdue", label: "Overdue" },
             { value: "due_soon", label: "Due soon" },
             { value: "current", label: "Current" },
             { value: "unscheduled", label: "Unscheduled" },
+          ]}
+        />
+        <FilterSelect
+          label="Assigned reviewer"
+          value={filters.assignedReviewerUserId ?? ""}
+          placeholder={false}
+          onChange={(event) => {
+            setViewAll(false);
+            setFilter({ assignedReviewerUserId: event.target.value });
+          }}
+          options={[
+            { value: "", label: "All reviewers" },
+            ...(reviewers.data?.reviewers ?? []).map((reviewer) => ({
+              value: reviewer.id,
+              label: reviewer.name,
+            })),
           ]}
         />
       </FilterBar>
@@ -379,23 +506,25 @@ export function DocumentsOverviewPage({
             data={data}
             loading={loading}
             filters={filters}
-            onSelectTotal={() =>
+            onSelectTotal={() => {
+              setViewAll(true);
               setFilter({
                 reviewStatus: "all",
                 awaitingApproval: false,
                 dueMonth: "",
                 completedMonth: "",
-              })
-            }
+              });
+            }}
             onSelectCompliance={toggleCompliance}
-            onSelectAwaiting={() =>
+            onSelectAwaiting={() => {
+              setViewAll(false);
               setFilter({
                 awaitingApproval: !filters.awaitingApproval,
                 reviewStatus: "all",
                 dueMonth: "",
                 completedMonth: "",
-              })
-            }
+              });
+            }}
           />
 
           {!loading && data && data.kpis.totalActive === 0 ? (
@@ -431,62 +560,124 @@ export function DocumentsOverviewPage({
                     filters.departmentId === String(departmentId) ? "" : String(departmentId),
                 })
               }
-              onDueMonth={(key) =>
+              onDueMonth={(key) => {
+                setViewAll(false);
                 setFilter({
                   dueMonth: filters.dueMonth === key ? "" : key,
                   awaitingApproval: false,
                   completedMonth: "",
-                })
-              }
-              onCompletedMonth={(key) =>
+                });
+              }}
+              onCompletedMonth={(key) => {
+                setViewAll(false);
                 setFilter({
                   completedMonth: filters.completedMonth === key ? "" : key,
                   awaitingApproval: false,
                   dueMonth: "",
-                })
-              }
+                });
+              }}
             />
           )}
 
           <section aria-labelledby="documents-actionable-heading" className="space-y-3">
-            <div className="flex flex-wrap items-end justify-between gap-2">
+            <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 id="documents-actionable-heading" className="text-sm font-semibold">
-                  Actionable review list
+                  {showingActionableDefault
+                    ? "Reviews requiring attention"
+                    : "Actionable review list"}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  Active documents only. Schedule status and workflow status are shown separately.
-                  Sorted overdue first, then due soon, current, and unscheduled.
+                  {showingActionableDefault
+                    ? "Default view: overdue, due soon, and open reviews that still need action. Schedule status and workflow status stay separate."
+                    : "Active documents for the current filters. Sorted overdue first, then due soon, current, and unscheduled."}
                 </p>
               </div>
-              {dashboard.isFetching && !dashboard.isPending ? (
-                <StatusBadge tone="pending" pulse>
-                  Updating
-                </StatusBadge>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {data ? (
+                  <span className="text-xs text-muted-foreground">
+                    Showing {listItems.length} of {data.items.length} in this query
+                    {data.kpis.totalActive !== data.items.length
+                      ? ` · ${data.kpis.totalActive} active total`
+                      : ""}
+                  </span>
+                ) : null}
+                {dashboard.isFetching && !dashboard.isPending ? (
+                  <StatusBadge tone="pending" pulse>
+                    Updating
+                  </StatusBadge>
+                ) : null}
+                {!viewAll ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setViewAll(true);
+                      setFilter({
+                        reviewStatus: "all",
+                        awaitingApproval: false,
+                        assignedReviewerUserId: "",
+                        dueMonth: "",
+                        completedMonth: "",
+                      });
+                    }}
+                  >
+                    View All
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setViewAll(false)}
+                  >
+                    Show requiring attention
+                  </Button>
+                )}
+                <Link
+                  href="/documents/register"
+                  className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
+                >
+                  Open register
+                </Link>
+              </div>
             </div>
             {loading ? (
               <p className="py-6 text-sm text-muted-foreground">Loading actionable reviews…</p>
-            ) : !data || data.items.length === 0 ? (
+            ) : !data || listItems.length === 0 ? (
               <div className={cn(panelClassName, "p-6")}>
                 <EmptyState
                   variant="plain"
                   icon={ClipboardCheck}
                   title="No documents in this view"
                   description={
-                    filtered
-                      ? "Adjust or clear filters to see matching documents."
+                    filtered || showingActionableDefault
+                      ? "Adjust filters, clear them, or use View All to see the full active set."
                       : "Active controlled documents will appear here."
+                  }
+                  action={
+                    showingActionableDefault ? (
+                      <Button type="button" variant="outline" size="sm" onClick={() => setViewAll(true)}>
+                        View All
+                      </Button>
+                    ) : filtered ? (
+                      <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+                        Clear Filters
+                      </Button>
+                    ) : undefined
                   }
                 />
               </div>
             ) : (
-              <DataTable
-                columns={columns}
-                data={data.items}
-                enableSorting={false}
-                emptyState="No documents in this view."
-              />
+              <div className="overflow-x-auto">
+                <DataTable
+                  columns={columns}
+                  data={listItems}
+                  enableSorting={false}
+                  emptyState="No documents in this view."
+                />
+              </div>
             )}
           </section>
         </>
@@ -534,13 +725,13 @@ function KpiRow({
       onClick: onSelectTotal,
     },
     {
-      key: "current",
-      label: "Current",
-      value: k?.current ?? null,
-      caption: "More than 30 days until due",
-      icon: CheckCircle2,
-      selected: filters.reviewStatus === "current",
-      onClick: () => onSelectCompliance("current"),
+      key: "overdue",
+      label: "Overdue",
+      value: k?.overdue ?? null,
+      caption: "Past due date, including in-progress reviews",
+      icon: AlarmClock,
+      selected: filters.reviewStatus === "overdue",
+      onClick: () => onSelectCompliance("overdue"),
     },
     {
       key: "due_soon",
@@ -552,13 +743,13 @@ function KpiRow({
       onClick: () => onSelectCompliance("due_soon"),
     },
     {
-      key: "overdue",
-      label: "Overdue",
-      value: k?.overdue ?? null,
-      caption: "Past due date, including in-progress reviews",
-      icon: AlarmClock,
-      selected: filters.reviewStatus === "overdue",
-      onClick: () => onSelectCompliance("overdue"),
+      key: "current",
+      label: "Current",
+      value: k?.current ?? null,
+      caption: "More than 30 days until due",
+      icon: CheckCircle2,
+      selected: filters.reviewStatus === "current",
+      onClick: () => onSelectCompliance("current"),
     },
     {
       key: "unscheduled",
@@ -581,7 +772,10 @@ function KpiRow({
   ];
 
   return (
-    <section aria-label="Compliance KPIs" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+    <section
+      aria-label="Compliance KPIs"
+      className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
+    >
       {cards.map((card) => (
         <button
           key={card.key}
@@ -666,15 +860,13 @@ function Charts({
 
   const upcoming = data?.upcomingByMonth ?? [];
   const completion = data?.completionTrend ?? [];
+  const hasCompletion = completion.some((row) => row.count > 0);
 
   return (
-    <section
-      aria-label="Compliance charts"
-      className="grid grid-cols-1 gap-4 min-[1440px]:grid-cols-2"
-    >
+    <section aria-label="Compliance charts" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <DonutChart
         title="Compliance Donut"
-        description="Share of active documents by schedule status."
+        description="Share of active documents by schedule status. Click a slice to filter the list."
         slices={donut}
         height={CHART_HEIGHT}
         loading={loading}
@@ -682,12 +874,12 @@ function Charts({
       />
       <BarChart
         title="Upcoming Reviews"
-        description="Active documents with a next review date in the next 12 months."
+        description="Active documents with a next review date in the next 12 months. Click a month to filter."
         categories={upcoming.map((row) => row.label)}
         series={[
           {
             name: "Reviews due",
-            color: "#2563eb",
+            color: filters.dueMonth ? "#1d4ed8" : "#2563eb",
             values: upcoming.map((row) => row.count),
           },
         ]}
@@ -701,7 +893,7 @@ function Charts({
       />
       <BarChart
         title="Compliance by Department"
-        description="Stacked schedule status across all departments. Totals reconcile to active documents."
+        description="Stacked schedule status by department. Click a department to filter. Totals reconcile to active documents."
         categories={deptCategories}
         series={deptSeries}
         height={CHART_HEIGHT}
@@ -714,29 +906,46 @@ function Charts({
       <BarChart
         title="Review Completion Trend"
         description="Completed review cycles by month from review records (not legacy completion dates)."
-        categories={completion.map((row) => row.label)}
-        series={[
-          {
-            name: "Completed reviews",
-            color: "#0d9488",
-            values: completion.map((row) => row.count),
-          },
-        ]}
+        categories={hasCompletion ? completion.map((row) => row.label) : []}
+        series={
+          hasCompletion
+            ? [
+                {
+                  name: "Completed reviews",
+                  color: "#0d9488",
+                  values: completion.map((row) => row.count),
+                },
+              ]
+            : []
+        }
         height={CHART_HEIGHT}
         loading={loading}
         labelRotate={40}
+        emptyState={
+          <EmptyState
+            variant="plain"
+            icon={CheckCircle2}
+            title="No completed digital review cycles yet"
+            description="Monthly completion trends populate as reviews are signed off and completed."
+            className="py-8"
+          />
+        }
         onCategoryClick={(_label, index) => {
           const row = completion[index];
           if (row) onCompletedMonth(monthKey(row.year, row.month));
         }}
       />
-      {(filters.dueMonth || filters.completedMonth || filters.departmentId) && (
-        <p className="text-xs text-muted-foreground min-[1440px]:col-span-2">
+      {(filters.dueMonth ||
+        filters.completedMonth ||
+        filters.departmentId ||
+        filters.classificationId) && (
+        <p className="text-xs text-muted-foreground lg:col-span-2">
           Chart filters applied
           {filters.departmentId ? " · department" : ""}
+          {filters.classificationId ? " · classification" : ""}
           {filters.dueMonth ? ` · due ${filters.dueMonth}` : ""}
           {filters.completedMonth ? ` · completed ${filters.completedMonth}` : ""}
-          . Click the same segment again to clear.
+          . Click the same segment again to clear, or use Clear Filters.
         </p>
       )}
     </section>

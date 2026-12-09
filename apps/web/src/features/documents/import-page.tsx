@@ -15,11 +15,13 @@ import { cn } from "@/lib/utils";
 
 import {
   downloadImportExceptions,
+  downloadImportReviewExport,
   fileToBase64,
   previewDocumentImport,
   type ImportColumnMapping,
   type ImportPreview,
   type ImportPreviewRow,
+  type ImportRowResolution,
   type ImportUploadInput,
 } from "./api";
 
@@ -47,12 +49,24 @@ const DISPOSITIONS: Record<ImportPreviewRow["disposition"], string> = {
   manual_review: "Requires manual review",
 };
 
-const MAPPING_STATUS: Record<ImportPreviewRow["mappingStatus"], string> = {
-  mapped: "Mapped",
-  override: "Override",
-  unmapped: "Unmapped",
-  conflict: "Conflict",
+const RESOLUTION_LABELS: Record<ImportPreviewRow["resolutionStatus"], string> = {
+  clear: "Clear",
+  unresolved: "Unresolved",
+  resolved: "Resolved",
 };
+
+const STATUS_OPTIONS = [
+  { value: "draft", label: "Draft" },
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+  { value: "archived", label: "Archived" },
+];
+
+const FREQUENCY_UNITS = [
+  { value: "days", label: "Days" },
+  { value: "months", label: "Months" },
+  { value: "years", label: "Years" },
+];
 
 const MISSING_CODES = new Set([
   "missing_document_number",
@@ -73,6 +87,9 @@ const FREQUENCY_CODES = new Set([
 type AttentionFilter =
   | "all"
   | "attention"
+  | "unresolved"
+  | "resolved"
+  | "import_ready"
   | "duplicates"
   | "missing"
   | "department"
@@ -93,11 +110,14 @@ function hasCode(row: ImportPreviewRow, codes: Set<string>): boolean {
 }
 
 function needsAttention(row: ImportPreviewRow): boolean {
-  return row.disposition !== "new_document" || row.warnings.length > 0;
+  return row.disposition !== "new_document" || row.warnings.length > 0 || row.exceptionTypes.length > 0;
 }
 
 function matchesFilter(row: ImportPreviewRow, filter: AttentionFilter): boolean {
   if (filter === "attention") return needsAttention(row);
+  if (filter === "unresolved") return row.resolutionStatus === "unresolved";
+  if (filter === "resolved") return row.resolutionStatus === "resolved";
+  if (filter === "import_ready") return row.importReady;
   if (filter === "duplicates") return row.duplicateInWorkbook || row.matchesRegister;
   if (filter === "missing") return hasCode(row, MISSING_CODES);
   if (filter === "department") return hasCode(row, DEPARTMENT_CODES);
@@ -108,6 +128,10 @@ function matchesFilter(row: ImportPreviewRow, filter: AttentionFilter): boolean 
   }
   if (filter === "nonstandard") return row.nonstandardDocumentNumber;
   return true;
+}
+
+function emptyResolution(): ImportRowResolution {
+  return {};
 }
 
 export function DocumentsImportPage({
@@ -121,38 +145,43 @@ export function DocumentsImportPage({
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [mapping, setMapping] = useState<ImportColumnMapping | null>(null);
   const [departmentChoices, setDepartmentChoices] = useState<Record<string, string>>({});
-  const [classificationChoices, setClassificationChoices] = useState<Record<string, string>>({});
-  const [filter, setFilter] = useState<AttentionFilter>("all");
+  const [rowResolutions, setRowResolutions] = useState<Record<string, ImportRowResolution>>({});
+  const [filter, setFilter] = useState<AttentionFilter>("attention");
+  const [selectedRow, setSelectedRow] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const applyPreview = (result: ImportPreview) => {
+  const applyPreview = (result: ImportPreview, resetResolutions = false) => {
     setPreview(result);
     setMapping(result.columnMapping);
     const departments: Record<string, string> = {};
-    const classifications: Record<string, string> = {};
     for (const row of result.rows) {
       if (row.workbookDepartment && row.departmentCode) {
         departments[row.workbookDepartment] = row.departmentCode;
       }
-      if (row.classificationId != null) {
-        classifications[String(row.excelRow)] = String(row.classificationId);
-      }
     }
     setDepartmentChoices(departments);
-    setClassificationChoices(classifications);
+    if (resetResolutions) {
+      setRowResolutions({});
+      setSelectedRow(null);
+    }
   };
 
   const previewMutation = useMutation({
     mutationFn: previewDocumentImport,
     onSuccess: (result) => {
       setFormError(null);
-      applyPreview(result);
+      applyPreview(result, false);
     },
     onError: (error) => setFormError(describeError(error)),
   });
 
   const downloadMutation = useMutation({
     mutationFn: downloadImportExceptions,
+    onError: (error) => setFormError(describeError(error)),
+  });
+
+  const reviewExportMutation = useMutation({
+    mutationFn: downloadImportReviewExport,
     onError: (error) => setFormError(describeError(error)),
   });
 
@@ -165,24 +194,27 @@ export function DocumentsImportPage({
     const departmentOverrides = Object.fromEntries(
       Object.entries(departmentChoices).filter(([, code]) => code),
     );
-    const classificationOverrides = Object.fromEntries(
-      Object.entries(classificationChoices)
-        .filter(([, id]) => id)
-        .map(([row, id]) => [row, Number(id)]),
+    const cleanedResolutions = Object.fromEntries(
+      Object.entries(rowResolutions).filter(([, value]) => Object.keys(value).length > 0),
     );
     return {
       fileName: file.name,
       fileBase64: await fileToBase64(file),
       ...(mapping ? { columnMapping: mapping } : {}),
       departmentOverrides,
-      classificationOverrides,
+      rowResolutions: cleanedResolutions,
     };
   }
 
-  async function runPreview() {
+  async function runPreview(resetResolutions = false) {
     try {
       setFormError(null);
-      previewMutation.mutate(await buildUpload());
+      const body = await buildUpload();
+      if (resetResolutions) {
+        body.rowResolutions = {};
+        setRowResolutions({});
+      }
+      previewMutation.mutate(body);
     } catch (error) {
       setFormError(describeError(error));
     }
@@ -195,6 +227,23 @@ export function DocumentsImportPage({
     } catch (error) {
       setFormError(describeError(error));
     }
+  }
+
+  async function runReviewExport() {
+    try {
+      setFormError(null);
+      reviewExportMutation.mutate(await buildUpload());
+    } catch (error) {
+      setFormError(describeError(error));
+    }
+  }
+
+  function updateResolution(excelRow: number, patch: Partial<ImportRowResolution>) {
+    const key = String(excelRow);
+    setRowResolutions((current) => {
+      const next = { ...current[key], ...patch };
+      return { ...current, [key]: next };
+    });
   }
 
   const departmentGroups = useMemo(() => {
@@ -212,30 +261,34 @@ export function DocumentsImportPage({
     [preview, filter],
   );
 
+  const selected = useMemo(
+    () => preview?.rows.find((row) => row.excelRow === selectedRow) ?? null,
+    [preview, selectedRow],
+  );
+
+  const selectedResolution = selected
+    ? (rowResolutions[String(selected.excelRow)] ?? emptyResolution())
+    : emptyResolution();
+
   const columns = useMemo<DataTableColumn<ImportPreviewRow>[]>(
     () => [
       { accessorKey: "excelRow", header: "Row" },
       {
-        id: "disposition",
-        header: "Result",
-        cell: ({ row }) => DISPOSITIONS[row.original.disposition],
-      },
-      {
-        accessorKey: "documentNumber",
-        header: "Number",
+        id: "documentNumber",
+        header: "Document number",
         cell: ({ row }) =>
           row.original.nonstandardDocumentNumber
             ? `${row.original.documentNumber ?? "—"} (nonstandard)`
             : (row.original.documentNumber ?? "—"),
       },
       {
-        id: "detectedPrefix",
-        header: "Prefix",
-        cell: ({ row }) => row.original.detectedPrefix ?? "—",
+        id: "title",
+        header: "Document title",
+        cell: ({ row }) => row.original.title ?? "—",
       },
       {
         id: "workbookDepartment",
-        header: "Workbook department",
+        header: "Original workbook department",
         cell: ({ row }) => row.original.workbookDepartment ?? "—",
       },
       {
@@ -249,44 +302,58 @@ export function DocumentsImportPage({
       {
         id: "classification",
         header: "Proposed classification",
-        cell: ({ row }) => (
-          <select
-            aria-label={`Classification for row ${row.original.excelRow}`}
-            className="h-8 max-w-44 rounded-md border border-input bg-background px-2 text-sm"
-            value={classificationChoices[String(row.original.excelRow)] ?? ""}
-            onChange={(event) =>
-              setClassificationChoices((current) => ({
-                ...current,
-                [String(row.original.excelRow)]: event.target.value,
-              }))
-            }
-          >
-            <option value="">Select</option>
-            {(preview?.classifications ?? [])
-              .filter((item) => item.active)
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.code} — {item.name}
-                </option>
-              ))}
-          </select>
-        ),
-      },
-      {
-        id: "mappingStatus",
-        header: "Mapping",
-        cell: ({ row }) => MAPPING_STATUS[row.original.mappingStatus],
-      },
-      {
-        id: "warnings",
-        header: "Warnings",
         cell: ({ row }) =>
-          row.original.warnings.length
-            ? row.original.warnings.map((warning) => warning.message).join(" ")
+          row.original.classificationName
+            ? `${row.original.classificationCode} — ${row.original.classificationName}`
             : "—",
       },
+      {
+        id: "documentType",
+        header: "Document type",
+        cell: ({ row }) => row.original.documentTypeLabel ?? row.original.documentType ?? "—",
+      },
+      {
+        id: "frequency",
+        header: "Review frequency",
+        cell: ({ row }) => row.original.frequencyLabel ?? "—",
+      },
+      {
+        id: "dueNext",
+        header: "Next review date",
+        cell: ({ row }) => row.original.dueNext ?? "—",
+      },
+      {
+        id: "exceptionTypes",
+        header: "Exception type",
+        cell: ({ row }) =>
+          row.original.exceptionTypes.length ? row.original.exceptionTypes.join("; ") : "—",
+      },
+      {
+        id: "resolutionStatus",
+        header: "Resolution status",
+        cell: ({ row }) => RESOLUTION_LABELS[row.original.resolutionStatus],
+      },
+      {
+        id: "importReady",
+        header: "Import ready",
+        cell: ({ row }) => (row.original.importReady ? "Yes" : "No"),
+      },
+      {
+        id: "actions",
+        header: "Review",
+        cell: ({ row }) => (
+          <Button
+            type="button"
+            size="sm"
+            variant={selectedRow === row.original.excelRow ? "default" : "outline"}
+            onClick={() => setSelectedRow(row.original.excelRow)}
+          >
+            Resolve
+          </Button>
+        ),
+      },
     ],
-    [classificationChoices, preview?.classifications],
+    [selectedRow],
   );
 
   const headerOptions = [
@@ -300,11 +367,11 @@ export function DocumentsImportPage({
 
       <section className={cn(panelClassName, "space-y-4 p-4")}>
         <p className="text-sm text-muted-foreground">
-          Preview only. The workbook is checked in memory and is not stored. No documents are
-          created or updated.
+          Preview and exception review only. Corrections stay in this browser session. The workbook
+          is not stored, and no documents are created or updated.
         </p>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <label className="flex-1 space-y-1 text-sm font-medium">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:flex-wrap">
+          <label className="flex-1 space-y-1 text-sm font-medium min-w-56">
             Workbook (.xlsx, 5 MB maximum)
             <input
               type="file"
@@ -315,13 +382,26 @@ export function DocumentsImportPage({
                 setPreview(null);
                 setMapping(null);
                 setDepartmentChoices({});
-                setClassificationChoices({});
+                setRowResolutions({});
+                setSelectedRow(null);
                 setFormError(null);
               }}
             />
           </label>
-          <Button type="button" disabled={!file || previewMutation.isPending} onClick={() => void runPreview()}>
-            {preview ? "Update preview" : "Preview workbook"}
+          <Button
+            type="button"
+            disabled={!file || previewMutation.isPending}
+            onClick={() => void runPreview(true)}
+          >
+            {preview ? "Re-upload preview" : "Preview workbook"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!preview || previewMutation.isPending}
+            onClick={() => void runPreview(false)}
+          >
+            Revalidate with corrections
           </Button>
           <Button
             type="button"
@@ -331,6 +411,14 @@ export function DocumentsImportPage({
           >
             Download exception report
           </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!preview || reviewExportMutation.isPending}
+            onClick={() => void runReviewExport()}
+          >
+            Export review decisions
+          </Button>
         </div>
         {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
       </section>
@@ -339,10 +427,10 @@ export function DocumentsImportPage({
         <>
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Summary label="Rows analyzed" value={preview.summary.totalRows} />
-            <Summary label="Valid records" value={preview.summary.validRecords} />
+            <Summary label="Import ready" value={preview.summary.importReadyRecords} />
+            <Summary label="Unresolved exceptions" value={preview.summary.unresolvedExceptions} />
+            <Summary label="Resolved exceptions" value={preview.summary.resolvedExceptions} />
             <Summary label="Requiring attention" value={preview.summary.attentionRecords} />
-            <Summary label="Potential duplicates" value={preview.summary.potentialDuplicates} />
-            <Summary label="Missing required information" value={preview.summary.missingRequired} />
             <Summary label="Department exceptions" value={preview.summary.departmentExceptions} />
             <Summary label="Frequency exceptions" value={preview.summary.frequencyExceptions} />
             <Summary label="Mapping conflicts" value={preview.summary.mappingConflicts} />
@@ -353,7 +441,7 @@ export function DocumentsImportPage({
           {preview.notices.length ? (
             <section className={cn(panelClassName, "space-y-1 p-4 text-sm")}>
               {preview.notices.map((notice) => (
-                <p key={notice.code}>{notice.message}</p>
+                <p key={`${notice.code}-${notice.message}`}>{notice.message}</p>
               ))}
             </section>
           ) : null}
@@ -381,10 +469,10 @@ export function DocumentsImportPage({
           </section>
 
           <section className={cn(panelClassName, "space-y-3 p-4")}>
-            <h2 className="text-sm font-semibold">Department corrections</h2>
+            <h2 className="text-sm font-semibold">Department corrections (workbook label)</h2>
             <p className="text-sm text-muted-foreground">
-              Ambiguous workbook labels stay unmapped until you select a department. Update the
-              preview after changing a selection.
+              Apply a department to every row that shares a workbook department label. Row-level
+              resolutions in Exception Review override these. Revalidate after changing a selection.
             </p>
             <div className="grid gap-3 md:grid-cols-2">
               {departmentGroups.map((label) => (
@@ -397,51 +485,378 @@ export function DocumentsImportPage({
                     { value: "", label: "Select a department" },
                     ...(preview.departments
                       .filter((item) => item.active)
-                      .map((item) => ({ value: item.code, label: `${item.name} (${item.code})` }))),
+                      .map((item) => ({
+                        value: item.code,
+                        label: `${item.name} (${item.code})`,
+                      }))),
                   ]}
                   onChange={(event) =>
-                    setDepartmentChoices((current) => ({ ...current, [label]: event.target.value }))
+                    setDepartmentChoices((current) => ({
+                      ...current,
+                      [label]: event.target.value,
+                    }))
                   }
                 />
               ))}
             </div>
           </section>
 
-          <FilterSelect
-            label="Show"
-            placeholder={false}
-            value={filter}
-            options={[
-              { value: "all", label: "All rows" },
-              { value: "attention", label: "Requiring attention" },
-              { value: "duplicates", label: "Potential duplicates" },
-              { value: "missing", label: "Missing required information" },
-              { value: "department", label: "Department mapping exceptions" },
-              { value: "frequency", label: "Frequency exceptions" },
-              { value: "conflicts", label: "Mapping conflicts" },
-              { value: "unknown_prefix", label: "Unknown prefixes" },
-              { value: "nonstandard", label: "Nonstandard numbers" },
-            ]}
-            onChange={(event) => setFilter(event.target.value as AttentionFilter)}
-          />
+          <section className={cn(panelClassName, "space-y-3 p-4")}>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold">Import Exception Review</h2>
+                <p className="text-sm text-muted-foreground">
+                  Correct mappings, confirm nonstandard numbers, resolve conflicts, and revalidate.
+                  Unrelated unresolved warnings are preserved.
+                </p>
+              </div>
+              <FilterSelect
+                label="Show"
+                placeholder={false}
+                value={filter}
+                options={[
+                  { value: "attention", label: "Requiring attention" },
+                  { value: "unresolved", label: "Unresolved" },
+                  { value: "resolved", label: "Resolved" },
+                  { value: "import_ready", label: "Import ready" },
+                  { value: "all", label: "All rows" },
+                  { value: "duplicates", label: "Potential duplicates" },
+                  { value: "missing", label: "Missing required information" },
+                  { value: "department", label: "Department mapping exceptions" },
+                  { value: "frequency", label: "Frequency exceptions" },
+                  { value: "conflicts", label: "Mapping conflicts" },
+                  { value: "unknown_prefix", label: "Unknown prefixes" },
+                  { value: "nonstandard", label: "Nonstandard numbers" },
+                ]}
+                onChange={(event) => setFilter(event.target.value as AttentionFilter)}
+              />
+            </div>
 
-          <DataTable
-            columns={columns}
-            data={visibleRows}
-            enableSorting={false}
-            caption="Document import preview"
-            emptyState={
-              <EmptyState icon={Upload} title="No rows in this view" description="Try another filter." />
-            }
-          />
+            <DataTable
+              columns={columns}
+              data={visibleRows}
+              enableSorting={false}
+              caption="Import exception review"
+              emptyState={
+                <EmptyState
+                  icon={Upload}
+                  title="No rows in this view"
+                  description="Try another filter."
+                />
+              }
+            />
+          </section>
+
+          {selected ? (
+            <ResolutionPanel
+              row={selected}
+              resolution={selectedResolution}
+              departments={preview.departments}
+              classifications={preview.classifications}
+              onChange={(patch) => updateResolution(selected.excelRow, patch)}
+              onClose={() => setSelectedRow(null)}
+              onRevalidate={() => void runPreview(false)}
+              pending={previewMutation.isPending}
+            />
+          ) : null}
         </>
       ) : (
         <EmptyState
           icon={Upload}
           title="No workbook previewed"
-          description="Choose the master document list and preview it. Nothing is written to the register."
+          description="Choose the master document list and preview it. Exception review stays in this session until you export decisions."
         />
       )}
+    </div>
+  );
+}
+
+function ResolutionPanel({
+  row,
+  resolution,
+  departments,
+  classifications,
+  onChange,
+  onClose,
+  onRevalidate,
+  pending,
+}: {
+  row: ImportPreviewRow;
+  resolution: ImportRowResolution;
+  departments: ImportPreview["departments"];
+  classifications: ImportPreview["classifications"];
+  onChange: (patch: Partial<ImportRowResolution>) => void;
+  onClose: () => void;
+  onRevalidate: () => void;
+  pending: boolean;
+}) {
+  const codes = new Set(row.warnings.map((item) => item.code));
+  const needsDepartment =
+    codes.has("unmapped_department") ||
+    codes.has("department_ambiguous") ||
+    codes.has("missing_department") ||
+    codes.has("unknown_prefix") ||
+    codes.has("unexpected_maintenance_prefix") ||
+    Boolean(resolution.departmentCode);
+  const needsConflict = codes.has("mapping_conflict") || Boolean(resolution.acceptProposedMapping);
+  const needsClassification =
+    codes.has("classification_unmapped") ||
+    codes.has("classification_ambiguous") ||
+    codes.has("mapping_approval_required") ||
+    row.nonstandardDocumentNumber ||
+    Boolean(resolution.classificationId);
+  const needsFrequency =
+    codes.has("frequency_confirmation_required") ||
+    codes.has("unrecognized_frequency") ||
+    codes.has("missing_frequency") ||
+    Boolean(resolution.reviewFrequencyDays) ||
+    Boolean(resolution.confirmFrequency);
+  const needsSchedule =
+    codes.has("schedule_inconsistent") ||
+    codes.has("invalid_next_review_date") ||
+    Boolean(resolution.dueNext) ||
+    Boolean(resolution.confirmSchedule);
+  const needsStatus =
+    codes.has("missing_status") ||
+    codes.has("unsupported_status") ||
+    Boolean(resolution.status);
+
+  return (
+    <section className={cn(panelClassName, "space-y-4 p-4")}>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold">
+            Resolve row {row.excelRow}: {row.documentNumber ?? "Untitled"}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {DISPOSITIONS[row.disposition]} · {RESOLUTION_LABELS[row.resolutionStatus]} · Import
+            ready: {row.importReady ? "Yes" : "No"}
+          </p>
+        </div>
+        <Button type="button" variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+
+      <dl className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        <Detail label="Document title" value={row.title} />
+        <Detail label="Original workbook department" value={row.workbookDepartment} />
+        <Detail
+          label="Proposed department"
+          value={
+            row.departmentName
+              ? `${row.departmentName} (${row.departmentCode})`
+              : null
+          }
+        />
+        <Detail
+          label="Proposed classification"
+          value={
+            row.classificationName
+              ? `${row.classificationCode} — ${row.classificationName}`
+              : null
+          }
+        />
+        <Detail label="Document type" value={row.documentTypeLabel ?? row.documentType} />
+        <Detail label="Review frequency" value={row.frequencyLabel} />
+        <Detail label="Next review date" value={row.dueNext} />
+        <Detail label="Document status" value={row.status} />
+        <Detail
+          label="Exception types"
+          value={row.exceptionTypes.length ? row.exceptionTypes.join("; ") : null}
+        />
+      </dl>
+
+      {row.warnings.length ? (
+        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+          {row.warnings.map((warning) => (
+            <li key={`${warning.code}-${warning.message}`}>{warning.message}</li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div className="grid gap-3 md:grid-cols-2">
+        {needsDepartment ? (
+          <FilterSelect
+            label="Correct department"
+            placeholder={false}
+            value={resolution.departmentCode ?? ""}
+            options={[
+              { value: "", label: "Keep proposed / select" },
+              ...departments
+                .filter((item) => item.active)
+                .map((item) => ({
+                  value: item.code,
+                  label: `${item.name} (${item.code})`,
+                })),
+            ]}
+            onChange={(event) =>
+              onChange({ departmentCode: event.target.value || null })
+            }
+          />
+        ) : null}
+
+        {needsConflict ? (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={Boolean(resolution.acceptProposedMapping)}
+              onChange={(event) =>
+                onChange({ acceptProposedMapping: event.target.checked })
+              }
+            />
+            Accept proposed prefix mapping (resolve department/prefix conflict)
+          </label>
+        ) : null}
+
+        {needsClassification ? (
+          <FilterSelect
+            label="Select classification (includes GEN)"
+            placeholder={false}
+            value={
+              resolution.classificationId != null
+                ? String(resolution.classificationId)
+                : row.classificationId != null
+                  ? String(row.classificationId)
+                  : ""
+            }
+            options={[
+              { value: "", label: "Select a classification" },
+              ...classifications
+                .filter((item) => item.active)
+                .map((item) => ({
+                  value: String(item.id),
+                  label: `${item.code} — ${item.name}`,
+                })),
+            ]}
+            onChange={(event) =>
+              onChange({
+                classificationId: event.target.value ? Number(event.target.value) : null,
+              })
+            }
+          />
+        ) : null}
+
+        {row.nonstandardDocumentNumber ? (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={Boolean(resolution.acknowledgeNonstandard)}
+              onChange={(event) =>
+                onChange({ acknowledgeNonstandard: event.target.checked })
+              }
+            />
+            Confirm nonstandard document number (N/A and similar)
+          </label>
+        ) : null}
+
+        {needsFrequency ? (
+          <>
+            <label className="space-y-1 text-sm font-medium">
+              Review frequency interval
+              <input
+                type="number"
+                min={1}
+                className="block h-9 w-full rounded-md border border-input bg-background px-3 text-sm font-normal"
+                value={resolution.reviewFrequencyDays ?? ""}
+                onChange={(event) =>
+                  onChange({
+                    reviewFrequencyDays: event.target.value
+                      ? Number(event.target.value)
+                      : null,
+                  })
+                }
+              />
+            </label>
+            <FilterSelect
+              label="Frequency unit"
+              placeholder={false}
+              value={resolution.reviewFrequencyUnit ?? ""}
+              options={[{ value: "", label: "Select unit" }, ...FREQUENCY_UNITS]}
+              onChange={(event) =>
+                onChange({
+                  reviewFrequencyUnit: (event.target.value || null) as
+                    | ImportRowResolution["reviewFrequencyUnit"],
+                })
+              }
+            />
+            <label className="flex items-center gap-2 text-sm md:col-span-2">
+              <input
+                type="checkbox"
+                checked={Boolean(resolution.confirmFrequency)}
+                onChange={(event) =>
+                  onChange({ confirmFrequency: event.target.checked })
+                }
+              />
+              Confirm review frequency
+            </label>
+          </>
+        ) : null}
+
+        {needsSchedule ? (
+          <>
+            <label className="space-y-1 text-sm font-medium">
+              Correct next review date
+              <input
+                type="date"
+                className="block h-9 w-full rounded-md border border-input bg-background px-3 text-sm font-normal"
+                value={resolution.dueNext ?? ""}
+                onChange={(event) =>
+                  onChange({ dueNext: event.target.value || null })
+                }
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={Boolean(resolution.confirmSchedule)}
+                onChange={(event) =>
+                  onChange({ confirmSchedule: event.target.checked })
+                }
+              />
+              Confirm schedule / keep proposed next review date
+            </label>
+          </>
+        ) : null}
+
+        {needsStatus ? (
+          <FilterSelect
+            label="Confirm document status"
+            placeholder={false}
+            value={resolution.status ?? ""}
+            options={[{ value: "", label: "Select status" }, ...STATUS_OPTIONS]}
+            onChange={(event) => onChange({ status: event.target.value || null })}
+          />
+        ) : null}
+
+        <label className="space-y-1 text-sm font-medium md:col-span-2">
+          Resolution reason
+          <textarea
+            className="block min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-normal"
+            value={resolution.reason ?? ""}
+            onChange={(event) => onChange({ reason: event.target.value || null })}
+            maxLength={1000}
+          />
+        </label>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" disabled={pending} onClick={onRevalidate}>
+          Apply and revalidate
+        </Button>
+        <Button type="button" variant="outline" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function Detail({ label, value }: { label: string; value: string | null | undefined }) {
+  return (
+    <div>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="font-medium">{value || "—"}</dd>
     </div>
   );
 }

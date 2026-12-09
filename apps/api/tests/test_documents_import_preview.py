@@ -25,10 +25,15 @@ from app.documents.import_preview import (
     CatalogDepartment,
     RegisterMatch,
     preview_workbook,
+    render_review_export,
 )
 from app.documents.models import ControlledDocument
 from app.documents.register_service import create_controlled_document
-from app.documents.schemas import ControlledDocumentCreate, ImportPreviewOptions
+from app.documents.schemas import (
+    ControlledDocumentCreate,
+    ImportPreviewOptions,
+    ImportRowResolution,
+)
 from app.documents.service import Actor
 from app.main import create_app
 
@@ -353,9 +358,7 @@ def test_gen_classification_override_for_nonstandard_number() -> None:
 
 
 def test_formula_cells_are_not_evaluated() -> None:
-    preview = _preview(
-        _workbook([_row(effective="=DATE(2026,1,15)", due="=E2+365")])
-    )
+    preview = _preview(_workbook([_row(effective="=DATE(2026,1,15)", due="=E2+365")]))
     encoded = preview.model_dump_json()
     assert "DATE" not in encoded
     assert "=E2" not in encoded
@@ -379,12 +382,7 @@ def test_all_ten_approved_prefix_mappings() -> None:
         ("Warehouse", "WHS-001", "WHS", "LOG", "WHS"),
     ]
     preview = _preview(
-        _workbook(
-            [
-                _row(department=department, number=number)
-                for department, number, *_ in cases
-            ]
-        )
+        _workbook([_row(department=department, number=number) for department, number, *_ in cases])
     )
     assert [
         (
@@ -398,9 +396,7 @@ def test_all_ten_approved_prefix_mappings() -> None:
 
 
 def test_maint_document_prefix_is_rejected() -> None:
-    preview = _preview(
-        _workbook([_row(department="Maintenance", number="MAINT-001")])
-    )
+    preview = _preview(_workbook([_row(department="Maintenance", number="MAINT-001")]))
     row = preview.rows[0]
     assert row.detected_prefix == "MAINT"
     assert any(item.code == "unexpected_maintenance_prefix" for item in row.warnings)
@@ -431,9 +427,7 @@ def test_conflicting_department_and_prefix_require_review() -> None:
 
 def test_unknown_prefix_is_flagged() -> None:
     preview = _preview(
-        _workbook(
-            [_row(department="Integrated Management System", number="IMS-001")]
-        )
+        _workbook([_row(department="Integrated Management System", number="IMS-001")])
     )
     row = preview.rows[0]
     assert row.detected_prefix == "IMS"
@@ -460,6 +454,196 @@ def test_administrator_can_correct_department_and_classification() -> None:
     assert row.mapping_status == "override"
     assert row.classification_code == "CTRL"
     assert "unmapped_department" not in {item.code for item in row.warnings}
+
+
+def test_row_resolution_department_override_revalidates() -> None:
+    content = _workbook([_row(department="Unknown Group", number="XYZ-001")])
+    before = _preview(content)
+    assert before.rows[0].resolution_status == "unresolved"
+    assert before.rows[0].import_ready is False
+    after = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(
+                    department_code="QUAL",
+                    classification_id=15,
+                    reason="Mapped unknown prefix group to Quality.",
+                )
+            }
+        ),
+    )
+    row = after.rows[0]
+    assert row.department_code == "QUAL"
+    assert row.classification_code == "QMS"
+    assert row.mapping_status == "override"
+    assert "unmapped_department" not in {item.code for item in row.warnings}
+    assert "unknown_prefix" not in {item.code for item in row.warnings}
+    assert row.resolution_status == "resolved"
+    assert row.import_ready is True
+    assert row.resolution_reason == "Mapped unknown prefix group to Quality."
+    assert "department" in row.resolved_fields
+    assert after.summary.resolved_exceptions == 1
+    assert after.summary.unresolved_exceptions == 0
+
+
+def test_row_resolution_classification_and_na_acknowledgment() -> None:
+    content = _workbook(
+        [
+            _row(
+                department="Quality Control (Lab)",
+                number="N/A",
+                document_type="Policy",
+                title="Policy Without Prefix",
+            )
+        ]
+    )
+    before = _preview(content)
+    assert before.rows[0].import_ready is False
+    assert "Nonstandard number" in before.rows[0].exception_types
+    after = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(
+                    classification_id=20,
+                    acknowledge_nonstandard=True,
+                    reason="Confirmed N/A with GEN.",
+                )
+            }
+        ),
+    )
+    row = after.rows[0]
+    assert row.classification_code == "GEN"
+    assert row.import_ready is True
+    assert row.resolution_status == "resolved"
+    assert any(item.code == "nonstandard_document_number" for item in row.warnings)
+    assert "mapping_approval_required" not in {item.code for item in row.warnings}
+    assert "nonstandard" in row.resolved_fields
+
+
+def test_row_resolution_frequency_confirmation() -> None:
+    content = _workbook([_row(frequency="Biannually")])
+    before = _preview(content)
+    assert any(item.code == "frequency_confirmation_required" for item in before.rows[0].warnings)
+    after = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(
+                    review_frequency_days=6,
+                    review_frequency_unit="months",
+                    confirm_frequency=True,
+                    due_next=dt.date(2026, 7, 15),
+                    reason="Biannual means twice per year.",
+                )
+            }
+        ),
+    )
+    row = after.rows[0]
+    assert row.review_frequency_days == 6
+    assert row.review_frequency_unit == "months"
+    assert row.due_next == dt.date(2026, 7, 15)
+    assert "frequency_confirmation_required" not in {item.code for item in row.warnings}
+    assert "schedule_inconsistent" not in {item.code for item in row.warnings}
+    assert row.import_ready is True
+    assert row.resolution_status == "resolved"
+
+
+def test_row_resolution_schedule_correction_preserves_unrelated_warnings() -> None:
+    content = _workbook([_row(frequency="Annually", due=dt.datetime(2028, 1, 15), owner=None)])
+    before = _preview(content)
+    codes_before = {item.code for item in before.rows[0].warnings}
+    assert "schedule_inconsistent" in codes_before
+    assert "missing_owner" in codes_before
+    after = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(
+                    due_next=dt.date(2027, 1, 15),
+                    reason="Aligned next review with annual frequency.",
+                )
+            }
+        ),
+    )
+    codes_after = {item.code for item in after.rows[0].warnings}
+    assert "schedule_inconsistent" not in codes_after
+    assert "missing_owner" in codes_after
+    assert after.rows[0].import_ready is False
+    assert after.rows[0].resolution_status == "unresolved"
+
+
+def test_row_resolution_accepts_conflicting_prefix_mapping() -> None:
+    content = _workbook([_row(department="Process Safety Management", number="LAB-900")])
+    before = _preview(content)
+    assert before.rows[0].mapping_status == "conflict"
+    assert any(item.code == "mapping_conflict" for item in before.rows[0].warnings)
+    after = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(
+                    accept_proposed_mapping=True,
+                    reason="Prefix LAB owns the document; workbook group was wrong.",
+                )
+            }
+        ),
+    )
+    row = after.rows[0]
+    assert row.department_code == "LAB"
+    assert row.mapping_status == "mapped"
+    assert "mapping_conflict" not in {item.code for item in row.warnings}
+    assert row.import_ready is True
+    assert row.resolution_status == "resolved"
+
+
+def test_row_resolution_status_confirmation() -> None:
+    content = _workbook([_row(status="Pending")])
+    before = _preview(content)
+    assert any(item.code == "unsupported_status" for item in before.rows[0].warnings)
+    after = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(status="draft", reason="Pending maps to draft.")
+            }
+        ),
+    )
+    row = after.rows[0]
+    assert row.status == "draft"
+    assert "unsupported_status" not in {item.code for item in row.warnings}
+    assert row.import_ready is True
+
+
+def test_review_export_includes_resolution_decisions() -> None:
+    content = _workbook([_row(department="Unknown Group", number="XYZ-009")])
+    preview = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(
+                    department_code="IT",
+                    classification_id=4,
+                    reason="Assigned to IT.",
+                )
+            }
+        ),
+    )
+    report = render_review_export(preview)
+    sheet = load_workbook(io.BytesIO(report)).active
+    headers = [cell.value for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
+    assert "Resolution Status" in headers
+    assert "Resolution Reason" in headers
+    assert "Import Ready" in headers
+    values = [
+        cell.value
+        for row in sheet.iter_rows(min_row=2)
+        for cell in row
+        if isinstance(cell.value, str)
+    ]
+    assert any("Assigned to IT." in value for value in values)
+    assert all(not str(value).startswith("=") for value in values if value)
 
 
 def test_additional_classification_is_not_guessed() -> None:
@@ -513,10 +697,7 @@ def test_exception_report_contains_attention_rows_and_no_formulas() -> None:
     report = render_exception_report(preview)
     sheet = load_workbook(io.BytesIO(report)).active
     values = [
-        cell.value
-        for row in sheet.iter_rows()
-        for cell in row
-        if isinstance(cell.value, str)
+        cell.value for row in sheet.iter_rows() for cell in row if isinstance(cell.value, str)
     ]
     assert any(value == "Requires manual review" for value in values)
     assert any(value == "Detected Prefix" for value in values)
@@ -570,7 +751,19 @@ def test_import_permission_is_required() -> None:
             json=_upload(_workbook([_row()])),
             headers=HEADERS,
         )
+        exceptions = client.post(
+            "/api/v1/documents/imports/preview/exceptions",
+            json=_upload(_workbook([_row()])),
+            headers=HEADERS,
+        )
+        review = client.post(
+            "/api/v1/documents/imports/preview/review-export",
+            json=_upload(_workbook([_row()])),
+            headers=HEADERS,
+        )
     assert response.status_code == 403
+    assert exceptions.status_code == 403
+    assert review.status_code == 403
     app.dependency_overrides.clear()
 
 
@@ -684,10 +877,7 @@ def test_gen_classification_is_available_and_existing_preserved(
     from app.documents.classification_service import list_classification_reference
     from app.documents.models import DocumentClassification
 
-    codes = {
-        row.code: row
-        for row in db_session.scalars(select(DocumentClassification))
-    }
+    codes = {row.code: row for row in db_session.scalars(select(DocumentClassification))}
     assert {"CTRL", "REF", "EXT", "INFO", "QMS", "MANT", "GEN"} <= set(codes)
     assert codes["GEN"].name == "General / Unclassified"
     assert codes["GEN"].description is not None

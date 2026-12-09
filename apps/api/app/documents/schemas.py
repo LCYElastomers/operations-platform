@@ -180,9 +180,7 @@ class ControlledDocumentUpdate(CamelModel):
     sharepoint_url: str | None = Field(default=None, max_length=MAX_SHAREPOINT_URL)
     status: str = Field(min_length=1, max_length=20)
     requires_secondary_approval: bool = False
-    schedule_change_reason: str | None = Field(
-        default=None, max_length=MAX_SCHEDULE_CHANGE_REASON
-    )
+    schedule_change_reason: str | None = Field(default=None, max_length=MAX_SCHEDULE_CHANGE_REASON)
 
 
 class ControlledDocumentArchive(CamelModel):
@@ -446,12 +444,30 @@ class ImportColumnMapping(CamelModel):
     classification: str | None = None
 
 
+class ImportRowResolution(CamelModel):
+    """Session-only correction for one workbook row. Nothing is persisted."""
+
+    department_code: str | None = Field(default=None, max_length=16)
+    classification_id: int | None = Field(default=None, ge=1)
+    acknowledge_nonstandard: bool = False
+    accept_proposed_mapping: bool = False
+    review_frequency_days: int | None = Field(default=None, ge=1)
+    review_frequency_unit: ReviewFrequencyUnit | None = None
+    confirm_frequency: bool = False
+    due_next: dt.date | None = None
+    confirm_schedule: bool = False
+    status: str | None = Field(default=None, max_length=32)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
 class ImportPreviewOptions(CamelModel):
     """Caller corrections applied during preview. Nothing here is saved."""
 
     column_mapping: ImportColumnMapping | None = None
     department_overrides: dict[str, str] = Field(default_factory=dict)
     classification_overrides: dict[str, int] = Field(default_factory=dict)
+    # Excel row number as string → resolution. Session-only.
+    row_resolutions: dict[str, ImportRowResolution] = Field(default_factory=dict)
 
 
 class ImportUploadIn(ImportPreviewOptions):
@@ -504,6 +520,11 @@ class ImportPreviewRowOut(CamelModel):
     matches_register: bool = False
     duplicate_in_workbook: bool = False
     warnings: list[ImportWarningOut] = Field(default_factory=list)
+    exception_types: list[str] = Field(default_factory=list)
+    resolution_status: Literal["clear", "unresolved", "resolved"] = "clear"
+    import_ready: bool = False
+    resolution_reason: str | None = None
+    resolved_fields: list[str] = Field(default_factory=list)
 
 
 class ImportPreviewSummaryOut(CamelModel):
@@ -517,6 +538,9 @@ class ImportPreviewSummaryOut(CamelModel):
     mapping_conflicts: int = 0
     unknown_prefixes: int = 0
     nonstandard_numbers: int = 0
+    unresolved_exceptions: int = 0
+    resolved_exceptions: int = 0
+    import_ready_records: int = 0
 
 
 class ImportPreviewOut(CamelModel):

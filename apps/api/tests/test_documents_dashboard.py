@@ -143,9 +143,7 @@ def test_dashboard_requires_view_permission() -> None:
 
 
 @requires_postgres
-def test_dashboard_kpis_percentages_filters_and_trends(
-    app: FastAPI, db_session: Session
-) -> None:
+def test_dashboard_kpis_percentages_filters_and_trends(app: FastAPI, db_session: Session) -> None:
     _ensure_reviewer(db_session)
     qual = _dept(db_session, "QUAL")
     prod = _dept(db_session, "PROD")
@@ -205,9 +203,9 @@ def test_dashboard_kpis_percentages_filters_and_trends(
         updated_at=now,
         updated_by=actor.actor_id,
     )
-    completed_at = dt.datetime(
-        today.year, today.month, 1, 12, 0, tzinfo=dt.UTC
-    ) - dt.timedelta(days=40)
+    completed_at = dt.datetime(today.year, today.month, 1, 12, 0, tzinfo=dt.UTC) - dt.timedelta(
+        days=40
+    )
     completed = DocumentReview(
         document_id=current.id,
         status="completed",
@@ -291,25 +289,28 @@ def test_dashboard_kpis_percentages_filters_and_trends(
     assert [item.document_number for item in overdue_only.items] == [overdue.document_number]
     assert overdue_only.kpis.total_active == 4
 
-    searched = build_compliance_dashboard(
-        db_session, today=today, q=due_soon.document_number
-    )
+    searched = build_compliance_dashboard(db_session, today=today, q=due_soon.document_number)
     assert searched.kpis.total_active == 1
     assert searched.items[0].document_number == due_soon.document_number
 
-    by_dept = build_compliance_dashboard(
-        db_session, today=today, q=suffix, department_id=prod.id
-    )
+    by_dept = build_compliance_dashboard(db_session, today=today, q=suffix, department_id=prod.id)
     assert by_dept.kpis.total_active == 2
     assert {item.document_number for item in by_dept.items} == {
         overdue.document_number,
         unscheduled.document_number,
     }
 
-    awaiting = build_compliance_dashboard(
-        db_session, today=today, q=suffix, awaiting_approval=True
-    )
+    awaiting = build_compliance_dashboard(db_session, today=today, q=suffix, awaiting_approval=True)
     assert [item.document_number for item in awaiting.items] == [overdue.document_number]
+
+    by_reviewer = build_compliance_dashboard(
+        db_session,
+        today=today,
+        q=suffix,
+        assigned_reviewer_user_id=REVIEWER,
+    )
+    assert [item.document_number for item in by_reviewer.items] == [overdue.document_number]
+    assert by_reviewer.kpis.total_active == 4
 
     empty = build_compliance_dashboard(db_session, today=today, q="no-such-document-xyz")
     assert empty.kpis.total_active == 0
@@ -331,9 +332,7 @@ def test_dashboard_kpis_percentages_filters_and_trends(
         body = response.json()
         assert body["kpis"]["dueSoon"] == 1
         assert body["dueSoonDays"] == 30
-        assert [item["documentNumber"] for item in body["items"]] == [
-            due_soon.document_number
-        ]
+        assert [item["documentNumber"] for item in body["items"]] == [due_soon.document_number]
         assert len(body["byDepartment"]) == 8
     app.dependency_overrides.clear()
 

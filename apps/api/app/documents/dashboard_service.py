@@ -1,4 +1,4 @@
-"""Document Control compliance dashboard (DOCCTRL-050).
+"""Document Control compliance dashboard (DOCCTRL-050 / DOCCTRL-050A).
 
 Aggregates active controlled documents and completed review records. Schedule
 compliance is computed dynamically from ``due_next``; workflow status is tracked
@@ -94,9 +94,11 @@ def build_compliance_dashboard(
     *,
     q: str | None = None,
     department_id: int | None = None,
+    classification_id: int | None = None,
     document_type: str | None = None,
     review_compliance_filter: ComplianceFilter = "all",
     awaiting_approval: bool = False,
+    assigned_reviewer_user_id: str | None = None,
     due_month: str | None = None,
     completed_month: str | None = None,
     today: dt.date | None = None,
@@ -104,6 +106,7 @@ def build_compliance_dashboard(
     as_of = today or site_today(dt.datetime.now(dt.UTC))
     due_month_key = _parse_year_month(due_month)
     completed_month_key = _parse_year_month(completed_month)
+    reviewer_id = (assigned_reviewer_user_id.strip() if assigned_reviewer_user_id else "") or None
 
     open_review_id_sq = (
         select(DocumentReview.id)
@@ -124,6 +127,8 @@ def build_compliance_dashboard(
     )
     if department_id is not None:
         statement = statement.where(ControlledDocument.department_id == department_id)
+    if classification_id is not None:
+        statement = statement.where(ControlledDocument.classification_id == classification_id)
     if document_type:
         statement = statement.where(ControlledDocument.document_type == document_type)
     needle = q.strip() if q else ""
@@ -174,19 +179,30 @@ def build_compliance_dashboard(
         end_dt = dt.datetime(
             month_end.year, month_end.month, month_end.day, tzinfo=SITE_TIME_ZONE
         ).astimezone(dt.UTC)
-        completed_document_ids = set(
-            db.scalars(
-                select(DocumentReview.document_id)
-                .join(ControlledDocument, ControlledDocument.id == DocumentReview.document_id)
-                .where(
-                    DocumentReview.status == "completed",
-                    DocumentReview.completed_at.is_not(None),
-                    DocumentReview.completed_at >= start_dt,
-                    DocumentReview.completed_at < end_dt,
-                    ControlledDocument.status == "active",
-                )
-            ).all()
+        completed_statement = (
+            select(DocumentReview.document_id)
+            .join(ControlledDocument, ControlledDocument.id == DocumentReview.document_id)
+            .where(
+                DocumentReview.status == "completed",
+                DocumentReview.completed_at.is_not(None),
+                DocumentReview.completed_at >= start_dt,
+                DocumentReview.completed_at < end_dt,
+                ControlledDocument.status == "active",
+            )
         )
+        if department_id is not None:
+            completed_statement = completed_statement.where(
+                ControlledDocument.department_id == department_id
+            )
+        if classification_id is not None:
+            completed_statement = completed_statement.where(
+                ControlledDocument.classification_id == classification_id
+            )
+        if document_type:
+            completed_statement = completed_statement.where(
+                ControlledDocument.document_type == document_type
+            )
+        completed_document_ids = set(db.scalars(completed_statement).all())
 
     for document, open_review_id in rows:
         department = document.department
@@ -220,9 +236,7 @@ def build_compliance_dashboard(
             sharepoint_url=document.sharepoint_url,
             open_review_id=open_review.id if open_review else None,
             open_review_status=open_review.status if open_review else None,
-            open_review_status_label=(
-                REVIEW_STATUSES[open_review.status] if open_review else None
-            ),
+            open_review_status_label=(REVIEW_STATUSES[open_review.status] if open_review else None),
             assigned_reviewer_user_id=(
                 open_review.assigned_reviewer_user_id if open_review else None
             ),
@@ -234,18 +248,16 @@ def build_compliance_dashboard(
             review_due_date=open_review.due_date if open_review else None,
         )
 
-        if (
-            review_compliance_filter != "all"
-            and item.review_compliance != review_compliance_filter
-        ):
+        if review_compliance_filter != "all" and item.review_compliance != review_compliance_filter:
             continue
         if awaiting_approval and (
             item.open_review_status is None or item.open_review_status != "pending_approval"
         ):
             continue
+        if reviewer_id is not None and item.assigned_reviewer_user_id != reviewer_id:
+            continue
         if due_month_key is not None and (
-            item.due_next is None
-            or (item.due_next.year, item.due_next.month) != due_month_key
+            item.due_next is None or (item.due_next.year, item.due_next.month) != due_month_key
         ):
             continue
         if completed_document_ids is not None and item.document_id not in completed_document_ids:
@@ -315,6 +327,7 @@ def build_compliance_dashboard(
         db,
         as_of=as_of,
         department_id=department_id,
+        classification_id=classification_id,
         document_type=document_type,
         q=needle or None,
     )
@@ -336,18 +349,15 @@ def _completion_trend(
     *,
     as_of: dt.date,
     department_id: int | None,
+    classification_id: int | None,
     document_type: str | None,
     q: str | None,
 ) -> list[MonthCountOut]:
     """Completed review cycles by site month — from ``document_reviews.completed_at`` only."""
     start_year, start_month = _add_months(as_of.year, as_of.month, -11)
-    range_start = dt.datetime(
-        start_year, start_month, 1, tzinfo=SITE_TIME_ZONE
-    ).astimezone(dt.UTC)
+    range_start = dt.datetime(start_year, start_month, 1, tzinfo=SITE_TIME_ZONE).astimezone(dt.UTC)
     next_year, next_month = _add_months(as_of.year, as_of.month, 1)
-    range_end = dt.datetime(
-        next_year, next_month, 1, tzinfo=SITE_TIME_ZONE
-    ).astimezone(dt.UTC)
+    range_end = dt.datetime(next_year, next_month, 1, tzinfo=SITE_TIME_ZONE).astimezone(dt.UTC)
 
     statement = (
         select(DocumentReview.completed_at)
@@ -361,6 +371,8 @@ def _completion_trend(
     )
     if department_id is not None:
         statement = statement.where(ControlledDocument.department_id == department_id)
+    if classification_id is not None:
+        statement = statement.where(ControlledDocument.classification_id == classification_id)
     if document_type:
         statement = statement.where(ControlledDocument.document_type == document_type)
     if q:

@@ -196,7 +196,7 @@ describe("navigation config", () => {
     expect(admin?.children?.map((child) => [child.label, child.href, child.requires?.all])).toEqual([
       ["Departments", "/documents/departments", ["documentControl.admin"]],
       ["Classifications", "/documents/classifications", ["documentControl.admin"]],
-      ["Import Documents", "/documents/import", ["documentControl.import"]],
+      ["Import Review", "/documents/import", ["documentControl.import"]],
     ]);
     expect(
       documents?.children?.find((child) => child.id === "document-control-reports")?.requires?.all,

@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { getNavItem } from "@/config/navigation";
 import { DocumentsImportPage } from "@/features/documents/import-page";
 
-const TITLE = "Import Documents";
+const TITLE = "Import Review";
 
 export const metadata: Metadata = { title: TITLE };
 

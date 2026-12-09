@@ -202,9 +202,11 @@ export type ComplianceDashboard = {
 export type ComplianceDashboardQuery = {
   q?: string;
   departmentId?: string;
+  classificationId?: string;
   documentType?: string;
   reviewStatus?: ReviewCompliance | "all";
   awaitingApproval?: boolean;
+  assignedReviewerUserId?: string;
   dueMonth?: string;
   completedMonth?: string;
 };
@@ -216,11 +218,15 @@ export function fetchComplianceDashboard(
   const params = new URLSearchParams();
   if (query.q?.trim()) params.set("q", query.q.trim());
   if (query.departmentId) params.set("departmentId", query.departmentId);
+  if (query.classificationId) params.set("classificationId", query.classificationId);
   if (query.documentType) params.set("documentType", query.documentType);
   if (query.reviewStatus && query.reviewStatus !== "all") {
     params.set("reviewStatus", query.reviewStatus);
   }
   if (query.awaitingApproval) params.set("awaitingApproval", "true");
+  if (query.assignedReviewerUserId) {
+    params.set("assignedReviewerUserId", query.assignedReviewerUserId);
+  }
   if (query.dueMonth) params.set("dueMonth", query.dueMonth);
   if (query.completedMonth) params.set("completedMonth", query.completedMonth);
   const qs = params.toString();
@@ -720,6 +726,22 @@ export type ImportCatalogChoice = {
 
 export type ImportMappingStatus = "mapped" | "override" | "unmapped" | "conflict";
 
+export type ImportResolutionStatus = "clear" | "unresolved" | "resolved";
+
+export type ImportRowResolution = {
+  departmentCode?: string | null;
+  classificationId?: number | null;
+  acknowledgeNonstandard?: boolean;
+  acceptProposedMapping?: boolean;
+  reviewFrequencyDays?: number | null;
+  reviewFrequencyUnit?: "days" | "months" | "years" | null;
+  confirmFrequency?: boolean;
+  dueNext?: string | null;
+  confirmSchedule?: boolean;
+  status?: string | null;
+  reason?: string | null;
+};
+
 export type ImportPreviewRow = {
   excelRow: number;
   disposition: ImportDisposition;
@@ -751,6 +773,11 @@ export type ImportPreviewRow = {
   matchesRegister: boolean;
   duplicateInWorkbook: boolean;
   warnings: ImportWarning[];
+  exceptionTypes: string[];
+  resolutionStatus: ImportResolutionStatus;
+  importReady: boolean;
+  resolutionReason: string | null;
+  resolvedFields: string[];
 };
 
 export type ImportPreview = {
@@ -769,6 +796,9 @@ export type ImportPreview = {
     mappingConflicts: number;
     unknownPrefixes: number;
     nonstandardNumbers: number;
+    unresolvedExceptions: number;
+    resolvedExceptions: number;
+    importReadyRecords: number;
   };
   departments: ImportCatalogChoice[];
   classifications: ImportCatalogChoice[];
@@ -782,6 +812,7 @@ export type ImportUploadInput = {
   columnMapping?: ImportColumnMapping;
   departmentOverrides?: Record<string, string>;
   classificationOverrides?: Record<string, number>;
+  rowResolutions?: Record<string, ImportRowResolution>;
 };
 
 export function previewDocumentImport(body: ImportUploadInput): Promise<ImportPreview> {
@@ -797,6 +828,19 @@ export async function downloadImportExceptions(body: ImportUploadInput): Promise
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename ?? "document-import-exceptions.xlsx";
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadImportReviewExport(body: ImportUploadInput): Promise<void> {
+  const { blob, filename } = await apiDownload(
+    "/api/v1/documents/imports/preview/review-export",
+    body,
+  );
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename ?? "document-import-review-decisions.xlsx";
   anchor.click();
   URL.revokeObjectURL(url);
 }

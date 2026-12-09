@@ -410,13 +410,13 @@ export const navigation: NavSection[] = [
               },
               {
                 id: "document-control-import",
-                label: "Import Documents",
+                label: "Import Review",
                 href: "/documents/import",
                 icon: Upload,
                 status: "in-development",
                 requires: { all: ["documentControl.import"] },
                 description:
-                  "Preview a master document workbook, map columns, and review exceptions before anything is saved.",
+                  "Preview a master document workbook, resolve import exceptions in session, and export review decisions. Nothing is saved to the register.",
               },
             ],
           },

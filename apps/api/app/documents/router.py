@@ -197,9 +197,13 @@ def get_compliance_dashboard(
     db: Db,
     q: Annotated[str | None, Query(max_length=200)] = None,
     department_id: Annotated[int | None, Query(alias="departmentId", ge=1)] = None,
+    classification_id: Annotated[int | None, Query(alias="classificationId", ge=1)] = None,
     document_type: Annotated[str | None, Query(alias="documentType")] = None,
     review_status: Annotated[ReviewComplianceFilter, Query(alias="reviewStatus")] = "all",
     awaiting_approval: Annotated[bool, Query(alias="awaitingApproval")] = False,
+    assigned_reviewer_user_id: Annotated[
+        str | None, Query(alias="assignedReviewerUserId", max_length=64)
+    ] = None,
     due_month: Annotated[str | None, Query(alias="dueMonth", max_length=7)] = None,
     completed_month: Annotated[str | None, Query(alias="completedMonth", max_length=7)] = None,
 ) -> ComplianceDashboardOut:
@@ -208,9 +212,11 @@ def get_compliance_dashboard(
         db,
         q=q,
         department_id=department_id,
+        classification_id=classification_id,
         document_type=document_type,
         review_compliance_filter=review_status,  # type: ignore[arg-type]
         awaiting_approval=awaiting_approval,
+        assigned_reviewer_user_id=assigned_reviewer_user_id,
         due_month=due_month,
         completed_month=completed_month,
     )
@@ -326,13 +332,9 @@ def list_classifications(
     response_model=ClassificationOut,
     status_code=status.HTTP_201_CREATED,
 )
-def create_classification(
-    admin: Admin, db: Db, body: ClassificationCreate
-) -> ClassificationOut:
+def create_classification(admin: Admin, db: Db, body: ClassificationCreate) -> ClassificationOut:
     try:
-        return _commit(
-            db, classification_service.create_classification(db, body, _actor(admin))
-        )
+        return _commit(db, classification_service.create_classification(db, body, _actor(admin)))
     except (classification_service.ClassificationRuleError, SQLAlchemyError) as error:
         db.rollback()
         raise _write_error(error) from error
@@ -358,36 +360,24 @@ def update_classification(
         raise _write_error(error) from error
 
 
-@router.post(
-    "/classifications/{classification_id}/deactivate", response_model=ClassificationOut
-)
-def deactivate_classification(
-    admin: Admin, db: Db, classification_id: int
-) -> ClassificationOut:
+@router.post("/classifications/{classification_id}/deactivate", response_model=ClassificationOut)
+def deactivate_classification(admin: Admin, db: Db, classification_id: int) -> ClassificationOut:
     try:
         return _commit(
             db,
-            classification_service.deactivate_classification(
-                db, classification_id, _actor(admin)
-            ),
+            classification_service.deactivate_classification(db, classification_id, _actor(admin)),
         )
     except (classification_service.ClassificationNotFoundError, SQLAlchemyError) as error:
         db.rollback()
         raise _write_error(error) from error
 
 
-@router.post(
-    "/classifications/{classification_id}/reactivate", response_model=ClassificationOut
-)
-def reactivate_classification(
-    admin: Admin, db: Db, classification_id: int
-) -> ClassificationOut:
+@router.post("/classifications/{classification_id}/reactivate", response_model=ClassificationOut)
+def reactivate_classification(admin: Admin, db: Db, classification_id: int) -> ClassificationOut:
     try:
         return _commit(
             db,
-            classification_service.reactivate_classification(
-                db, classification_id, _actor(admin)
-            ),
+            classification_service.reactivate_classification(db, classification_id, _actor(admin)),
         )
     except (classification_service.ClassificationNotFoundError, SQLAlchemyError) as error:
         db.rollback()
@@ -728,6 +718,7 @@ def _decode_upload(body: ImportUploadIn) -> tuple[bytes, import_preview.ImportPr
         column_mapping=body.column_mapping,
         department_overrides=body.department_overrides,
         classification_overrides=body.classification_overrides,
+        row_resolutions=body.row_resolutions,
     )
     return content, options
 
@@ -745,9 +736,7 @@ def _preview_from_upload(db: Session, body: ImportUploadIn) -> import_preview.Im
 
 
 @router.post("/imports/preview", response_model=ImportPreviewOut)
-def preview_document_import(
-    _importer: Importer, db: Db, body: ImportUploadIn
-) -> ImportPreviewOut:
+def preview_document_import(_importer: Importer, db: Db, body: ImportUploadIn) -> ImportPreviewOut:
     """Parse a workbook for review. Does not create or update documents."""
     try:
         result = _preview_from_upload(db, body)
@@ -762,9 +751,7 @@ def preview_document_import(
 
 
 @router.post("/imports/preview/exceptions")
-def download_import_exceptions(
-    _importer: Importer, db: Db, body: ImportUploadIn
-) -> Response:
+def download_import_exceptions(_importer: Importer, db: Db, body: ImportUploadIn) -> Response:
     """Download rows that need attention. The uploaded workbook is not stored."""
     try:
         preview = _preview_from_upload(db, body)
@@ -780,6 +767,28 @@ def download_import_exceptions(
         content=payload,
         media_type=_XLSX_MEDIA,
         headers={"Content-Disposition": 'attachment; filename="document-import-exceptions.xlsx"'},
+    )
+
+
+@router.post("/imports/preview/review-export")
+def download_import_review_export(_importer: Importer, db: Db, body: ImportUploadIn) -> Response:
+    """Export reviewed mappings and exception decisions. Session-only; nothing is stored."""
+    try:
+        preview = _preview_from_upload(db, body)
+        payload = import_preview.render_review_export(preview)
+    except import_preview.ImportPreviewError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+    db.rollback()
+    return Response(
+        content=payload,
+        media_type=_XLSX_MEDIA,
+        headers={
+            "Content-Disposition": 'attachment; filename="document-import-review-decisions.xlsx"'
+        },
     )
 
 

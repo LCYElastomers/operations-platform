@@ -81,6 +81,29 @@ const dashboard = {
       assignedReviewerName: "Ada",
       reviewDueDate: "2026-11-01",
     },
+    {
+      documentId: 2,
+      documentNumber: "SOP-2",
+      title: "Current SOP that is not actionable by default",
+      documentType: "sop",
+      departmentId: 1,
+      departmentCode: "QUAL",
+      departmentName: "Quality",
+      reviewFrequencyDays: 365,
+      dueNext: "2027-06-01",
+      lastCompletedOn: null,
+      reviewCompliance: "current",
+      reviewComplianceLabel: "Current",
+      daysUntilDue: 175,
+      daysOverdue: null,
+      sharepointUrl: null,
+      openReviewId: null,
+      openReviewStatus: null,
+      openReviewStatusLabel: null,
+      assignedReviewerUserId: null,
+      assignedReviewerName: null,
+      reviewDueDate: null,
+    },
   ],
 };
 
@@ -98,9 +121,24 @@ vi.mock("./api", () => ({
       },
     ],
   })),
+  fetchClassificationReference: vi.fn(async () => ({
+    classifications: [
+      {
+        id: 1,
+        code: "CTRL",
+        name: "Controlled",
+        description: null,
+        active: true,
+        displayOrder: 1,
+      },
+    ],
+  })),
   fetchDocumentTypes: vi.fn(async () => ({
     documentTypes: [{ code: "sop", name: "SOP", isDefault: true }],
     defaultCode: "sop",
+  })),
+  fetchEligibleReviewers: vi.fn(async () => ({
+    reviewers: [{ id: "u1", name: "Ada", email: "ada@example.com" }],
   })),
 }));
 
@@ -177,15 +215,32 @@ describe("DocumentsOverviewPage", () => {
       "xl:grid-cols-6",
     );
     expect(container.querySelector('[aria-label="Compliance charts"]')?.className).toContain(
-      "min-[1440px]:grid-cols-2",
+      "lg:grid-cols-2",
     );
     expect(container.querySelector('[data-chart="Compliance Donut"]')).toBeTruthy();
     expect(container.querySelector('[data-chart="Upcoming Reviews"]')).toBeTruthy();
     expect(container.querySelector('[data-chart="Compliance by Department"]')).toBeTruthy();
     expect(container.querySelector('[data-chart="Review Completion Trend"]')).toBeTruthy();
     expect(container.textContent).toContain("SOP-1");
+    expect(container.textContent).not.toContain("SOP-2");
     expect(container.textContent).toContain("Manage Review");
     expect(container.querySelector('a[href="/documents/reviews/9"]')).toBeTruthy();
+    expect(container.textContent).toContain("View All");
+    expect(container.textContent).toContain("Classification");
+    expect(container.textContent).toContain("Assigned reviewer");
+  });
+
+  it("orders KPI cards with overdue before due soon and current", async () => {
+    await renderPage();
+    const labels = [...container.querySelectorAll('[aria-label="Compliance KPIs"] button')].map(
+      (button) => button.textContent ?? "",
+    );
+    const overdueAt = labels.findIndex((text) => text.includes("Overdue"));
+    const dueSoonAt = labels.findIndex((text) => text.includes("Due Within 30 Days"));
+    const currentAt = labels.findIndex((text) => text.includes("Current"));
+    expect(overdueAt).toBeGreaterThanOrEqual(0);
+    expect(dueSoonAt).toBeGreaterThan(overdueAt);
+    expect(currentAt).toBeGreaterThan(dueSoonAt);
   });
 
   it("filters the actionable list when an overdue KPI is pressed", async () => {
@@ -203,5 +258,19 @@ describe("DocumentsOverviewPage", () => {
       expect.objectContaining({ reviewStatus: "overdue" }),
       expect.anything(),
     );
+  });
+
+  it("View All reveals the full query result set", async () => {
+    await renderPage();
+    expect(container.textContent).not.toContain("SOP-2");
+
+    const viewAll = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("View All"),
+    );
+    expect(viewAll).toBeTruthy();
+    await act(async () => viewAll!.click());
+    await settle();
+
+    expect(container.textContent).toContain("SOP-2");
   });
 });

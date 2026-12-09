@@ -43,6 +43,7 @@ from app.documents.schemas import (
     ImportPreviewOut,
     ImportPreviewRowOut,
     ImportPreviewSummaryOut,
+    ImportRowResolution,
     ImportWarningOut,
 )
 
@@ -83,9 +84,7 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 # Blank / placeholder values that are not approved nonstandard numbers.
-_MISSING_NUMBER_PLACEHOLDERS = frozenset(
-    {"na", "n.a.", "tbd", "none", "null", "-", "--", "—"}
-)
+_MISSING_NUMBER_PLACEHOLDERS = frozenset({"na", "n.a.", "tbd", "none", "null", "-", "--", "—"})
 _FREQUENCY_CONFIRMATION = frozenset(
     {
         "biannually",
@@ -135,22 +134,52 @@ _FREQUENCY_EXCEPTION = frozenset(
         "missing_frequency",
     }
 )
-_BLOCKING = _MISSING_REQUIRED | _DEPARTMENT_EXCEPTION | _FREQUENCY_EXCEPTION | frozenset(
-    {
-        "unsupported_document_type",
-        "unsupported_status",
-        "missing_status",
-        "invalid_effective_date",
-        "invalid_next_review_date",
-        "formula_ignored",
-        "department_inactive",
-        "classification_inactive",
-        "classification_unmapped",
-        "classification_ambiguous",
-        "value_too_long",
-        "multiple_register_matches",
-    }
+_BLOCKING = (
+    _MISSING_REQUIRED
+    | _DEPARTMENT_EXCEPTION
+    | _FREQUENCY_EXCEPTION
+    | frozenset(
+        {
+            "unsupported_document_type",
+            "unsupported_status",
+            "missing_status",
+            "invalid_effective_date",
+            "invalid_next_review_date",
+            "formula_ignored",
+            "department_inactive",
+            "classification_inactive",
+            "classification_unmapped",
+            "classification_ambiguous",
+            "value_too_long",
+            "multiple_register_matches",
+        }
+    )
 )
+_IMPORT_GATE = _BLOCKING | frozenset({"mapping_approval_required"})
+# Informational codes kept after resolution so the administrator still sees them.
+_PRESERVED_WARNINGS = frozenset({"nonstandard_document_number"})
+_EXCEPTION_LABELS: dict[str, str] = {
+    "unmapped_department": "Department mapping",
+    "department_ambiguous": "Department mapping",
+    "missing_department": "Department mapping",
+    "mapping_conflict": "Department/prefix conflict",
+    "unknown_prefix": "Unknown prefix",
+    "unexpected_maintenance_prefix": "Unknown prefix",
+    "classification_unmapped": "Classification",
+    "classification_ambiguous": "Classification",
+    "classification_inactive": "Classification",
+    "mapping_approval_required": "Nonstandard number",
+    "nonstandard_document_number": "Nonstandard number",
+    "frequency_confirmation_required": "Review frequency",
+    "unrecognized_frequency": "Review frequency",
+    "missing_frequency": "Review frequency",
+    "schedule_inconsistent": "Review schedule",
+    "invalid_next_review_date": "Review schedule",
+    "missing_status": "Document status",
+    "unsupported_status": "Document status",
+    "duplicate_in_workbook": "Duplicate",
+    "multiple_register_matches": "Register match",
+}
 
 
 class ImportPreviewError(ValueError):
@@ -210,6 +239,9 @@ class _Parsed:
     status: str | None
     notes: str | None
     warnings: list[ImportWarningOut]
+    resolution_reason: str | None = None
+    resolved_fields: list[str] | None = None
+    nonstandard_acknowledged: bool = False
 
 
 def parse_options(raw: str | None) -> ImportPreviewOptions:
@@ -316,6 +348,9 @@ def render_exception_report(preview: ImportPreviewOut) -> bytes:
             "Effective Date",
             "Frequency",
             "Next Review Date",
+            "Exception Types",
+            "Resolution Status",
+            "Import Ready",
             "Warnings",
         ]
     )
@@ -341,6 +376,73 @@ def render_exception_report(preview: ImportPreviewOut) -> bytes:
                 row.effective_date.isoformat() if row.effective_date else None,
                 _excel_text(row.frequency_label),
                 row.due_next.isoformat() if row.due_next else None,
+                _excel_text("; ".join(row.exception_types)),
+                row.resolution_status,
+                "Yes" if row.import_ready else "No",
+                _excel_text("; ".join(item.message for item in row.warnings)),
+            ]
+        )
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def render_review_export(preview: ImportPreviewOut) -> bytes:
+    """Export reviewed mappings and exception decisions. Session-only; no DB writes."""
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Review Decisions"
+    worksheet.append(
+        [
+            "Excel Row",
+            "Document Number",
+            "Document Title",
+            "Original Workbook Department",
+            "Proposed Department",
+            "Proposed Classification",
+            "Document Type",
+            "Review Frequency",
+            "Next Review Date",
+            "Document Status",
+            "Exception Types",
+            "Resolution Status",
+            "Resolved Fields",
+            "Resolution Reason",
+            "Import Ready",
+            "Disposition",
+            "Warnings",
+        ]
+    )
+    rows = preview.rows or []
+    if not rows:
+        worksheet.append(["", "No preview rows."])
+    for row in rows:
+        worksheet.append(
+            [
+                row.excel_row,
+                _excel_text(row.document_number),
+                _excel_text(row.title),
+                _excel_text(row.workbook_department),
+                _excel_text(
+                    f"{row.department_name} ({row.department_code})"
+                    if row.department_code
+                    else None
+                ),
+                _excel_text(
+                    f"{row.classification_name} ({row.classification_code})"
+                    if row.classification_code
+                    else None
+                ),
+                _excel_text(row.document_type_label or row.document_type),
+                _excel_text(row.frequency_label),
+                row.due_next.isoformat() if row.due_next else None,
+                _excel_text(row.status),
+                _excel_text("; ".join(row.exception_types)),
+                row.resolution_status,
+                _excel_text("; ".join(row.resolved_fields)),
+                _excel_text(row.resolution_reason),
+                "Yes" if row.import_ready else "No",
+                _disposition_label(row.disposition),
                 _excel_text("; ".join(item.message for item in row.warnings)),
             ]
         )
@@ -393,14 +495,10 @@ def _open_sheet(
     matrix: list[list[object]] = []
     last_row = min(sheet.max_row or 0, MAX_HEADER_SCAN_ROWS + MAX_PREVIEW_ROWS + 5)
     for row_number in range(1, last_row + 1):
-        matrix.append(
-            [_cell(sheet, merges, row_number, column) for column in range(1, width + 1)]
-        )
+        matrix.append([_cell(sheet, merges, row_number, column) for column in range(1, width + 1)])
     header_index = _header_index(matrix)
     headers = [_header_text(value) for value in matrix[header_index]]
-    data = [
-        (index + 1, row) for index, row in enumerate(matrix) if index > header_index
-    ]
+    data = [(index + 1, row) for index, row in enumerate(matrix) if index > header_index]
     if len(data) > MAX_PREVIEW_ROWS:
         raise ImportPreviewError(
             "workbook_too_large",
@@ -427,9 +525,7 @@ def _merge_lookup(sheet: Worksheet) -> dict[tuple[int, int], object]:
     return lookup
 
 
-def _cell(
-    sheet: Worksheet, merges: dict[tuple[int, int], object], row: int, column: int
-) -> object:
+def _cell(sheet: Worksheet, merges: dict[tuple[int, int], object], row: int, column: int) -> object:
     if (row, column) in merges:
         return merges[(row, column)]
     return sheet.cell(row, column).value
@@ -528,9 +624,7 @@ def _formula_notices(
             notices.append(
                 ImportWarningOut(
                     code="formula_column_ignored",
-                    message=(
-                        f"{header} contains spreadsheet formulas and was not evaluated."
-                    ),
+                    message=(f"{header} contains spreadsheet formulas and was not evaluated."),
                 )
             )
     return notices
@@ -568,6 +662,10 @@ def _parse_rows(
         )
         # Nonstandard numbers such as N/A have no approved prefix; do not invent one.
         prefix = None if nonstandard else _document_prefix(number)
+        resolution = options.row_resolutions.get(str(excel_row))
+        classification_override = options.classification_overrides.get(str(excel_row))
+        if resolution is not None and resolution.classification_id is not None:
+            classification_override = resolution.classification_id
         department, classification, mapping_status = _resolve_prefix_mapping(
             workbook_department=workbook_department,
             document_number=number,
@@ -575,7 +673,7 @@ def _parse_rows(
             departments=departments,
             classifications=classifications,
             department_overrides=options.department_overrides,
-            classification_override=options.classification_overrides.get(str(excel_row)),
+            classification_override=classification_override,
             classification_value=_mapped(source, columns, "classification"),
             classification_column_mapped=columns["classification"] is not None,
             warnings=warnings,
@@ -620,6 +718,33 @@ def _parse_rows(
                     "selection (GEN is available) before import.",
                 )
             )
+        (
+            department,
+            classification,
+            mapping_status,
+            interval,
+            unit,
+            due_next,
+            status,
+            warnings,
+            resolved_fields,
+            resolution_reason,
+            nonstandard_acknowledged,
+        ) = _apply_row_resolution(
+            departments=departments,
+            classifications=classifications,
+            department=department,
+            classification=classification,
+            mapping_status=mapping_status,
+            review_frequency_days=interval,
+            review_frequency_unit=unit,
+            due_next=due_next,
+            effective_date=effective,
+            status=status,
+            nonstandard=nonstandard,
+            warnings=warnings,
+            resolution=resolution,
+        )
         parsed.append(
             _Parsed(
                 excel_row=excel_row,
@@ -644,6 +769,9 @@ def _parse_rows(
                 status=status,
                 notes=notes,
                 warnings=warnings,
+                resolution_reason=resolution_reason,
+                resolved_fields=resolved_fields,
+                nonstandard_acknowledged=nonstandard_acknowledged,
             )
         )
     if len(parsed) > MAX_PREVIEW_ROWS:
@@ -684,11 +812,7 @@ def _dispositions(
                 )
             )
         matched_ids: list[int] = []
-        if (
-            row.department is not None
-            and row.document_type
-            and row.number_key
-        ):
+        if row.department is not None and row.document_type and row.number_key:
             candidates = register_index.get(
                 (row.department.id, row.document_type, row.number_key), []
             )
@@ -726,6 +850,21 @@ def _dispositions(
             frequency_label = format_frequency_label(
                 row.review_frequency_days, row.review_frequency_unit
             )
+        exception_types = _exception_types(warnings, nonstandard=row.nonstandard_number)
+        import_ready = _import_ready(
+            disposition=disposition,
+            warnings=warnings,
+            nonstandard=row.nonstandard_number,
+            classification=classification,
+            acknowledged=row.nonstandard_acknowledged,
+        )
+        resolved_fields = list(row.resolved_fields or [])
+        resolution_status = _resolution_status(
+            exception_types=exception_types,
+            import_ready=import_ready,
+            resolved_fields=resolved_fields,
+            warnings=warnings,
+        )
         output.append(
             ImportPreviewRowOut(
                 excel_row=row.excel_row,
@@ -758,6 +897,11 @@ def _dispositions(
                 matches_register=matches_register,
                 duplicate_in_workbook=duplicate,
                 warnings=warnings,
+                exception_types=exception_types,
+                resolution_status=resolution_status,  # type: ignore[arg-type]
+                import_ready=import_ready,
+                resolution_reason=row.resolution_reason,
+                resolved_fields=resolved_fields,
             )
         )
     return output
@@ -793,7 +937,244 @@ def _summary(rows: list[ImportPreviewRowOut]) -> ImportPreviewSummaryOut:
             )
         ),
         nonstandard_numbers=sum(1 for row in rows if row.nonstandard_document_number),
+        unresolved_exceptions=sum(1 for row in rows if row.resolution_status == "unresolved"),
+        resolved_exceptions=sum(1 for row in rows if row.resolution_status == "resolved"),
+        import_ready_records=sum(1 for row in rows if row.import_ready),
     )
+
+
+def _apply_row_resolution(
+    *,
+    departments: list[CatalogDepartment],
+    classifications: list[CatalogClassification],
+    department: CatalogDepartment | None,
+    classification: CatalogClassification | None,
+    mapping_status: str,
+    review_frequency_days: int | None,
+    review_frequency_unit: str | None,
+    due_next: dt.date | None,
+    effective_date: dt.date | None,
+    status: str | None,
+    nonstandard: bool,
+    warnings: list[ImportWarningOut],
+    resolution: ImportRowResolution | None,
+) -> tuple[
+    CatalogDepartment | None,
+    CatalogClassification | None,
+    str,
+    int | None,
+    str | None,
+    dt.date | None,
+    str | None,
+    list[ImportWarningOut],
+    list[str],
+    str | None,
+    bool,
+]:
+    """Apply session-only per-row corrections and revalidate affected warnings."""
+    if resolution is None:
+        return (
+            department,
+            classification,
+            mapping_status,
+            review_frequency_days,
+            review_frequency_unit,
+            due_next,
+            status,
+            warnings,
+            [],
+            None,
+            False,
+        )
+
+    resolved_fields: list[str] = []
+    kept = list(warnings)
+
+    if resolution.department_code:
+        department = _require_department(departments, resolution.department_code, kept)
+        mapping_status = "override"
+        kept = _drop_warnings(
+            kept,
+            {
+                "unmapped_department",
+                "department_ambiguous",
+                "mapping_conflict",
+                "missing_department",
+                "unknown_prefix",
+                "unexpected_maintenance_prefix",
+            },
+        )
+        resolved_fields.append("department")
+
+    if resolution.accept_proposed_mapping and department is not None:
+        if mapping_status == "conflict":
+            mapping_status = "mapped"
+        kept = _drop_warnings(kept, {"mapping_conflict"})
+        if "mapping_conflict" not in resolved_fields:
+            resolved_fields.append("mapping_conflict")
+
+    if resolution.classification_id is not None:
+        match = next(
+            (row for row in classifications if row.id == resolution.classification_id),
+            None,
+        )
+        if match is None:
+            raise ImportPreviewError(
+                "classification_override_invalid",
+                "Choose a configured classification for each correction.",
+            )
+        classification = match
+        if not match.active:
+            kept.append(
+                _warning("classification_inactive", "The selected classification is inactive.")
+            )
+        kept = _drop_warnings(
+            kept,
+            {
+                "classification_unmapped",
+                "classification_ambiguous",
+                "mapping_approval_required",
+            },
+        )
+        resolved_fields.append("classification")
+
+    acknowledged = bool(resolution.acknowledge_nonstandard)
+    if acknowledged and nonstandard and classification is not None:
+        kept = _drop_warnings(kept, {"mapping_approval_required"})
+        resolved_fields.append("nonstandard")
+
+    frequency_changed = False
+    if resolution.review_frequency_days is not None and resolution.review_frequency_unit:
+        review_frequency_days = resolution.review_frequency_days
+        review_frequency_unit = resolution.review_frequency_unit
+        kept = _drop_warnings(
+            kept,
+            {
+                "frequency_confirmation_required",
+                "unrecognized_frequency",
+                "missing_frequency",
+                "schedule_inconsistent",
+            },
+        )
+        frequency_changed = True
+        resolved_fields.append("frequency")
+    elif resolution.confirm_frequency and review_frequency_days and review_frequency_unit:
+        kept = _drop_warnings(kept, {"frequency_confirmation_required"})
+        resolved_fields.append("frequency")
+
+    if resolution.due_next is not None:
+        due_next = resolution.due_next
+        kept = _drop_warnings(kept, {"invalid_next_review_date", "schedule_inconsistent"})
+        frequency_changed = True
+        resolved_fields.append("due_next")
+
+    if (
+        frequency_changed
+        and effective_date is not None
+        and due_next is not None
+        and review_frequency_days
+        and review_frequency_unit
+    ):
+        expected = advance_by_frequency(
+            effective_date, review_frequency_days, review_frequency_unit
+        )
+        if expected != due_next and not resolution.confirm_schedule:
+            kept.append(
+                _warning(
+                    "schedule_inconsistent",
+                    "Next review date does not match the effective date plus the "
+                    "review frequency. The workbook date is preserved.",
+                )
+            )
+
+    if resolution.confirm_schedule:
+        kept = _drop_warnings(kept, {"schedule_inconsistent"})
+        resolved_fields.append("schedule")
+
+    if resolution.status:
+        code = _STATUS_ALIASES.get(resolution.status.casefold(), resolution.status.casefold())
+        if code not in DOCUMENT_STATUSES:
+            raise ImportPreviewError(
+                "status_override_invalid",
+                "Choose a configured document status for each correction.",
+            )
+        status = code
+        kept = _drop_warnings(kept, {"missing_status", "unsupported_status"})
+        resolved_fields.append("status")
+
+    # Preserve informational nonstandard warnings even after acknowledgment.
+    reason = resolution.reason.strip() if resolution.reason else None
+    return (
+        department,
+        classification,
+        mapping_status,
+        review_frequency_days,
+        review_frequency_unit,
+        due_next,
+        status,
+        kept,
+        resolved_fields,
+        reason,
+        acknowledged,
+    )
+
+
+def _drop_warnings(warnings: list[ImportWarningOut], codes: set[str]) -> list[ImportWarningOut]:
+    return [item for item in warnings if item.code not in codes]
+
+
+def _exception_types(warnings: list[ImportWarningOut], *, nonstandard: bool) -> list[str]:
+    labels: list[str] = []
+    seen: set[str] = set()
+    for item in warnings:
+        label = _EXCEPTION_LABELS.get(item.code)
+        if label and label not in seen:
+            seen.add(label)
+            labels.append(label)
+    if nonstandard and "Nonstandard number" not in seen:
+        labels.append("Nonstandard number")
+    for item in warnings:
+        if item.code in _MISSING_REQUIRED and "Missing required" not in seen:
+            seen.add("Missing required")
+            labels.append("Missing required")
+            break
+    return labels
+
+
+def _import_ready(
+    *,
+    disposition: str,
+    warnings: list[ImportWarningOut],
+    nonstandard: bool,
+    classification: CatalogClassification | None,
+    acknowledged: bool,
+) -> bool:
+    if disposition not in {"new_document", "potential_update"}:
+        return False
+    codes = {item.code for item in warnings}
+    if codes & _IMPORT_GATE:
+        return False
+    return not (nonstandard and (classification is None or not acknowledged))
+
+
+def _resolution_status(
+    *,
+    exception_types: list[str],
+    import_ready: bool,
+    resolved_fields: list[str],
+    warnings: list[ImportWarningOut],
+) -> str:
+    gated = {item.code for item in warnings} & _IMPORT_GATE
+    if gated or not import_ready:
+        if exception_types or gated:
+            return "unresolved"
+        return "clear"
+    if resolved_fields:
+        return "resolved"
+    if exception_types:
+        # Informational leftovers (e.g. nonstandard) without an explicit resolution.
+        return "unresolved"
+    return "clear"
 
 
 def _workbook_key(row: _Parsed) -> tuple[object, ...] | None:
@@ -955,9 +1336,7 @@ def _resolve_prefix_mapping(
                 )
             )
         elif not department.active:
-            warnings.append(
-                _warning("department_inactive", "The proposed department is inactive.")
-            )
+            warnings.append(_warning("department_inactive", "The proposed department is inactive."))
     elif document_number is None:
         pass
     else:
