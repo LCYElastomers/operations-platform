@@ -21,11 +21,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.documents.models import ControlledDocument, Department, DocumentClassification
-from app.documents.reference import DOCUMENT_STATUSES, DOCUMENT_TYPES
+from app.documents.reference import (
+    DOCUMENT_PREFIX_MAP,
+    DOCUMENT_STATUSES,
+    DOCUMENT_TYPES,
+    NONSTANDARD_DOCUMENT_NUMBERS,
+    WORKBOOK_GROUP_DEPARTMENTS,
+)
 from app.documents.register_service import (
     DocumentRuleError,
+    is_nonstandard_document_number,
     normalize_document_number,
     normalize_document_number_key,
+    normalize_title_key,
 )
 from app.documents.review_schedule import advance_by_frequency, format_frequency_label
 from app.documents.schemas import (
@@ -74,17 +82,9 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "classification": ("classification", "document classification"),
 }
 
-# Workbook labels that are not the configured department name. Only labels with
-# one clear department are listed. Ambiguous labels are intentionally absent.
-WORKBOOK_DEPARTMENT_ALIASES = {
-    "environmental management system": "ENV",
-    "process safety management": "SAFE",
-    "safety management system": "SAFE",
-    "quality management system": "QUAL",
-}
-
-_PLACEHOLDER_NUMBERS = frozenset(
-    {"n/a", "na", "n.a.", "tbd", "none", "null", "-", "--", "—"}
+# Blank / placeholder values that are not approved nonstandard numbers.
+_MISSING_NUMBER_PLACEHOLDERS = frozenset(
+    {"na", "n.a.", "tbd", "none", "null", "-", "--", "—"}
 )
 _FREQUENCY_CONFIRMATION = frozenset(
     {
@@ -118,7 +118,15 @@ _MISSING_REQUIRED = frozenset(
         "missing_document_type",
     }
 )
-_DEPARTMENT_EXCEPTION = frozenset({"unmapped_department", "department_ambiguous"})
+_DEPARTMENT_EXCEPTION = frozenset(
+    {
+        "unmapped_department",
+        "department_ambiguous",
+        "mapping_conflict",
+        "unknown_prefix",
+        "unexpected_maintenance_prefix",
+    }
+)
 _FREQUENCY_EXCEPTION = frozenset(
     {
         "frequency_confirmation_required",
@@ -175,6 +183,7 @@ class RegisterMatch:
     department_id: int
     document_type: str
     document_number_key: str
+    title_key: str
 
 
 @dataclass
@@ -182,14 +191,17 @@ class _Parsed:
     excel_row: int
     document_number: str | None
     number_key: str | None
+    nonstandard_number: bool
     title: str | None
     revision: str | None
     document_type: str | None
     document_type_label: str | None
     workbook_department: str | None
+    detected_prefix: str | None
     department: CatalogDepartment | None
     department_mapping: str
     classification: CatalogClassification | None
+    mapping_status: str
     owner: str | None
     effective_date: dt.date | None
     review_frequency_days: int | None
@@ -229,7 +241,13 @@ def load_catalog(
         )
     ]
     matches = [
-        RegisterMatch(row.id, row.department_id, row.document_type, row.document_number_key)
+        RegisterMatch(
+            row.id,
+            row.department_id,
+            row.document_type,
+            row.document_number_key,
+            normalize_title_key(row.title),
+        )
         for row in db.scalars(select(ControlledDocument))
     ]
     return departments, classifications, matches
@@ -285,9 +303,13 @@ def render_exception_report(preview: ImportPreviewOut) -> bytes:
             "Excel Row",
             "Disposition",
             "Document Number",
+            "Nonstandard Number",
+            "Detected Prefix",
             "Title",
             "Workbook Department",
             "Proposed Department",
+            "Proposed Classification",
+            "Mapping Status",
             "Document Type",
             "Revision",
             "Owner",
@@ -306,9 +328,13 @@ def render_exception_report(preview: ImportPreviewOut) -> bytes:
                 row.excel_row,
                 _disposition_label(row.disposition),
                 _excel_text(row.document_number),
+                "Yes" if row.nonstandard_document_number else "No",
+                _excel_text(row.detected_prefix),
                 _excel_text(row.title),
                 _excel_text(row.workbook_department),
                 _excel_text(row.department_code),
+                _excel_text(row.classification_code),
+                row.mapping_status,
                 _excel_text(row.document_type_label or row.document_type),
                 _excel_text(row.revision),
                 _excel_text(row.owner),
@@ -528,7 +554,9 @@ def _parse_rows(
             _mapped(source, columns, "department"), carried_department
         )
         warnings: list[ImportWarningOut] = []
-        number, number_key = _document_number(_mapped(source, columns, "document_number"), warnings)
+        number, number_key, nonstandard = _document_number(
+            _mapped(source, columns, "document_number"), warnings
+        )
         title = _limited_text(
             _mapped(source, columns, "title"), "title", "Document name", 500, warnings
         )
@@ -538,15 +566,19 @@ def _parse_rows(
         document_type, type_label = _document_type(
             _mapped(source, columns, "document_type"), warnings
         )
-        department, mapping_status = _map_department(
-            workbook_department, departments, options.department_overrides, warnings
-        )
-        classification = _map_classification(
-            _mapped(source, columns, "classification"),
-            classifications,
-            options.classification_overrides.get(str(excel_row)),
-            columns["classification"] is not None,
-            warnings,
+        # Nonstandard numbers such as N/A have no approved prefix; do not invent one.
+        prefix = None if nonstandard else _document_prefix(number)
+        department, classification, mapping_status = _resolve_prefix_mapping(
+            workbook_department=workbook_department,
+            document_number=number,
+            detected_prefix=prefix,
+            departments=departments,
+            classifications=classifications,
+            department_overrides=options.department_overrides,
+            classification_override=options.classification_overrides.get(str(excel_row)),
+            classification_value=_mapped(source, columns, "classification"),
+            classification_column_mapped=columns["classification"] is not None,
+            warnings=warnings,
         )
         owner = _limited_text(_mapped(source, columns, "owner"), "owner", "Owner", 200, warnings)
         effective, effective_invalid = _parse_date(_mapped(source, columns, "effective_date"))
@@ -574,25 +606,36 @@ def _parse_rows(
         _require_text(title, "missing_title", "Document name is missing.", warnings)
         _require_text(revision, "missing_revision", "Revision is missing.", warnings)
         _require_text(owner, "missing_owner", "Owner is missing.", warnings)
-        if workbook_department is None:
+        if workbook_department is None and department is None:
             warnings.append(_warning("missing_department", "Department is missing."))
         type_value = _mapped(source, columns, "document_type")
         unsupported = any(item.code == "unsupported_document_type" for item in warnings)
         if document_type is None and not unsupported and not _text(type_value):
             warnings.append(_warning("missing_document_type", "Document type is missing."))
+        if nonstandard and classification is None:
+            warnings.append(
+                _warning(
+                    "mapping_approval_required",
+                    "Nonstandard document number requires an explicit classification "
+                    "selection (GEN is available) before import.",
+                )
+            )
         parsed.append(
             _Parsed(
                 excel_row=excel_row,
                 document_number=number,
                 number_key=number_key,
+                nonstandard_number=nonstandard,
                 title=title,
                 revision=revision,
                 document_type=document_type,
                 document_type_label=type_label,
                 workbook_department=workbook_department,
+                detected_prefix=prefix,
                 department=department,
                 department_mapping=mapping_status,
                 classification=classification,
+                mapping_status=mapping_status,
                 owner=owner,
                 effective_date=effective,
                 review_frequency_days=interval,
@@ -614,16 +657,16 @@ def _parse_rows(
 def _dispositions(
     parsed: list[_Parsed], register: list[RegisterMatch]
 ) -> list[ImportPreviewRowOut]:
-    workbook_keys: Counter[tuple[str, str, str]] = Counter()
+    workbook_keys: Counter[tuple[object, ...]] = Counter()
     for row in parsed:
         key = _workbook_key(row)
         if key is not None:
             workbook_keys[key] += 1
-    register_index: dict[tuple[int, str, str], list[int]] = {}
+    register_index: dict[tuple[int, str, str], list[RegisterMatch]] = {}
     for match in register:
         register_index.setdefault(
             (match.department_id, match.document_type, match.document_number_key), []
-        ).append(match.document_id)
+        ).append(match)
     output: list[ImportPreviewRowOut] = []
     for row in parsed:
         warnings = list(row.warnings)
@@ -634,7 +677,10 @@ def _dispositions(
             warnings.append(
                 _warning(
                     "duplicate_in_workbook",
-                    "This document number is repeated for the same department and type.",
+                    "This document number is repeated for the same department and type."
+                    if not row.nonstandard_number
+                    else "This nonstandard number and title are repeated for the same "
+                    "department and type.",
                 )
             )
         matched_ids: list[int] = []
@@ -643,9 +689,16 @@ def _dispositions(
             and row.document_type
             and row.number_key
         ):
-            matched_ids = register_index.get(
+            candidates = register_index.get(
                 (row.department.id, row.document_type, row.number_key), []
             )
+            if row.nonstandard_number:
+                title_key = normalize_title_key(row.title or "")
+                matched_ids = [
+                    match.document_id for match in candidates if match.title_key == title_key
+                ]
+            else:
+                matched_ids = [match.document_id for match in candidates]
         if len(matched_ids) > 1:
             warnings.append(
                 _warning(
@@ -655,16 +708,19 @@ def _dispositions(
             )
         matches_register = bool(matched_ids)
         codes = {item.code for item in warnings}
+        department = row.department
+        classification = row.classification
+        # Nonstandard numbers need review/approval but are not automatic rejects.
         if codes & _BLOCKING:
             disposition = "manual_review"
         elif duplicate:
             disposition = "duplicate_in_workbook"
         elif matches_register:
             disposition = "potential_update"
+        elif row.nonstandard_number and classification is None:
+            disposition = "manual_review"
         else:
             disposition = "new_document"
-        department = row.department
-        classification = row.classification
         frequency_label = None
         if row.review_frequency_days and row.review_frequency_unit:
             frequency_label = format_frequency_label(
@@ -680,6 +736,8 @@ def _dispositions(
                 document_type=row.document_type,
                 document_type_label=row.document_type_label,
                 workbook_department=row.workbook_department,
+                detected_prefix=row.detected_prefix,
+                nonstandard_document_number=row.nonstandard_number,
                 department_id=department.id if department else None,
                 department_code=department.code if department else None,
                 department_name=department.name if department else None,
@@ -687,6 +745,7 @@ def _dispositions(
                 classification_id=classification.id if classification else None,
                 classification_code=classification.code if classification else None,
                 classification_name=classification.name if classification else None,
+                mapping_status=row.mapping_status,  # type: ignore[arg-type]
                 owner=row.owner,
                 effective_date=row.effective_date,
                 review_frequency_days=row.review_frequency_days,
@@ -722,14 +781,36 @@ def _summary(rows: list[ImportPreviewRowOut]) -> ImportPreviewSummaryOut:
         frequency_exceptions=sum(
             1 for row in rows if any(item.code in _FREQUENCY_EXCEPTION for item in row.warnings)
         ),
+        mapping_conflicts=sum(
+            1 for row in rows if any(item.code == "mapping_conflict" for item in row.warnings)
+        ),
+        unknown_prefixes=sum(
+            1
+            for row in rows
+            if any(
+                item.code in {"unknown_prefix", "unexpected_maintenance_prefix"}
+                for item in row.warnings
+            )
+        ),
+        nonstandard_numbers=sum(1 for row in rows if row.nonstandard_document_number),
     )
 
 
-def _workbook_key(row: _Parsed) -> tuple[str, str, str] | None:
+def _workbook_key(row: _Parsed) -> tuple[object, ...] | None:
     if not row.number_key or not row.document_type:
         return None
-    label = (row.workbook_department or "").casefold()
-    return (label, row.document_type, row.number_key)
+    if row.department is not None:
+        dept_key = f"id:{row.department.id}"
+    else:
+        dept_key = (row.workbook_department or "").casefold()
+    if row.nonstandard_number:
+        return (
+            dept_key,
+            row.document_type,
+            row.number_key,
+            normalize_title_key(row.title or ""),
+        )
+    return (dept_key, row.document_type, row.number_key)
 
 
 def _department_text(value: object, carried: str | None) -> tuple[str | None, str | None]:
@@ -741,54 +822,176 @@ def _department_text(value: object, carried: str | None) -> tuple[str | None, st
     return None, None
 
 
-def _map_department(
-    label: str | None,
+def _document_prefix(document_number: str | None) -> str | None:
+    if not document_number:
+        return None
+    match = re.match(r"^([A-Za-z]+)", document_number.strip())
+    return match.group(1).upper() if match else None
+
+
+def _resolve_prefix_mapping(
+    *,
+    workbook_department: str | None,
+    document_number: str | None,
+    detected_prefix: str | None,
     departments: list[CatalogDepartment],
-    overrides: dict[str, str],
+    classifications: list[CatalogClassification],
+    department_overrides: dict[str, str],
+    classification_override: int | None,
+    classification_value: object,
+    classification_column_mapped: bool,
     warnings: list[ImportWarningOut],
-) -> tuple[CatalogDepartment | None, str]:
-    if label is None:
-        return None, "unmapped"
-    override_code = _override_code(label, overrides)
-    if override_code is not None:
-        match = _department_by_code(departments, override_code)
-        if match is None:
-            raise ImportPreviewError(
-                "department_override_invalid",
-                "Choose a configured department for each correction.",
-            )
-        if not match.active:
-            warnings.append(_warning("department_inactive", "The selected department is inactive."))
-        return match, "override"
-    exact = _exact_department(label, departments)
-    if exact == "ambiguous":
+) -> tuple[CatalogDepartment | None, CatalogClassification | None, str]:
+    """Propose department/classification from the approved document prefix.
+
+    Column A is preserved for display and conflict checks. Administrator
+    overrides win. Conflicts are proposed from the prefix but not auto-approved.
+    """
+    group_code = _workbook_group_department(workbook_department)
+    prefix_class_code: str | None = None
+    prefix_dept_code: str | None = None
+    mapping_status = "unmapped"
+
+    if detected_prefix == "MAINT":
         warnings.append(
             _warning(
-                "department_ambiguous",
-                "More than one department matches this label. Select the department.",
+                "unexpected_maintenance_prefix",
+                "MAINT is not an approved document prefix. Use MANT for Maintenance documents.",
             )
         )
-        return None, "unmapped"
-    if isinstance(exact, CatalogDepartment):
-        if not exact.active:
-            warnings.append(_warning("department_inactive", "The proposed department is inactive."))
-        return exact, "mapped"
-    alias = WORKBOOK_DEPARTMENT_ALIASES.get(label.casefold())
-    if alias:
-        match = _department_by_code(departments, alias)
-        if match is not None:
-            if not match.active:
-                warnings.append(
-                    _warning("department_inactive", "The proposed department is inactive.")
-                )
-            return match, "mapped"
-    warnings.append(
-        _warning(
-            "unmapped_department",
-            "This department label is not an unambiguous match. Select a department.",
+    elif detected_prefix and detected_prefix in DOCUMENT_PREFIX_MAP:
+        prefix_class_code, prefix_dept_code = DOCUMENT_PREFIX_MAP[detected_prefix]
+    elif detected_prefix:
+        warnings.append(
+            _warning(
+                "unknown_prefix",
+                f"Document prefix '{detected_prefix}' is not an approved mapping.",
+            )
         )
+
+    department: CatalogDepartment | None = None
+    if workbook_department:
+        override_code = _override_code(workbook_department, department_overrides)
+        if override_code is not None:
+            department = _require_department(departments, override_code, warnings)
+            mapping_status = "override"
+        elif prefix_dept_code:
+            department = _department_by_code(departments, prefix_dept_code)
+            if department is None:
+                warnings.append(
+                    _warning(
+                        "unmapped_department",
+                        "The proposed owning department is not in the catalog.",
+                    )
+                )
+                mapping_status = "unmapped"
+            else:
+                if not department.active:
+                    warnings.append(
+                        _warning("department_inactive", "The proposed department is inactive.")
+                    )
+                if group_code and group_code != prefix_dept_code:
+                    warnings.append(
+                        _warning(
+                            "mapping_conflict",
+                            "Workbook department and document prefix disagree. "
+                            f"Column A is '{workbook_department}'; prefix '{detected_prefix}' "
+                            f"proposes {prefix_dept_code}. Confirm the mapping.",
+                        )
+                    )
+                    mapping_status = "conflict"
+                else:
+                    mapping_status = "mapped"
+        else:
+            exact = _exact_department(workbook_department, departments)
+            if exact == "ambiguous":
+                warnings.append(
+                    _warning(
+                        "department_ambiguous",
+                        "More than one department matches this label. Select the department.",
+                    )
+                )
+            elif isinstance(exact, CatalogDepartment):
+                department = exact
+                mapping_status = "mapped"
+                if not exact.active:
+                    warnings.append(
+                        _warning("department_inactive", "The proposed department is inactive.")
+                    )
+            elif group_code:
+                department = _department_by_code(departments, group_code)
+                if department is not None:
+                    mapping_status = "mapped"
+                    if not department.active:
+                        warnings.append(
+                            _warning(
+                                "department_inactive",
+                                "The proposed department is inactive.",
+                            )
+                        )
+                else:
+                    warnings.append(
+                        _warning(
+                            "unmapped_department",
+                            "This department label is not an unambiguous match. "
+                            "Select a department.",
+                        )
+                    )
+            else:
+                warnings.append(
+                    _warning(
+                        "unmapped_department",
+                        "This department label is not an unambiguous match. Select a department.",
+                    )
+                )
+    elif prefix_dept_code:
+        department = _department_by_code(departments, prefix_dept_code)
+        mapping_status = "mapped" if department is not None else "unmapped"
+        if department is None:
+            warnings.append(
+                _warning(
+                    "unmapped_department",
+                    "The proposed owning department is not in the catalog.",
+                )
+            )
+        elif not department.active:
+            warnings.append(
+                _warning("department_inactive", "The proposed department is inactive.")
+            )
+    elif document_number is None:
+        pass
+    else:
+        warnings.append(
+            _warning(
+                "unmapped_department",
+                "No approved prefix or department mapping was found. Select a department.",
+            )
+        )
+
+    classification = _resolve_classification(
+        classifications=classifications,
+        override_id=classification_override,
+        prefix_code=prefix_class_code,
+        column_value=classification_value,
+        column_mapped=classification_column_mapped,
+        warnings=warnings,
     )
-    return None, "unmapped"
+    if mapping_status == "override" and classification_override is not None:
+        pass
+    elif mapping_status == "mapped" and classification is None and prefix_class_code:
+        warnings.append(
+            _warning(
+                "classification_unmapped",
+                "The proposed classification is not in the catalog.",
+            )
+        )
+    return department, classification, mapping_status
+
+
+def _workbook_group_department(label: str | None) -> str | None:
+    if not label:
+        return None
+    return WORKBOOK_GROUP_DEPARTMENTS.get(label.casefold())
 
 
 def _override_code(label: str, overrides: dict[str, str]) -> str | None:
@@ -821,10 +1024,35 @@ def _department_by_code(
     return next((row for row in departments if row.code.casefold() == folded), None)
 
 
-def _map_classification(
-    value: object,
+def _require_department(
+    departments: list[CatalogDepartment],
+    code: str,
+    warnings: list[ImportWarningOut],
+) -> CatalogDepartment:
+    match = _department_by_code(departments, code)
+    if match is None:
+        raise ImportPreviewError(
+            "department_override_invalid",
+            "Choose a configured department for each correction.",
+        )
+    if not match.active:
+        warnings.append(_warning("department_inactive", "The selected department is inactive."))
+    return match
+
+
+def _classification_by_code(
+    classifications: list[CatalogClassification], code: str
+) -> CatalogClassification | None:
+    folded = code.casefold()
+    return next((row for row in classifications if row.code.casefold() == folded), None)
+
+
+def _resolve_classification(
+    *,
     classifications: list[CatalogClassification],
     override_id: int | None,
+    prefix_code: str | None,
+    column_value: object,
     column_mapped: bool,
     warnings: list[ImportWarningOut],
 ) -> CatalogClassification | None:
@@ -840,10 +1068,21 @@ def _map_classification(
                 _warning("classification_inactive", "The selected classification is inactive.")
             )
         return match
-    text = _text(value)
+    if prefix_code:
+        match = _classification_by_code(classifications, prefix_code)
+        if match is not None:
+            if not match.active:
+                warnings.append(
+                    _warning(
+                        "classification_inactive",
+                        "The proposed classification is inactive.",
+                    )
+                )
+            return match
+    text = _text(column_value)
     if not column_mapped or text is None:
         return None
-    if _is_formula(value):
+    if _is_formula(column_value):
         warnings.append(
             _warning("formula_ignored", "Classification is a formula and was not evaluated.")
         )
@@ -874,21 +1113,36 @@ def _map_classification(
 
 def _document_number(
     value: object, warnings: list[ImportWarningOut]
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, str | None, bool]:
     if _is_formula(value):
         warnings.append(
             _warning("formula_ignored", "Document number is a formula and was not evaluated.")
         )
-        return None, None
+        return None, None, False
     text = _text(value)
-    if text is None or text.casefold() in _PLACEHOLDER_NUMBERS:
-        return None, None
+    if text is None:
+        return None, None, False
+    folded = text.casefold()
+    if folded in _MISSING_NUMBER_PLACEHOLDERS:
+        return None, None, False
     try:
         number = normalize_document_number(text)
     except DocumentRuleError:
         warnings.append(_warning("value_too_long", "Document number is too long."))
-        return None, None
-    return number, normalize_document_number_key(number)
+        return None, None, False
+    number_key = normalize_document_number_key(number)
+    if number_key in NONSTANDARD_DOCUMENT_NUMBERS or is_nonstandard_document_number(number):
+        # Preserve the entered form (e.g. N/A). Informational — not a missing number.
+        warnings.append(
+            _warning(
+                "nonstandard_document_number",
+                "Document number is an approved nonstandard value. Preserve it and "
+                "confirm classification before import. Permanent identity remains the "
+                "register document ID.",
+            )
+        )
+        return number, number_key, True
+    return number, number_key, False
 
 
 def _document_type(
@@ -1109,7 +1363,11 @@ def _excel_text(value: str | None) -> str | None:
 
 
 def _needs_attention(row: ImportPreviewRowOut) -> bool:
-    return row.disposition != "new_document" or bool(row.warnings)
+    if row.disposition != "new_document":
+        return True
+    if row.nonstandard_document_number:
+        return True
+    return bool(row.warnings)
 
 
 def _disposition_label(disposition: str) -> str:

@@ -428,7 +428,7 @@ ImportDisposition = Literal[
     "duplicate_in_workbook",
     "manual_review",
 ]
-DepartmentMappingStatus = Literal["mapped", "override", "unmapped"]
+DepartmentMappingStatus = Literal["mapped", "override", "unmapped", "conflict"]
 
 
 class ImportColumnMapping(CamelModel):
@@ -482,6 +482,8 @@ class ImportPreviewRowOut(CamelModel):
     document_type: str | None = None
     document_type_label: str | None = None
     workbook_department: str | None = None
+    detected_prefix: str | None = None
+    nonstandard_document_number: bool = False
     department_id: int | None = None
     department_code: str | None = None
     department_name: str | None = None
@@ -489,6 +491,7 @@ class ImportPreviewRowOut(CamelModel):
     classification_id: int | None = None
     classification_code: str | None = None
     classification_name: str | None = None
+    mapping_status: DepartmentMappingStatus
     owner: str | None = None
     effective_date: dt.date | None = None
     review_frequency_days: int | None = None
@@ -511,6 +514,9 @@ class ImportPreviewSummaryOut(CamelModel):
     missing_required: int
     department_exceptions: int
     frequency_exceptions: int
+    mapping_conflicts: int = 0
+    unknown_prefixes: int = 0
+    nonstandard_numbers: int = 0
 
 
 class ImportPreviewOut(CamelModel):

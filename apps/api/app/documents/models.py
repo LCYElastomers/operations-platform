@@ -167,11 +167,16 @@ class ControlledDocument(Base):
 
     __tablename__ = "controlled_documents"
     __table_args__ = (
-        UniqueConstraint(
+        # Standard numbers stay unique per department + type. Approved
+        # nonstandard keys such as ``n/a`` are excluded so multiple N/A rows
+        # can exist; application rules still block accidental title duplicates.
+        Index(
+            "uq_controlled_documents_dept_type_number_standard",
             "department_id",
             "document_type",
             "document_number_key",
-            name="uq_controlled_documents_dept_type_number",
+            unique=True,
+            postgresql_where=text("document_number_key <> 'n/a'"),
         ),
         CheckConstraint(
             _text("document_number", MAX_DOCUMENT_NUMBER), name="document_number"

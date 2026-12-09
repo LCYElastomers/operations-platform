@@ -8,7 +8,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlparse
 
-from sqlalchemy import case, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -31,6 +31,7 @@ from app.documents.reference import (
     MAX_SCHEDULE_CHANGE_REASON,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
+    NONSTANDARD_DOCUMENT_NUMBERS,
     REVIEW_COMPLIANCE_LABELS,
     REVIEW_FREQUENCY_UNITS,
     ReviewComplianceCode,
@@ -89,6 +90,14 @@ def normalize_document_number(value: str) -> str:
 
 def normalize_document_number_key(value: str) -> str:
     return normalize_document_number(value).casefold()
+
+
+def is_nonstandard_document_number(value: str) -> bool:
+    return normalize_document_number_key(value) in NONSTANDARD_DOCUMENT_NUMBERS
+
+
+def normalize_title_key(value: str) -> str:
+    return re.sub(r"\s+", " ", value.strip()).casefold()
 
 
 def review_compliance(due_next: dt.date | None, *, today: dt.date) -> ReviewComplianceCode:
@@ -411,6 +420,7 @@ def _assert_unique(
     department_id: int,
     document_type: str,
     number_key: str,
+    title: str,
     exclude_id: int | None = None,
 ) -> None:
     statement = select(ControlledDocument.id).where(
@@ -418,12 +428,20 @@ def _assert_unique(
         ControlledDocument.document_type == document_type,
         ControlledDocument.document_number_key == number_key,
     )
+    if number_key in NONSTANDARD_DOCUMENT_NUMBERS:
+        # Multiple N/A (and similar) rows are allowed; block same title only.
+        statement = statement.where(
+            func.lower(func.btrim(ControlledDocument.title)) == normalize_title_key(title)
+        )
     if exclude_id is not None:
         statement = statement.where(ControlledDocument.id != exclude_id)
     if db.scalar(statement) is not None:
         raise DocumentRuleError(
             "document_number_duplicate",
-            "A document with this number already exists for the department and type.",
+            "A document with this number already exists for the department and type."
+            if number_key not in NONSTANDARD_DOCUMENT_NUMBERS
+            else "A document with this nonstandard number and title already exists "
+            "for the department and type.",
             field="documentNumber",
         )
 
@@ -544,6 +562,7 @@ def create_controlled_document(
         department_id=department.id,
         document_type=document_type,
         number_key=number_key,
+        title=title,
     )
 
     row = ControlledDocument(
@@ -648,6 +667,7 @@ def update_controlled_document(
         department_id=department.id,
         document_type=document_type,
         number_key=number_key,
+        title=title,
         exclude_id=row.id,
     )
 

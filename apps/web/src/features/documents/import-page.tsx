@@ -47,6 +47,13 @@ const DISPOSITIONS: Record<ImportPreviewRow["disposition"], string> = {
   manual_review: "Requires manual review",
 };
 
+const MAPPING_STATUS: Record<ImportPreviewRow["mappingStatus"], string> = {
+  mapped: "Mapped",
+  override: "Override",
+  unmapped: "Unmapped",
+  conflict: "Conflict",
+};
+
 const MISSING_CODES = new Set([
   "missing_document_number",
   "missing_title",
@@ -69,7 +76,10 @@ type AttentionFilter =
   | "duplicates"
   | "missing"
   | "department"
-  | "frequency";
+  | "frequency"
+  | "conflicts"
+  | "unknown_prefix"
+  | "nonstandard";
 
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -92,6 +102,11 @@ function matchesFilter(row: ImportPreviewRow, filter: AttentionFilter): boolean 
   if (filter === "missing") return hasCode(row, MISSING_CODES);
   if (filter === "department") return hasCode(row, DEPARTMENT_CODES);
   if (filter === "frequency") return hasCode(row, FREQUENCY_CODES);
+  if (filter === "conflicts") return hasCode(row, new Set(["mapping_conflict"]));
+  if (filter === "unknown_prefix") {
+    return hasCode(row, new Set(["unknown_prefix", "unexpected_maintenance_prefix"]));
+  }
+  if (filter === "nonstandard") return row.nonstandardDocumentNumber;
   return true;
 }
 
@@ -208,22 +223,15 @@ export function DocumentsImportPage({
       {
         accessorKey: "documentNumber",
         header: "Number",
-        cell: ({ row }) => row.original.documentNumber ?? "—",
+        cell: ({ row }) =>
+          row.original.nonstandardDocumentNumber
+            ? `${row.original.documentNumber ?? "—"} (nonstandard)`
+            : (row.original.documentNumber ?? "—"),
       },
       {
-        accessorKey: "title",
-        header: "Name",
-        cell: ({ row }) => row.original.title ?? "—",
-      },
-      {
-        id: "type",
-        header: "Type",
-        cell: ({ row }) => row.original.documentTypeLabel ?? row.original.documentType ?? "—",
-      },
-      {
-        id: "revision",
-        header: "Revision",
-        cell: ({ row }) => row.original.revision ?? "—",
+        id: "detectedPrefix",
+        header: "Prefix",
+        cell: ({ row }) => row.original.detectedPrefix ?? "—",
       },
       {
         id: "workbookDepartment",
@@ -233,11 +241,14 @@ export function DocumentsImportPage({
       {
         id: "department",
         header: "Proposed department",
-        cell: ({ row }) => row.original.departmentCode ?? "Unmapped",
+        cell: ({ row }) =>
+          row.original.departmentName
+            ? `${row.original.departmentName} (${row.original.departmentCode})`
+            : "Unmapped",
       },
       {
         id: "classification",
-        header: "Classification",
+        header: "Proposed classification",
         cell: ({ row }) => (
           <select
             aria-label={`Classification for row ${row.original.excelRow}`}
@@ -255,26 +266,16 @@ export function DocumentsImportPage({
               .filter((item) => item.active)
               .map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name}
+                  {item.code} — {item.name}
                 </option>
               ))}
           </select>
         ),
       },
       {
-        id: "frequency",
-        header: "Frequency",
-        cell: ({ row }) => row.original.frequencyLabel ?? "—",
-      },
-      {
-        id: "effectiveDate",
-        header: "Effective",
-        cell: ({ row }) => row.original.effectiveDate ?? "—",
-      },
-      {
-        id: "dueNext",
-        header: "Next review",
-        cell: ({ row }) => row.original.dueNext ?? "—",
+        id: "mappingStatus",
+        header: "Mapping",
+        cell: ({ row }) => MAPPING_STATUS[row.original.mappingStatus],
       },
       {
         id: "warnings",
@@ -344,6 +345,9 @@ export function DocumentsImportPage({
             <Summary label="Missing required information" value={preview.summary.missingRequired} />
             <Summary label="Department exceptions" value={preview.summary.departmentExceptions} />
             <Summary label="Frequency exceptions" value={preview.summary.frequencyExceptions} />
+            <Summary label="Mapping conflicts" value={preview.summary.mappingConflicts} />
+            <Summary label="Unknown prefixes" value={preview.summary.unknownPrefixes} />
+            <Summary label="Nonstandard numbers" value={preview.summary.nonstandardNumbers} />
           </section>
 
           {preview.notices.length ? (
@@ -414,6 +418,9 @@ export function DocumentsImportPage({
               { value: "missing", label: "Missing required information" },
               { value: "department", label: "Department mapping exceptions" },
               { value: "frequency", label: "Frequency exceptions" },
+              { value: "conflicts", label: "Mapping conflicts" },
+              { value: "unknown_prefix", label: "Unknown prefixes" },
+              { value: "nonstandard", label: "Nonstandard numbers" },
             ]}
             onChange={(event) => setFilter(event.target.value as AttentionFilter)}
           />

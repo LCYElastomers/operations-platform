@@ -102,6 +102,31 @@ CLASSIFICATIONS: tuple[tuple[str, str, int], ...] = (
     ("INFO", "Informational", 4),
 )
 
+# Seeded by migration 0026. Codes match approved document prefixes.
+PREFIX_CLASSIFICATIONS: tuple[tuple[str, str, int], ...] = (
+    ("CSR", "Customer Service", 10),
+    ("EMS", "Environmental Management System", 11),
+    ("MANT", "Maintenance", 12),
+    ("LAB", "Quality Control / Laboratory", 13),
+    ("PSM", "Process Safety Management", 14),
+    ("QMS", "Quality Management System", 15),
+    ("RMS", "Raw Material Specification", 16),
+    ("SMS", "Safety Management System", 17),
+    ("TS", "Technical Service", 18),
+    ("WHS", "Warehouse", 19),
+)
+
+# Seeded by migration 0027. Available for create/edit/import; never auto-assigned.
+GENERAL_CLASSIFICATION: tuple[str, str, str, int] = (
+    "GEN",
+    "General / Unclassified",
+    "Plant-wide, cross-departmental, or not-yet-classified controlled documents",
+    20,
+)
+
+# Approved nonstandard document numbers preserved as entered (casefold key).
+NONSTANDARD_DOCUMENT_NUMBERS: frozenset[str] = frozenset({"n/a"})
+
 CLASSIFICATION_CODE_PATTERN = "^[A-Z][A-Z0-9]{1,15}$"
 MAX_CLASSIFICATION_NAME = 200
 MAX_CLASSIFICATION_DESCRIPTION = 1000
@@ -118,6 +143,42 @@ DEPARTMENTS: tuple[tuple[str, str, int], ...] = (
     ("ENG", "Engineering", 7),
     ("IT", "Information Technology", 8),
 )
+
+# Additive departments from migration 0026 (DOCCTRL-065B-MAPPING).
+PREFIX_DEPARTMENTS: tuple[tuple[str, str, int], ...] = (
+    ("CSR", "Customer Service", 9),
+    ("LOG", "Logistics", 10),
+)
+
+# Document prefix → (classification code, owning department code).
+# MANT is the only approved Maintenance document prefix; MAINT is not.
+DOCUMENT_PREFIX_MAP: dict[str, tuple[str, str]] = {
+    "CSR": ("CSR", "CSR"),
+    "EMS": ("EMS", "ENV"),
+    "MANT": ("MANT", "MAINT"),
+    "LAB": ("LAB", "LAB"),
+    "PSM": ("PSM", "SAFE"),
+    "QMS": ("QMS", "QUAL"),
+    "RMS": ("RMS", "QUAL"),
+    "SMS": ("SMS", "SAFE"),
+    "TS": ("TS", "ENG"),
+    "WHS": ("WHS", "LOG"),
+}
+
+# Workbook Column A labels → expected owning department code (conflict checks).
+WORKBOOK_GROUP_DEPARTMENTS: dict[str, str] = {
+    "customer service": "CSR",
+    "environmental management system": "ENV",
+    "maintenance": "MAINT",
+    "quality control (lab)": "LAB",
+    "quality control / laboratory": "LAB",
+    "process safety management": "SAFE",
+    "quality management system": "QUAL",
+    "raw material specification": "QUAL",
+    "safety management system": "SAFE",
+    "technical service": "ENG",
+    "warehouse": "LOG",
+}
 
 DEPARTMENT_CODE_PATTERN = "^[A-Z][A-Z0-9]{1,15}$"
 MAX_DEPARTMENT_NAME = 200

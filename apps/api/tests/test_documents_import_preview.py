@@ -45,10 +45,25 @@ DEPARTMENTS = [
     CatalogDepartment(6, "SAFE", "Safety", True),
     CatalogDepartment(7, "ENG", "Engineering", True),
     CatalogDepartment(8, "IT", "Information Technology", True),
+    CatalogDepartment(9, "CSR", "Customer Service", True),
+    CatalogDepartment(10, "LOG", "Logistics", True),
 ]
 CLASSIFICATIONS = [
     CatalogClassification(1, "CTRL", "Controlled", True),
     CatalogClassification(2, "REF", "Reference", True),
+    CatalogClassification(3, "EXT", "External", True),
+    CatalogClassification(4, "INFO", "Informational", True),
+    CatalogClassification(10, "CSR", "Customer Service", True),
+    CatalogClassification(11, "EMS", "Environmental Management System", True),
+    CatalogClassification(12, "MANT", "Maintenance", True),
+    CatalogClassification(13, "LAB", "Quality Control / Laboratory", True),
+    CatalogClassification(14, "PSM", "Process Safety Management", True),
+    CatalogClassification(15, "QMS", "Quality Management System", True),
+    CatalogClassification(16, "RMS", "Raw Material Specification", True),
+    CatalogClassification(17, "SMS", "Safety Management System", True),
+    CatalogClassification(18, "TS", "Technical Service", True),
+    CatalogClassification(19, "WHS", "Warehouse", True),
+    CatalogClassification(20, "GEN", "General / Unclassified", True),
 ]
 
 
@@ -80,8 +95,8 @@ def _workbook(rows: list[list[object]], *, header_row: int = 1) -> bytes:
 
 
 def _row(
-    department: object = "Quality",
-    number: object = "SOP-1",
+    department: object = "Quality Management System",
+    number: object = "QMS-001",
     revision: object = "New",
     document_type: object = "SOP",
     title: object = "Quality procedure",
@@ -122,9 +137,9 @@ def _preview(content: bytes, **kwargs: object):
 def test_merged_department_cells_fill_every_row() -> None:
     content = _workbook(
         [
-            _row(department="Maintenance ", number="MA-1"),
-            _row(department=None, number="MA-2"),
-            _row(department=None, number="MA-3"),
+            _row(department="Maintenance ", number="MANT-IE-001"),
+            _row(department=None, number="MANT-IE-002"),
+            _row(department=None, number="MANT-IE-003"),
         ]
     )
     workbook = load_workbook(io.BytesIO(content))
@@ -138,31 +153,35 @@ def test_merged_department_cells_fill_every_row() -> None:
     departments = [row.workbook_department for row in preview.rows]
     assert departments == ["Maintenance", "Maintenance", "Maintenance"]
     assert {row.department_code for row in preview.rows} == {"MAINT"}
-    assert all(row.department_mapping == "mapped" for row in preview.rows)
+    assert {row.classification_code for row in preview.rows} == {"MANT"}
+    assert {row.detected_prefix for row in preview.rows} == {"MANT"}
+    assert all(row.mapping_status == "mapped" for row in preview.rows)
 
 
 def test_blank_department_cells_continue_the_group() -> None:
     preview = _preview(
         _workbook(
             [
-                _row(department="Customer Service", number="CSR-1"),
-                _row(department=None, number="CSR-2"),
+                _row(department="Customer Service", number="CSR-001"),
+                _row(department=None, number="CSR-002"),
             ]
         )
     )
     departments = [row.workbook_department for row in preview.rows]
     assert departments == ["Customer Service", "Customer Service"]
-    assert all(row.department_code is None for row in preview.rows)
-    unmapped = all(
-        any(item.code == "unmapped_department" for item in row.warnings) for row in preview.rows
-    )
-    assert unmapped
-    assert preview.summary.department_exceptions == 2
+    assert {row.department_code for row in preview.rows} == {"CSR"}
+    assert {row.classification_code for row in preview.rows} == {"CSR"}
+    assert all(row.mapping_status == "mapped" for row in preview.rows)
 
 
 def test_duplicate_document_numbers_are_not_new_documents() -> None:
     preview = _preview(
-        _workbook([_row(number="SOP-9"), _row(number="sop-9", title="Second copy")])
+        _workbook(
+            [
+                _row(number="QMS-009"),
+                _row(number="qms-009", title="Second copy"),
+            ]
+        )
     )
     assert [row.disposition for row in preview.rows] == [
         "duplicate_in_workbook",
@@ -174,10 +193,11 @@ def test_duplicate_document_numbers_are_not_new_documents() -> None:
 
 def test_register_match_is_a_potential_update_without_overwriting() -> None:
     preview = _preview(
-        _workbook([_row(number="SOP-1")]),
-        register=[RegisterMatch(44, 2, "sop", "sop-1")],
+        _workbook([_row(number="QMS-001")]),
+        register=[RegisterMatch(44, 2, "sop", "qms-001", "quality procedure")],
     )
     row = preview.rows[0]
+    assert row.department_code == "QUAL"
     assert row.disposition == "potential_update"
     assert row.matched_document_id == 44
     assert row.matches_register is True
@@ -190,12 +210,16 @@ def test_invalid_dates_text_revisions_and_supported_frequencies() -> None:
             [
                 _row(revision="New", effective="12/30/2025", frequency="3 years", due="12/30/2028"),
                 _row(
-                    number="SOP-2",
+                    number="QMS-002",
                     effective="not-a-date",
                     due="2026-06-01",
                     frequency="Annually",
                 ),
-                _row(number="SOP-3", frequency="Biannually", due=dt.datetime(2026, 6, 1)),
+                _row(
+                    number="QMS-003",
+                    frequency="Biannually",
+                    due=dt.datetime(2026, 6, 1),
+                ),
             ]
         )
     )
@@ -235,7 +259,7 @@ def test_missing_owner_placeholder_number_and_unsupported_type() -> None:
     preview = _preview(
         _workbook(
             [
-                _row(owner=None, number="N/A", document_type="Brochure"),
+                _row(owner=None, number="TBD", document_type="Brochure"),
             ]
         )
     )
@@ -243,6 +267,89 @@ def test_missing_owner_placeholder_number_and_unsupported_type() -> None:
     assert {"missing_owner", "missing_document_number", "unsupported_document_type"} <= codes
     assert preview.rows[0].disposition == "manual_review"
     assert preview.summary.missing_required == 1
+
+
+def test_na_nonstandard_numbers_are_preserved_not_rejected() -> None:
+    preview = _preview(
+        _workbook(
+            [
+                _row(
+                    department="Quality Control (Lab)",
+                    number="N/A",
+                    document_type="Policy",
+                    title="Integrated Health, Safety, Environmental, and Quality Policy",
+                ),
+                _row(
+                    department="Safety Management System",
+                    number="N/A",
+                    document_type="Form",
+                    title="LCY Accountability Log",
+                ),
+            ]
+        )
+    )
+    assert preview.summary.nonstandard_numbers == 2
+    assert preview.summary.missing_required == 0
+    assert [row.document_number for row in preview.rows] == ["N/A", "N/A"]
+    assert all(row.nonstandard_document_number for row in preview.rows)
+    assert all(row.detected_prefix is None for row in preview.rows)
+    assert {row.department_code for row in preview.rows} == {"LAB", "SAFE"}
+    assert all(
+        any(item.code == "nonstandard_document_number" for item in row.warnings)
+        for row in preview.rows
+    )
+    assert all(
+        any(item.code == "mapping_approval_required" for item in row.warnings)
+        for row in preview.rows
+    )
+    assert "missing_document_number" not in {
+        item.code for row in preview.rows for item in row.warnings
+    }
+
+
+def test_na_duplicate_detection_uses_title() -> None:
+    preview = _preview(
+        _workbook(
+            [
+                _row(
+                    department="Quality Control (Lab)",
+                    number="N/A",
+                    document_type="Policy",
+                    title="Same Policy Title",
+                ),
+                _row(
+                    department="Quality Control (Lab)",
+                    number="n/a",
+                    document_type="Policy",
+                    title="Same Policy Title",
+                ),
+            ]
+        )
+    )
+    assert [row.disposition for row in preview.rows] == [
+        "duplicate_in_workbook",
+        "duplicate_in_workbook",
+    ]
+
+
+def test_gen_classification_override_for_nonstandard_number() -> None:
+    preview = _preview(
+        _workbook(
+            [
+                _row(
+                    department="Quality Control (Lab)",
+                    number="N/A",
+                    document_type="Policy",
+                    title="Policy Without Prefix",
+                )
+            ]
+        ),
+        options=ImportPreviewOptions(classification_overrides={"2": 20}),
+    )
+    row = preview.rows[0]
+    assert row.classification_code == "GEN"
+    assert "mapping_approval_required" not in {item.code for item in row.warnings}
+    assert any(item.code == "nonstandard_document_number" for item in row.warnings)
 
 
 def test_formula_cells_are_not_evaluated() -> None:
@@ -258,34 +365,85 @@ def test_formula_cells_are_not_evaluated() -> None:
     assert preview.rows[0].due_next is None
 
 
-def test_known_workbook_departments_map_and_ambiguous_ones_do_not() -> None:
-    labels = [
-        ("Environmental Management System", "ENV"),
-        ("Maintenance", "MAINT"),
-        ("Process Safety Management", "SAFE"),
-        ("Quality Management System", "QUAL"),
-        ("Safety Management System", "SAFE"),
-        ("Customer Service", None),
-        ("Integrated Management System", None),
-        ("Quality Control (Lab)", None),
-        ("Raw Material Specification", None),
-        ("Technical Service", None),
-        ("Warehouse", None),
+def test_all_ten_approved_prefix_mappings() -> None:
+    cases = [
+        ("Customer Service", "CSR-001", "CSR", "CSR", "CSR"),
+        ("Environmental Management System", "EMS-001", "EMS", "ENV", "EMS"),
+        ("Maintenance", "MANT-IE-001", "MANT", "MAINT", "MANT"),
+        ("Quality Control (Lab)", "LAB-001", "LAB", "LAB", "LAB"),
+        ("Process Safety Management", "PSM-001", "PSM", "SAFE", "PSM"),
+        ("Quality Management System", "QMS-001", "QMS", "QUAL", "QMS"),
+        ("Raw Material Specification", "RMS-001", "RMS", "QUAL", "RMS"),
+        ("Safety Management System", "SMS-001", "SMS", "SAFE", "SMS"),
+        ("Technical Service", "TS-001", "TS", "ENG", "TS"),
+        ("Warehouse", "WHS-001", "WHS", "LOG", "WHS"),
     ]
     preview = _preview(
         _workbook(
             [
-                _row(department=label, number=f"DOC-{index}")
-                for index, (label, _) in enumerate(labels, start=1)
+                _row(department=department, number=number)
+                for department, number, *_ in cases
             ]
         )
     )
-    assert [(row.workbook_department, row.department_code) for row in preview.rows] == labels
+    assert [
+        (
+            row.detected_prefix,
+            row.department_code,
+            row.classification_code,
+            row.mapping_status,
+        )
+        for row in preview.rows
+    ] == [(prefix, dept, classification, "mapped") for _, _, prefix, dept, classification in cases]
+
+
+def test_maint_document_prefix_is_rejected() -> None:
+    preview = _preview(
+        _workbook([_row(department="Maintenance", number="MAINT-001")])
+    )
+    row = preview.rows[0]
+    assert row.detected_prefix == "MAINT"
+    assert any(item.code == "unexpected_maintenance_prefix" for item in row.warnings)
+    assert row.disposition == "manual_review"
+    assert row.classification_code != "MANT"
+
+
+def test_conflicting_department_and_prefix_require_review() -> None:
+    preview = _preview(
+        _workbook(
+            [
+                _row(
+                    department="Process Safety Management",
+                    number="LAB-900",
+                )
+            ]
+        )
+    )
+    row = preview.rows[0]
+    assert row.workbook_department == "Process Safety Management"
+    assert row.detected_prefix == "LAB"
+    assert row.department_code == "LAB"
+    assert row.classification_code == "LAB"
+    assert row.mapping_status == "conflict"
+    assert any(item.code == "mapping_conflict" for item in row.warnings)
+    assert row.disposition == "manual_review"
+
+
+def test_unknown_prefix_is_flagged() -> None:
+    preview = _preview(
+        _workbook(
+            [_row(department="Integrated Management System", number="IMS-001")]
+        )
+    )
+    row = preview.rows[0]
+    assert row.detected_prefix == "IMS"
+    assert any(item.code == "unknown_prefix" for item in row.warnings)
+    assert row.disposition == "manual_review"
 
 
 def test_administrator_can_correct_department_and_classification() -> None:
     content = _workbook(
-        [_row(department="Customer Service", number="CSR-1")],
+        [_row(department="Customer Service", number="CSR-001")],
         header_row=1,
     )
     corrected = _preview(
@@ -299,6 +457,7 @@ def test_administrator_can_correct_department_and_classification() -> None:
     assert row.excel_row == 2
     assert row.department_code == "QUAL"
     assert row.department_mapping == "override"
+    assert row.mapping_status == "override"
     assert row.classification_code == "CTRL"
     assert "unmapped_department" not in {item.code for item in row.warnings}
 
@@ -319,7 +478,15 @@ def test_additional_classification_is_not_guessed() -> None:
         start=1,
     ):
         sheet.cell(1, column, header)
-    values = ["Quality", "SOP-1", "New", "SOP", "Named", "Pat Owner", "Site Specific"]
+    values = [
+        "Integrated Management System",
+        "IMS-001",
+        "New",
+        "SOP",
+        "Named",
+        "Pat Owner",
+        "Site Specific",
+    ]
     for column, value in enumerate(values, start=1):
         sheet.cell(2, column, value)
     buffer = io.BytesIO()
@@ -342,7 +509,7 @@ def test_empty_and_malformed_workbooks_are_rejected() -> None:
 def test_exception_report_contains_attention_rows_and_no_formulas() -> None:
     from app.documents.import_preview import render_exception_report
 
-    preview = _preview(_workbook([_row(owner=None), _row(number="SOP-2")]))
+    preview = _preview(_workbook([_row(owner=None), _row(number="QMS-002")]))
     report = render_exception_report(preview)
     sheet = load_workbook(io.BytesIO(report)).active
     values = [
@@ -352,7 +519,38 @@ def test_exception_report_contains_attention_rows_and_no_formulas() -> None:
         if isinstance(cell.value, str)
     ]
     assert any(value == "Requires manual review" for value in values)
+    assert any(value == "Detected Prefix" for value in values)
     assert all(not value.startswith("=") for value in values)
+
+
+def test_seed_catalogs_preserve_foundation_and_add_prefix_rows() -> None:
+    from app.documents.reference import (
+        CLASSIFICATIONS,
+        DEPARTMENTS,
+        DOCUMENT_PREFIX_MAP,
+        GENERAL_CLASSIFICATION,
+        NONSTANDARD_DOCUMENT_NUMBERS,
+        PREFIX_CLASSIFICATIONS,
+        PREFIX_DEPARTMENTS,
+    )
+
+    assert [code for code, _, _ in DEPARTMENTS] == [
+        "PROD",
+        "QUAL",
+        "MAINT",
+        "ENV",
+        "LAB",
+        "SAFE",
+        "ENG",
+        "IT",
+    ]
+    assert [code for code, _, _ in CLASSIFICATIONS] == ["CTRL", "REF", "EXT", "INFO"]
+    assert [code for code, _, _ in PREFIX_DEPARTMENTS] == ["CSR", "LOG"]
+    assert [code for code, _, _ in PREFIX_CLASSIFICATIONS] == list(DOCUMENT_PREFIX_MAP)
+    assert GENERAL_CLASSIFICATION[0] == "GEN"
+    assert "n/a" in NONSTANDARD_DOCUMENT_NUMBERS
+    assert "MAINT" not in DOCUMENT_PREFIX_MAP
+    assert DOCUMENT_PREFIX_MAP["MANT"] == ("MANT", "MAINT")
 
 
 def _upload(content: bytes, name: str = "list.xlsx", **extra: object) -> dict[str, object]:
@@ -433,10 +631,20 @@ def test_preview_does_not_write_and_flags_an_existing_document(
     before = db_session.scalar(select(func.count()).select_from(ControlledDocument))
     department = db_session.scalar(select(Department).where(Department.code == "QUAL"))
     assert department is not None
+    app.dependency_overrides[get_user_principal] = lambda: as_user(P.DOCUMENT_CONTROL_IMPORT)
+    content = _workbook(
+        [
+            _row(
+                department="Quality Management System",
+                number="QMS-100",
+                title="Existing",
+            )
+        ]
+    )
     created = create_controlled_document(
         db_session,
         ControlledDocumentCreate(
-            document_number="IMP-100",
+            document_number="QMS-100",
             title="Existing",
             department_id=department.id,
             document_type="sop",
@@ -447,16 +655,10 @@ def test_preview_does_not_write_and_flags_an_existing_document(
         Actor(ACTOR_ID, dt.datetime.now(dt.UTC)),
     )
     db_session.commit()
-    app.dependency_overrides[get_user_principal] = lambda: as_user(P.DOCUMENT_CONTROL_IMPORT)
-    content = _workbook([_row(department="Quality", number="IMP-100", title="Existing")])
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/documents/imports/preview",
-            json=_upload(
-                content,
-                name="QMS-001-1.xlsx",
-                departmentOverrides={"Quality": "QUAL"},
-            ),
+            json=_upload(content, name="QMS-001-1.xlsx"),
             headers=HEADERS,
         )
         rejected = client.post(
@@ -473,3 +675,121 @@ def test_preview_does_not_write_and_flags_an_existing_document(
     assert rejected.status_code == 422
     after = db_session.scalar(select(func.count()).select_from(ControlledDocument))
     assert after == before + 1
+
+
+@requires_postgres
+def test_gen_classification_is_available_and_existing_preserved(
+    db_session: Session,
+) -> None:
+    from app.documents.classification_service import list_classification_reference
+    from app.documents.models import DocumentClassification
+
+    codes = {
+        row.code: row
+        for row in db_session.scalars(select(DocumentClassification))
+    }
+    assert {"CTRL", "REF", "EXT", "INFO", "QMS", "MANT", "GEN"} <= set(codes)
+    assert codes["GEN"].name == "General / Unclassified"
+    assert codes["GEN"].description is not None
+    assert "not-yet-classified" in codes["GEN"].description
+    reference = list_classification_reference(db_session)
+    assert any(row.code == "GEN" and row.active for row in reference.classifications)
+
+
+@requires_postgres
+def test_multiple_na_documents_allowed_with_distinct_titles(
+    db_session: Session,
+) -> None:
+    from app.documents.models import Department, DocumentClassification
+    from app.documents.register_service import DocumentRuleError
+
+    lab = db_session.scalar(select(Department).where(Department.code == "LAB"))
+    safe = db_session.scalar(select(Department).where(Department.code == "SAFE"))
+    gen = db_session.scalar(
+        select(DocumentClassification).where(DocumentClassification.code == "GEN")
+    )
+    assert lab is not None and safe is not None and gen is not None
+    actor = Actor(ACTOR_ID, dt.datetime.now(dt.UTC))
+
+    first = create_controlled_document(
+        db_session,
+        ControlledDocumentCreate(
+            document_number="N/A",
+            title="Integrated Health, Safety, Environmental, and Quality Policy",
+            department_id=lab.id,
+            document_type="policy",
+            classification_id=gen.id,
+            revision="New",
+            review_frequency_days=1,
+            review_frequency_unit="years",
+            document_owner="Jennifer",
+        ),
+        actor,
+    )
+    second = create_controlled_document(
+        db_session,
+        ControlledDocumentCreate(
+            document_number="N/A",
+            title="LCY Accountability Log",
+            department_id=safe.id,
+            document_type="form",
+            classification_id=gen.id,
+            revision="New",
+            review_frequency_days=1,
+            review_frequency_unit="years",
+            document_owner="Jennifer",
+        ),
+        actor,
+    )
+    db_session.commit()
+    assert first.document_number == "N/A"
+    assert second.document_number == "N/A"
+    assert first.id != second.id
+
+    with pytest.raises(DocumentRuleError) as duplicate:
+        create_controlled_document(
+            db_session,
+            ControlledDocumentCreate(
+                document_number="N/A",
+                title="Integrated Health, Safety, Environmental, and Quality Policy",
+                department_id=lab.id,
+                document_type="policy",
+                classification_id=gen.id,
+                revision="New",
+                review_frequency_days=365,
+                document_owner="Jennifer",
+            ),
+            actor,
+        )
+    assert duplicate.value.error == "document_number_duplicate"
+    db_session.rollback()
+
+    create_controlled_document(
+        db_session,
+        ControlledDocumentCreate(
+            document_number="QMS-777",
+            title="First",
+            department_id=lab.id,
+            document_type="sop",
+            revision="1",
+            review_frequency_days=365,
+            document_owner="Jennifer",
+        ),
+        actor,
+    )
+    db_session.commit()
+    with pytest.raises(DocumentRuleError) as standard:
+        create_controlled_document(
+            db_session,
+            ControlledDocumentCreate(
+                document_number="QMS-777",
+                title="Second",
+                department_id=lab.id,
+                document_type="sop",
+                revision="1",
+                review_frequency_days=365,
+                document_owner="Jennifer",
+            ),
+            actor,
+        )
+    assert standard.value.error == "document_number_duplicate"

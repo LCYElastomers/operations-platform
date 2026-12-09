@@ -718,6 +718,8 @@ export type ImportCatalogChoice = {
   active: boolean;
 };
 
+export type ImportMappingStatus = "mapped" | "override" | "unmapped" | "conflict";
+
 export type ImportPreviewRow = {
   excelRow: number;
   disposition: ImportDisposition;
@@ -727,13 +729,16 @@ export type ImportPreviewRow = {
   documentType: string | null;
   documentTypeLabel: string | null;
   workbookDepartment: string | null;
+  detectedPrefix: string | null;
+  nonstandardDocumentNumber: boolean;
   departmentId: number | null;
   departmentCode: string | null;
   departmentName: string | null;
-  departmentMapping: "mapped" | "override" | "unmapped";
+  departmentMapping: ImportMappingStatus;
   classificationId: number | null;
   classificationCode: string | null;
   classificationName: string | null;
+  mappingStatus: ImportMappingStatus;
   owner: string | null;
   effectiveDate: string | null;
   reviewFrequencyDays: number | null;
@@ -761,6 +766,9 @@ export type ImportPreview = {
     missingRequired: number;
     departmentExceptions: number;
     frequencyExceptions: number;
+    mappingConflicts: number;
+    unknownPrefixes: number;
+    nonstandardNumbers: number;
   };
   departments: ImportCatalogChoice[];
   classifications: ImportCatalogChoice[];
