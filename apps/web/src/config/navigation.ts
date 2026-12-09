@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   TableProperties,
   Tags,
+  Upload,
   TrendingDown,
   Truck,
   UserRound,
@@ -406,6 +407,16 @@ export const navigation: NavSection[] = [
                 requires: { all: ["documentControl.admin"] },
                 description:
                   "Maintain document classifications used on the controlled-document register.",
+              },
+              {
+                id: "document-control-import",
+                label: "Import Documents",
+                href: "/documents/import",
+                icon: Upload,
+                status: "in-development",
+                requires: { all: ["documentControl.import"] },
+                description:
+                  "Preview a master document workbook, map columns, and review exceptions before anything is saved.",
               },
             ],
           },

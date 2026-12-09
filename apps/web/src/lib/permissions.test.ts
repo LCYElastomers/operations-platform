@@ -81,6 +81,11 @@ describe("navigation by permission", () => {
       filterNavigation(navigation, granted("app.view", "documentControl.admin")),
     );
     expect(withAdmin).toContain("/documents/departments");
+    expect(withAdmin).not.toContain("/documents/import");
+    const withImport = hrefs(
+      filterNavigation(navigation, granted("app.view", "documentControl.import")),
+    );
+    expect(withImport).toContain("/documents/import");
   });
 
   it("drops a group with nothing left in it", () => {

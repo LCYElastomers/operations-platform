@@ -420,3 +420,106 @@ class ComplianceDashboardOut(CamelModel):
     by_department: list[DepartmentComplianceOut]
     completion_trend: list[MonthCountOut]
     items: list[DashboardDocumentItemOut]
+
+
+ImportDisposition = Literal[
+    "new_document",
+    "potential_update",
+    "duplicate_in_workbook",
+    "manual_review",
+]
+DepartmentMappingStatus = Literal["mapped", "override", "unmapped"]
+
+
+class ImportColumnMapping(CamelModel):
+    department: str | None = None
+    document_number: str | None = None
+    revision: str | None = None
+    document_type: str | None = None
+    title: str | None = None
+    owner: str | None = None
+    effective_date: str | None = None
+    frequency: str | None = None
+    next_review_date: str | None = None
+    document_status: str | None = None
+    notes: str | None = None
+    classification: str | None = None
+
+
+class ImportPreviewOptions(CamelModel):
+    """Caller corrections applied during preview. Nothing here is saved."""
+
+    column_mapping: ImportColumnMapping | None = None
+    department_overrides: dict[str, str] = Field(default_factory=dict)
+    classification_overrides: dict[str, int] = Field(default_factory=dict)
+
+
+class ImportUploadIn(ImportPreviewOptions):
+    """In-memory workbook. The service discards the bytes after the preview."""
+
+    file_name: str = Field(min_length=1, max_length=200)
+    file_base64: str = Field(min_length=1)
+
+
+class ImportWarningOut(CamelModel):
+    code: str
+    message: str
+
+
+class ImportCatalogChoice(CamelModel):
+    id: int
+    code: str
+    name: str
+    active: bool
+
+
+class ImportPreviewRowOut(CamelModel):
+    excel_row: int
+    disposition: ImportDisposition
+    document_number: str | None = None
+    title: str | None = None
+    revision: str | None = None
+    document_type: str | None = None
+    document_type_label: str | None = None
+    workbook_department: str | None = None
+    department_id: int | None = None
+    department_code: str | None = None
+    department_name: str | None = None
+    department_mapping: DepartmentMappingStatus
+    classification_id: int | None = None
+    classification_code: str | None = None
+    classification_name: str | None = None
+    owner: str | None = None
+    effective_date: dt.date | None = None
+    review_frequency_days: int | None = None
+    review_frequency_unit: str | None = None
+    frequency_label: str | None = None
+    due_next: dt.date | None = None
+    status: str | None = None
+    notes: str | None = None
+    matched_document_id: int | None = None
+    matches_register: bool = False
+    duplicate_in_workbook: bool = False
+    warnings: list[ImportWarningOut] = Field(default_factory=list)
+
+
+class ImportPreviewSummaryOut(CamelModel):
+    total_rows: int
+    valid_records: int
+    attention_records: int
+    potential_duplicates: int
+    missing_required: int
+    department_exceptions: int
+    frequency_exceptions: int
+
+
+class ImportPreviewOut(CamelModel):
+    sheet_name: str
+    headers: list[str]
+    column_mapping: ImportColumnMapping
+    notices: list[ImportWarningOut]
+    summary: ImportPreviewSummaryOut
+    departments: list[ImportCatalogChoice]
+    classifications: list[ImportCatalogChoice]
+    rows: list[ImportPreviewRowOut]
+    persisted: bool = False

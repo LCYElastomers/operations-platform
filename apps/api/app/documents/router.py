@@ -7,6 +7,7 @@ DOCCTRL-050: compliance dashboard.
 DOCCTRL-060: review PDF packets and management reports.
 """
 
+import base64
 import datetime as dt
 import logging
 from collections.abc import Callable, Iterator
@@ -23,6 +24,7 @@ from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
 from app.documents import (
     classification_service,
     dashboard_service,
+    import_preview,
     register_service,
     review_export,
     review_service,
@@ -59,6 +61,8 @@ from app.documents.schemas import (
     DocumentStatusFilter,
     DocumentTypeListOut,
     EligibleReviewerListOut,
+    ImportPreviewOut,
+    ImportUploadIn,
     ReviewComplianceFilter,
     ReviewTrackerOut,
     SetupOut,
@@ -83,6 +87,7 @@ Approver = Annotated[
 ]
 Admin = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ADMIN))]
 Exporter = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_EXPORT))]
+Importer = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_IMPORT))]
 
 
 def _database_unavailable() -> HTTPException:
@@ -703,6 +708,79 @@ def approve_document_review(
     except _review_write_errors() as error:
         db.rollback()
         raise _write_error(error) from error
+
+
+_XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _decode_upload(body: ImportUploadIn) -> tuple[bytes, import_preview.ImportPreviewOptions]:
+    name = body.file_name.strip().lower()
+    if not name.endswith(".xlsx") or name.endswith(".xlsm"):
+        raise import_preview.ImportPreviewError("file_type", "Upload an .xlsx workbook.")
+    try:
+        content = base64.b64decode(body.file_base64, validate=True)
+    except ValueError as error:
+        raise import_preview.ImportPreviewError(
+            "malformed_workbook",
+            "The file could not be read as an Excel workbook.",
+        ) from error
+    options = import_preview.ImportPreviewOptions(
+        column_mapping=body.column_mapping,
+        department_overrides=body.department_overrides,
+        classification_overrides=body.classification_overrides,
+    )
+    return content, options
+
+
+def _preview_from_upload(db: Session, body: ImportUploadIn) -> import_preview.ImportPreviewOut:
+    content, options = _decode_upload(body)
+    departments, classifications, register = import_preview.load_catalog(db)
+    return import_preview.preview_workbook(
+        content,
+        departments=departments,
+        classifications=classifications,
+        register=register,
+        options=options,
+    )
+
+
+@router.post("/imports/preview", response_model=ImportPreviewOut)
+def preview_document_import(
+    _importer: Importer, db: Db, body: ImportUploadIn
+) -> ImportPreviewOut:
+    """Parse a workbook for review. Does not create or update documents."""
+    try:
+        result = _preview_from_upload(db, body)
+    except import_preview.ImportPreviewError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+    db.rollback()
+    return result
+
+
+@router.post("/imports/preview/exceptions")
+def download_import_exceptions(
+    _importer: Importer, db: Db, body: ImportUploadIn
+) -> Response:
+    """Download rows that need attention. The uploaded workbook is not stored."""
+    try:
+        preview = _preview_from_upload(db, body)
+        payload = import_preview.render_exception_report(preview)
+    except import_preview.ImportPreviewError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+    db.rollback()
+    return Response(
+        content=payload,
+        media_type=_XLSX_MEDIA,
+        headers={"Content-Disposition": 'attachment; filename="document-import-exceptions.xlsx"'},
+    )
 
 
 @router.post("/reviews/{review_id}/reassign", response_model=DocumentReviewOut)

@@ -1,0 +1,1121 @@
+"""Preview-only parse of a Document Control workbook.
+
+Reads an ``.xlsx`` file in memory, proposes department and classification
+mappings, and compares rows with the register. It does not evaluate spreadsheet
+formulas, does not write the database, and does not keep the uploaded file.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import re
+import zipfile
+from collections import Counter
+from dataclasses import dataclass
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.documents.models import ControlledDocument, Department, DocumentClassification
+from app.documents.reference import DOCUMENT_STATUSES, DOCUMENT_TYPES
+from app.documents.register_service import (
+    DocumentRuleError,
+    normalize_document_number,
+    normalize_document_number_key,
+)
+from app.documents.review_schedule import advance_by_frequency, format_frequency_label
+from app.documents.schemas import (
+    ImportCatalogChoice,
+    ImportColumnMapping,
+    ImportPreviewOptions,
+    ImportPreviewOut,
+    ImportPreviewRowOut,
+    ImportPreviewSummaryOut,
+    ImportWarningOut,
+)
+
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
+MAX_PREVIEW_ROWS = 2_000
+MAX_HEADER_SCAN_ROWS = 20
+MAX_NOTES_LENGTH = 2_000
+_XLSX_MAGIC = b"PK"
+
+CANONICAL_FIELDS = (
+    "department",
+    "document_number",
+    "revision",
+    "document_type",
+    "title",
+    "owner",
+    "effective_date",
+    "frequency",
+    "next_review_date",
+    "document_status",
+    "notes",
+    "classification",
+)
+
+HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "department": ("department", "dept"),
+    "document_number": ("document number", "document no", "document #", "doc number"),
+    "revision": ("revision number", "revision", "rev"),
+    "document_type": ("document type", "doc type"),
+    "title": ("document name", "title", "document title"),
+    "owner": ("owner", "document owner"),
+    "effective_date": ("effective date", "revision effective date"),
+    "frequency": ("frequency", "review frequency"),
+    "next_review_date": ("next review date", "next due date", "due next"),
+    "document_status": ("document status",),
+    "notes": ("notes", "note", "comments"),
+    "classification": ("classification", "document classification"),
+}
+
+# Workbook labels that are not the configured department name. Only labels with
+# one clear department are listed. Ambiguous labels are intentionally absent.
+WORKBOOK_DEPARTMENT_ALIASES = {
+    "environmental management system": "ENV",
+    "process safety management": "SAFE",
+    "safety management system": "SAFE",
+    "quality management system": "QUAL",
+}
+
+_PLACEHOLDER_NUMBERS = frozenset(
+    {"n/a", "na", "n.a.", "tbd", "none", "null", "-", "--", "—"}
+)
+_FREQUENCY_CONFIRMATION = frozenset(
+    {
+        "biannually",
+        "bi-annually",
+        "bi annually",
+        "biennially",
+        "biennial",
+        "semi-annually",
+        "semiannually",
+        "semi annually",
+        "bi-annual",
+    }
+)
+_ANNUAL = frozenset({"annually", "annual", "yearly", "every year", "1 year", "1 years"})
+_STATUS_ALIASES = {
+    "active": "active",
+    "not active": "inactive",
+    "inactive": "inactive",
+    "draft": "draft",
+    "archived": "archived",
+}
+_DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%m-%d-%Y", "%d-%b-%Y", "%d %b %Y")
+_MISSING_REQUIRED = frozenset(
+    {
+        "missing_document_number",
+        "missing_title",
+        "missing_owner",
+        "missing_revision",
+        "missing_department",
+        "missing_document_type",
+    }
+)
+_DEPARTMENT_EXCEPTION = frozenset({"unmapped_department", "department_ambiguous"})
+_FREQUENCY_EXCEPTION = frozenset(
+    {
+        "frequency_confirmation_required",
+        "unrecognized_frequency",
+        "schedule_inconsistent",
+        "missing_frequency",
+    }
+)
+_BLOCKING = _MISSING_REQUIRED | _DEPARTMENT_EXCEPTION | _FREQUENCY_EXCEPTION | frozenset(
+    {
+        "unsupported_document_type",
+        "unsupported_status",
+        "missing_status",
+        "invalid_effective_date",
+        "invalid_next_review_date",
+        "formula_ignored",
+        "department_inactive",
+        "classification_inactive",
+        "classification_unmapped",
+        "classification_ambiguous",
+        "value_too_long",
+        "multiple_register_matches",
+    }
+)
+
+
+class ImportPreviewError(ValueError):
+    def __init__(self, error: str, message: str, status_code: int = 422) -> None:
+        super().__init__(message)
+        self.error = error
+        self.message = message
+        self.status_code = status_code
+
+
+@dataclass(frozen=True)
+class CatalogDepartment:
+    id: int
+    code: str
+    name: str
+    active: bool
+
+
+@dataclass(frozen=True)
+class CatalogClassification:
+    id: int
+    code: str
+    name: str
+    active: bool
+
+
+@dataclass(frozen=True)
+class RegisterMatch:
+    document_id: int
+    department_id: int
+    document_type: str
+    document_number_key: str
+
+
+@dataclass
+class _Parsed:
+    excel_row: int
+    document_number: str | None
+    number_key: str | None
+    title: str | None
+    revision: str | None
+    document_type: str | None
+    document_type_label: str | None
+    workbook_department: str | None
+    department: CatalogDepartment | None
+    department_mapping: str
+    classification: CatalogClassification | None
+    owner: str | None
+    effective_date: dt.date | None
+    review_frequency_days: int | None
+    review_frequency_unit: str | None
+    due_next: dt.date | None
+    status: str | None
+    notes: str | None
+    warnings: list[ImportWarningOut]
+
+
+def parse_options(raw: str | None) -> ImportPreviewOptions:
+    if raw is None or not raw.strip():
+        return ImportPreviewOptions()
+    try:
+        return ImportPreviewOptions.model_validate_json(raw)
+    except (ValidationError, ValueError) as error:
+        raise ImportPreviewError(
+            "options_invalid",
+            "Import options could not be read. Check the column mapping and corrections.",
+        ) from error
+
+
+def load_catalog(
+    db: Session,
+) -> tuple[list[CatalogDepartment], list[CatalogClassification], list[RegisterMatch]]:
+    """Read departments, classifications, and register keys. Does not write."""
+    departments = [
+        CatalogDepartment(row.id, row.code, row.name, row.active)
+        for row in db.scalars(select(Department).order_by(Department.display_order, Department.id))
+    ]
+    classifications = [
+        CatalogClassification(row.id, row.code, row.name, row.active)
+        for row in db.scalars(
+            select(DocumentClassification).order_by(
+                DocumentClassification.display_order, DocumentClassification.id
+            )
+        )
+    ]
+    matches = [
+        RegisterMatch(row.id, row.department_id, row.document_type, row.document_number_key)
+        for row in db.scalars(select(ControlledDocument))
+    ]
+    return departments, classifications, matches
+
+
+def preview_workbook(
+    content: bytes,
+    *,
+    departments: list[CatalogDepartment],
+    classifications: list[CatalogClassification],
+    register: list[RegisterMatch],
+    options: ImportPreviewOptions | None = None,
+) -> ImportPreviewOut:
+    sheet, headers, matrix = _open_sheet(content)
+    resolved = options or ImportPreviewOptions()
+    mapping = _resolve_mapping(headers, resolved.column_mapping)
+    columns = _column_index(headers, mapping)
+    notices = _formula_notices(headers, [row for _, row in matrix], columns)
+    parsed = _parse_rows(
+        matrix,
+        columns,
+        departments=departments,
+        classifications=classifications,
+        options=resolved,
+    )
+    rows = _dispositions(parsed, register)
+    return ImportPreviewOut(
+        sheet_name=_printable(sheet.title, 80) or "Sheet",
+        headers=[_printable(header, 120) for header in headers],
+        column_mapping=mapping,
+        notices=notices,
+        summary=_summary(rows),
+        departments=[
+            ImportCatalogChoice(id=row.id, code=row.code, name=row.name, active=row.active)
+            for row in departments
+        ],
+        classifications=[
+            ImportCatalogChoice(id=row.id, code=row.code, name=row.name, active=row.active)
+            for row in classifications
+        ],
+        rows=rows,
+        persisted=False,
+    )
+
+
+def render_exception_report(preview: ImportPreviewOut) -> bytes:
+    """Build an .xlsx of rows that need attention. Cell text is never a formula."""
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Exceptions"
+    worksheet.append(
+        [
+            "Excel Row",
+            "Disposition",
+            "Document Number",
+            "Title",
+            "Workbook Department",
+            "Proposed Department",
+            "Document Type",
+            "Revision",
+            "Owner",
+            "Effective Date",
+            "Frequency",
+            "Next Review Date",
+            "Warnings",
+        ]
+    )
+    attention = [row for row in preview.rows if _needs_attention(row)]
+    if not attention:
+        worksheet.append(["", "No records require attention."])
+    for row in attention:
+        worksheet.append(
+            [
+                row.excel_row,
+                _disposition_label(row.disposition),
+                _excel_text(row.document_number),
+                _excel_text(row.title),
+                _excel_text(row.workbook_department),
+                _excel_text(row.department_code),
+                _excel_text(row.document_type_label or row.document_type),
+                _excel_text(row.revision),
+                _excel_text(row.owner),
+                row.effective_date.isoformat() if row.effective_date else None,
+                _excel_text(row.frequency_label),
+                row.due_next.isoformat() if row.due_next else None,
+                _excel_text("; ".join(item.message for item in row.warnings)),
+            ]
+        )
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _open_sheet(
+    content: bytes,
+) -> tuple[Worksheet, list[str], list[tuple[int, list[object]]]]:
+    if len(content) > MAX_IMPORT_BYTES:
+        raise ImportPreviewError(
+            "file_too_large",
+            "Workbooks are limited to 5 MB.",
+            413,
+        )
+    if not content.startswith(_XLSX_MAGIC):
+        raise ImportPreviewError(
+            "malformed_workbook",
+            "The file could not be read as an Excel workbook.",
+        )
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            names = [name.lower() for name in archive.namelist()]
+    except zipfile.BadZipFile as error:
+        raise ImportPreviewError(
+            "malformed_workbook",
+            "The file could not be read as an Excel workbook.",
+        ) from error
+    if any("vba" in name for name in names):
+        raise ImportPreviewError(
+            "macro_workbook",
+            "Macro-enabled workbooks are not accepted. Save the file as .xlsx and upload it again.",
+        )
+    try:
+        workbook = load_workbook(
+            io.BytesIO(content), data_only=False, keep_vba=False, read_only=False
+        )
+    except Exception as error:
+        raise ImportPreviewError(
+            "malformed_workbook",
+            "The file could not be read as an Excel workbook.",
+        ) from error
+    sheet = _choose_sheet(workbook.worksheets)
+    merges = _merge_lookup(sheet)
+    width = min(sheet.max_column or 0, 50)
+    if width <= 0 or (sheet.max_row or 0) <= 0:
+        raise ImportPreviewError("empty_workbook", "The workbook has no document rows.")
+    matrix: list[list[object]] = []
+    last_row = min(sheet.max_row or 0, MAX_HEADER_SCAN_ROWS + MAX_PREVIEW_ROWS + 5)
+    for row_number in range(1, last_row + 1):
+        matrix.append(
+            [_cell(sheet, merges, row_number, column) for column in range(1, width + 1)]
+        )
+    header_index = _header_index(matrix)
+    headers = [_header_text(value) for value in matrix[header_index]]
+    data = [
+        (index + 1, row) for index, row in enumerate(matrix) if index > header_index
+    ]
+    if len(data) > MAX_PREVIEW_ROWS:
+        raise ImportPreviewError(
+            "workbook_too_large",
+            "The workbook has too many rows to preview.",
+        )
+    if not any(not _row_blank(row) for _, row in data):
+        raise ImportPreviewError("empty_workbook", "The workbook has no document rows.")
+    return sheet, headers, data
+
+
+def _choose_sheet(sheets: list[Worksheet]) -> Worksheet:
+    if not sheets:
+        raise ImportPreviewError("empty_workbook", "The workbook has no document rows.")
+    return sheets[0]
+
+
+def _merge_lookup(sheet: Worksheet) -> dict[tuple[int, int], object]:
+    lookup: dict[tuple[int, int], object] = {}
+    for merged in sheet.merged_cells.ranges:
+        top = sheet.cell(merged.min_row, merged.min_col).value
+        for row in range(merged.min_row, merged.max_row + 1):
+            for column in range(merged.min_col, merged.max_col + 1):
+                lookup[(row, column)] = top
+    return lookup
+
+
+def _cell(
+    sheet: Worksheet, merges: dict[tuple[int, int], object], row: int, column: int
+) -> object:
+    if (row, column) in merges:
+        return merges[(row, column)]
+    return sheet.cell(row, column).value
+
+
+def _header_index(matrix: list[list[object]]) -> int:
+    best_index = -1
+    best_score = 0
+    for index, row in enumerate(matrix[:MAX_HEADER_SCAN_ROWS]):
+        labels = {_normalize_header(value) for value in row if _header_text(value)}
+        score = 0
+        for aliases in HEADER_ALIASES.values():
+            if any(alias in labels for alias in aliases):
+                score += 1
+        if score > best_score:
+            best_score = score
+            best_index = index
+    if best_index < 0 or best_score < 3:
+        raise ImportPreviewError(
+            "unrecognized_workbook",
+            "The workbook does not contain a recognizable document-list header.",
+        )
+    return best_index
+
+
+def _resolve_mapping(
+    headers: list[str], requested: ImportColumnMapping | None
+) -> ImportColumnMapping:
+    if requested is None:
+        return _auto_mapping(headers)
+    known = {header for header in headers if header}
+    payload: dict[str, str | None] = {}
+    used: set[str] = set()
+    for field in CANONICAL_FIELDS:
+        header = getattr(requested, field)
+        if header is None or not str(header).strip():
+            payload[field] = None
+            continue
+        match = next((item for item in headers if item == header.strip()), None)
+        if match is None or match not in known:
+            raise ImportPreviewError(
+                "column_mapping_invalid",
+                "A mapped column is not in this workbook.",
+            )
+        if match in used:
+            raise ImportPreviewError(
+                "column_mapping_invalid",
+                "Each spreadsheet column can only be mapped once.",
+            )
+        used.add(match)
+        payload[field] = match
+    return ImportColumnMapping.model_validate(payload)
+
+
+def _auto_mapping(headers: list[str]) -> ImportColumnMapping:
+    normalized = [(header, _normalize_header(header)) for header in headers if header]
+    used: set[str] = set()
+    payload: dict[str, str | None] = {}
+    for field in CANONICAL_FIELDS:
+        chosen: str | None = None
+        for alias in HEADER_ALIASES[field]:
+            for header, label in normalized:
+                if header in used:
+                    continue
+                if label == alias:
+                    chosen = header
+                    break
+            if chosen:
+                break
+        if chosen:
+            used.add(chosen)
+        payload[field] = chosen
+    return ImportColumnMapping.model_validate(payload)
+
+
+def _column_index(headers: list[str], mapping: ImportColumnMapping) -> dict[str, int | None]:
+    positions = {header: index for index, header in enumerate(headers)}
+    return {
+        field: positions.get(getattr(mapping, field)) if getattr(mapping, field) else None
+        for field in CANONICAL_FIELDS
+    }
+
+
+def _formula_notices(
+    headers: list[str],
+    matrix: list[list[object]],
+    columns: dict[str, int | None],
+) -> list[ImportWarningOut]:
+    mapped = {index for index in columns.values() if index is not None}
+    notices: list[ImportWarningOut] = []
+    for index, header in enumerate(headers):
+        if not header or index in mapped:
+            continue
+        values = [row[index] for row in matrix if index < len(row) and row[index] not in (None, "")]
+        if values and all(_is_formula(value) for value in values):
+            notices.append(
+                ImportWarningOut(
+                    code="formula_column_ignored",
+                    message=(
+                        f"{header} contains spreadsheet formulas and was not evaluated."
+                    ),
+                )
+            )
+    return notices
+
+
+def _parse_rows(
+    matrix: list[tuple[int, list[object]]],
+    columns: dict[str, int | None],
+    *,
+    departments: list[CatalogDepartment],
+    classifications: list[CatalogClassification],
+    options: ImportPreviewOptions,
+) -> list[_Parsed]:
+    parsed: list[_Parsed] = []
+    carried_department: str | None = None
+    for excel_row, source in matrix:
+        if _row_blank(source):
+            carried_department = None
+            continue
+        workbook_department, carried_department = _department_text(
+            _mapped(source, columns, "department"), carried_department
+        )
+        warnings: list[ImportWarningOut] = []
+        number, number_key = _document_number(_mapped(source, columns, "document_number"), warnings)
+        title = _limited_text(
+            _mapped(source, columns, "title"), "title", "Document name", 500, warnings
+        )
+        revision = _limited_text(
+            _mapped(source, columns, "revision"), "revision", "Revision", 50, warnings
+        )
+        document_type, type_label = _document_type(
+            _mapped(source, columns, "document_type"), warnings
+        )
+        department, mapping_status = _map_department(
+            workbook_department, departments, options.department_overrides, warnings
+        )
+        classification = _map_classification(
+            _mapped(source, columns, "classification"),
+            classifications,
+            options.classification_overrides.get(str(excel_row)),
+            columns["classification"] is not None,
+            warnings,
+        )
+        owner = _limited_text(_mapped(source, columns, "owner"), "owner", "Owner", 200, warnings)
+        effective, effective_invalid = _parse_date(_mapped(source, columns, "effective_date"))
+        if effective_invalid == "formula":
+            warnings.append(
+                _warning("formula_ignored", "Effective date is a formula and was not evaluated.")
+            )
+        elif effective_invalid == "invalid":
+            warnings.append(_warning("invalid_effective_date", "Effective date could not be read."))
+        due_next, due_invalid = _parse_date(_mapped(source, columns, "next_review_date"))
+        if due_invalid == "formula":
+            warnings.append(
+                _warning("formula_ignored", "Next review date is a formula and was not evaluated.")
+            )
+        elif due_invalid == "invalid":
+            warnings.append(
+                _warning("invalid_next_review_date", "Next review date could not be read.")
+            )
+        interval, unit = _frequency(
+            _mapped(source, columns, "frequency"), effective, due_next, warnings
+        )
+        status = _status(_mapped(source, columns, "document_status"), warnings)
+        notes = _notes(_mapped(source, columns, "notes"), warnings)
+        _require_text(number, "missing_document_number", "Document number is missing.", warnings)
+        _require_text(title, "missing_title", "Document name is missing.", warnings)
+        _require_text(revision, "missing_revision", "Revision is missing.", warnings)
+        _require_text(owner, "missing_owner", "Owner is missing.", warnings)
+        if workbook_department is None:
+            warnings.append(_warning("missing_department", "Department is missing."))
+        type_value = _mapped(source, columns, "document_type")
+        unsupported = any(item.code == "unsupported_document_type" for item in warnings)
+        if document_type is None and not unsupported and not _text(type_value):
+            warnings.append(_warning("missing_document_type", "Document type is missing."))
+        parsed.append(
+            _Parsed(
+                excel_row=excel_row,
+                document_number=number,
+                number_key=number_key,
+                title=title,
+                revision=revision,
+                document_type=document_type,
+                document_type_label=type_label,
+                workbook_department=workbook_department,
+                department=department,
+                department_mapping=mapping_status,
+                classification=classification,
+                owner=owner,
+                effective_date=effective,
+                review_frequency_days=interval,
+                review_frequency_unit=unit,
+                due_next=due_next,
+                status=status,
+                notes=notes,
+                warnings=warnings,
+            )
+        )
+    if len(parsed) > MAX_PREVIEW_ROWS:
+        raise ImportPreviewError(
+            "workbook_too_large",
+            "The workbook has too many rows to preview.",
+        )
+    return parsed
+
+
+def _dispositions(
+    parsed: list[_Parsed], register: list[RegisterMatch]
+) -> list[ImportPreviewRowOut]:
+    workbook_keys: Counter[tuple[str, str, str]] = Counter()
+    for row in parsed:
+        key = _workbook_key(row)
+        if key is not None:
+            workbook_keys[key] += 1
+    register_index: dict[tuple[int, str, str], list[int]] = {}
+    for match in register:
+        register_index.setdefault(
+            (match.department_id, match.document_type, match.document_number_key), []
+        ).append(match.document_id)
+    output: list[ImportPreviewRowOut] = []
+    for row in parsed:
+        warnings = list(row.warnings)
+        duplicate = False
+        workbook_key = _workbook_key(row)
+        if workbook_key is not None and workbook_keys[workbook_key] > 1:
+            duplicate = True
+            warnings.append(
+                _warning(
+                    "duplicate_in_workbook",
+                    "This document number is repeated for the same department and type.",
+                )
+            )
+        matched_ids: list[int] = []
+        if (
+            row.department is not None
+            and row.document_type
+            and row.number_key
+        ):
+            matched_ids = register_index.get(
+                (row.department.id, row.document_type, row.number_key), []
+            )
+        if len(matched_ids) > 1:
+            warnings.append(
+                _warning(
+                    "multiple_register_matches",
+                    "More than one register document matches this department, type, and number.",
+                )
+            )
+        matches_register = bool(matched_ids)
+        codes = {item.code for item in warnings}
+        if codes & _BLOCKING:
+            disposition = "manual_review"
+        elif duplicate:
+            disposition = "duplicate_in_workbook"
+        elif matches_register:
+            disposition = "potential_update"
+        else:
+            disposition = "new_document"
+        department = row.department
+        classification = row.classification
+        frequency_label = None
+        if row.review_frequency_days and row.review_frequency_unit:
+            frequency_label = format_frequency_label(
+                row.review_frequency_days, row.review_frequency_unit
+            )
+        output.append(
+            ImportPreviewRowOut(
+                excel_row=row.excel_row,
+                disposition=disposition,  # type: ignore[arg-type]
+                document_number=row.document_number,
+                title=row.title,
+                revision=row.revision,
+                document_type=row.document_type,
+                document_type_label=row.document_type_label,
+                workbook_department=row.workbook_department,
+                department_id=department.id if department else None,
+                department_code=department.code if department else None,
+                department_name=department.name if department else None,
+                department_mapping=row.department_mapping,  # type: ignore[arg-type]
+                classification_id=classification.id if classification else None,
+                classification_code=classification.code if classification else None,
+                classification_name=classification.name if classification else None,
+                owner=row.owner,
+                effective_date=row.effective_date,
+                review_frequency_days=row.review_frequency_days,
+                review_frequency_unit=row.review_frequency_unit,
+                frequency_label=frequency_label,
+                due_next=row.due_next,
+                status=row.status,
+                notes=row.notes,
+                matched_document_id=matched_ids[0] if matched_ids else None,
+                matches_register=matches_register,
+                duplicate_in_workbook=duplicate,
+                warnings=warnings,
+            )
+        )
+    return output
+
+
+def _summary(rows: list[ImportPreviewRowOut]) -> ImportPreviewSummaryOut:
+    valid = sum(1 for row in rows if row.disposition == "new_document" and not row.warnings)
+    return ImportPreviewSummaryOut(
+        total_rows=len(rows),
+        valid_records=valid,
+        attention_records=len(rows) - valid,
+        potential_duplicates=sum(
+            1 for row in rows if row.duplicate_in_workbook or row.matches_register
+        ),
+        missing_required=sum(
+            1 for row in rows if any(item.code in _MISSING_REQUIRED for item in row.warnings)
+        ),
+        department_exceptions=sum(
+            1 for row in rows if any(item.code in _DEPARTMENT_EXCEPTION for item in row.warnings)
+        ),
+        frequency_exceptions=sum(
+            1 for row in rows if any(item.code in _FREQUENCY_EXCEPTION for item in row.warnings)
+        ),
+    )
+
+
+def _workbook_key(row: _Parsed) -> tuple[str, str, str] | None:
+    if not row.number_key or not row.document_type:
+        return None
+    label = (row.workbook_department or "").casefold()
+    return (label, row.document_type, row.number_key)
+
+
+def _department_text(value: object, carried: str | None) -> tuple[str | None, str | None]:
+    text = _text(value)
+    if text:
+        return text, text
+    if carried:
+        return carried, carried
+    return None, None
+
+
+def _map_department(
+    label: str | None,
+    departments: list[CatalogDepartment],
+    overrides: dict[str, str],
+    warnings: list[ImportWarningOut],
+) -> tuple[CatalogDepartment | None, str]:
+    if label is None:
+        return None, "unmapped"
+    override_code = _override_code(label, overrides)
+    if override_code is not None:
+        match = _department_by_code(departments, override_code)
+        if match is None:
+            raise ImportPreviewError(
+                "department_override_invalid",
+                "Choose a configured department for each correction.",
+            )
+        if not match.active:
+            warnings.append(_warning("department_inactive", "The selected department is inactive."))
+        return match, "override"
+    exact = _exact_department(label, departments)
+    if exact == "ambiguous":
+        warnings.append(
+            _warning(
+                "department_ambiguous",
+                "More than one department matches this label. Select the department.",
+            )
+        )
+        return None, "unmapped"
+    if isinstance(exact, CatalogDepartment):
+        if not exact.active:
+            warnings.append(_warning("department_inactive", "The proposed department is inactive."))
+        return exact, "mapped"
+    alias = WORKBOOK_DEPARTMENT_ALIASES.get(label.casefold())
+    if alias:
+        match = _department_by_code(departments, alias)
+        if match is not None:
+            if not match.active:
+                warnings.append(
+                    _warning("department_inactive", "The proposed department is inactive.")
+                )
+            return match, "mapped"
+    warnings.append(
+        _warning(
+            "unmapped_department",
+            "This department label is not an unambiguous match. Select a department.",
+        )
+    )
+    return None, "unmapped"
+
+
+def _override_code(label: str, overrides: dict[str, str]) -> str | None:
+    folded = label.casefold()
+    for key, code in overrides.items():
+        if key.strip().casefold() == folded and code.strip():
+            return code.strip().upper()
+    return None
+
+
+def _exact_department(
+    label: str, departments: list[CatalogDepartment]
+) -> CatalogDepartment | str | None:
+    folded = label.casefold()
+    by_code = [row for row in departments if row.code.casefold() == folded]
+    if len(by_code) == 1:
+        return by_code[0]
+    by_name = [row for row in departments if row.name.casefold() == folded]
+    if len(by_name) == 1:
+        return by_name[0]
+    if len(by_name) > 1:
+        return "ambiguous"
+    return None
+
+
+def _department_by_code(
+    departments: list[CatalogDepartment], code: str
+) -> CatalogDepartment | None:
+    folded = code.casefold()
+    return next((row for row in departments if row.code.casefold() == folded), None)
+
+
+def _map_classification(
+    value: object,
+    classifications: list[CatalogClassification],
+    override_id: int | None,
+    column_mapped: bool,
+    warnings: list[ImportWarningOut],
+) -> CatalogClassification | None:
+    if override_id is not None:
+        match = next((row for row in classifications if row.id == override_id), None)
+        if match is None:
+            raise ImportPreviewError(
+                "classification_override_invalid",
+                "Choose a configured classification for each correction.",
+            )
+        if not match.active:
+            warnings.append(
+                _warning("classification_inactive", "The selected classification is inactive.")
+            )
+        return match
+    text = _text(value)
+    if not column_mapped or text is None:
+        return None
+    if _is_formula(value):
+        warnings.append(
+            _warning("formula_ignored", "Classification is a formula and was not evaluated.")
+        )
+        return None
+    folded = text.casefold()
+    by_code = [row for row in classifications if row.code.casefold() == folded]
+    if len(by_code) == 1:
+        return by_code[0]
+    by_name = [row for row in classifications if row.name.casefold() == folded]
+    if len(by_name) == 1:
+        return by_name[0]
+    if len(by_name) > 1:
+        warnings.append(
+            _warning(
+                "classification_ambiguous",
+                "More than one classification matches this label. Select the classification.",
+            )
+        )
+        return None
+    warnings.append(
+        _warning(
+            "classification_unmapped",
+            "This classification is not in the catalog. Select a classification.",
+        )
+    )
+    return None
+
+
+def _document_number(
+    value: object, warnings: list[ImportWarningOut]
+) -> tuple[str | None, str | None]:
+    if _is_formula(value):
+        warnings.append(
+            _warning("formula_ignored", "Document number is a formula and was not evaluated.")
+        )
+        return None, None
+    text = _text(value)
+    if text is None or text.casefold() in _PLACEHOLDER_NUMBERS:
+        return None, None
+    try:
+        number = normalize_document_number(text)
+    except DocumentRuleError:
+        warnings.append(_warning("value_too_long", "Document number is too long."))
+        return None, None
+    return number, normalize_document_number_key(number)
+
+
+def _document_type(
+    value: object, warnings: list[ImportWarningOut]
+) -> tuple[str | None, str | None]:
+    if _is_formula(value):
+        warnings.append(
+            _warning("formula_ignored", "Document type is a formula and was not evaluated.")
+        )
+        return None, None
+    text = _text(value)
+    if text is None:
+        return None, None
+    folded = text.casefold()
+    for code, label in DOCUMENT_TYPES.items():
+        if folded in {code.casefold(), label.casefold()}:
+            return code, label
+    warnings.append(
+        _warning(
+            "unsupported_document_type",
+            f"Document type '{text}' is not a configured type.",
+        )
+    )
+    return None, text
+
+
+def _frequency(
+    value: object,
+    effective: dt.date | None,
+    due_next: dt.date | None,
+    warnings: list[ImportWarningOut],
+) -> tuple[int | None, str | None]:
+    if _is_formula(value):
+        warnings.append(
+            _warning("formula_ignored", "Frequency is a formula and was not evaluated.")
+        )
+        return None, None
+    text = _text(value)
+    if text is None:
+        warnings.append(_warning("missing_frequency", "Review frequency is missing."))
+        return None, None
+    key = re.sub(r"\s+", " ", text.casefold())
+    interval: int | None = None
+    unit: str | None = None
+    if key in _ANNUAL:
+        interval, unit = 1, "years"
+    elif key in _FREQUENCY_CONFIRMATION:
+        warnings.append(
+            _warning(
+                "frequency_confirmation_required",
+                "Biannual can mean twice a year or every two years. Confirm the frequency.",
+            )
+        )
+        return None, None
+    else:
+        match = re.fullmatch(r"(?:every\s+)?(\d+)\s+(years?|months?|days?)", key)
+        if match:
+            interval = int(match.group(1))
+            word = match.group(2)
+            if word.startswith("year"):
+                unit = "years"
+            elif word.startswith("month"):
+                unit = "months"
+            else:
+                unit = "days"
+            if interval < 1:
+                interval, unit = None, None
+        if interval is None or unit is None:
+            warnings.append(
+                _warning(
+                    "unrecognized_frequency",
+                    "Review frequency was not recognized. Confirm the interval.",
+                )
+            )
+            return None, None
+    if effective is not None and due_next is not None:
+        expected = advance_by_frequency(effective, interval, unit)
+        if expected != due_next:
+            warnings.append(
+                _warning(
+                    "schedule_inconsistent",
+                    "Next review date does not match the effective date plus the review frequency. "
+                    "The workbook date is preserved.",
+                )
+            )
+    return interval, unit
+
+
+def _status(value: object, warnings: list[ImportWarningOut]) -> str | None:
+    if _is_formula(value):
+        warnings.append(
+            _warning("formula_ignored", "Document status is a formula and was not evaluated.")
+        )
+        return None
+    text = _text(value)
+    if text is None:
+        warnings.append(_warning("missing_status", "Document status is missing."))
+        return None
+    code = _STATUS_ALIASES.get(text.casefold())
+    if code is None or code not in DOCUMENT_STATUSES:
+        warnings.append(_warning("unsupported_status", "Document status was not recognized."))
+        return None
+    return code
+
+
+def _parse_date(value: object) -> tuple[dt.date | None, str | None]:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None, None
+    if _is_formula(value):
+        return None, "formula"
+    if isinstance(value, dt.datetime):
+        return value.date(), None
+    if isinstance(value, dt.date):
+        return value, None
+    if isinstance(value, str):
+        text = value.strip()
+        for fmt in _DATE_FORMATS:
+            try:
+                return dt.datetime.strptime(text, fmt).date(), None
+            except ValueError:
+                continue
+    return None, "invalid"
+
+
+def _notes(value: object, warnings: list[ImportWarningOut]) -> str | None:
+    if _is_formula(value):
+        warnings.append(
+            _warning("formula_ignored", "Notes contain a formula and were not evaluated.")
+        )
+        return None
+    text = _text(value)
+    if text is None:
+        return None
+    if len(text) > MAX_NOTES_LENGTH:
+        warnings.append(_warning("value_too_long", "Notes were shortened for preview."))
+        return text[:MAX_NOTES_LENGTH]
+    return text
+
+
+def _limited_text(
+    value: object,
+    field: str,
+    label: str,
+    limit: int,
+    warnings: list[ImportWarningOut],
+) -> str | None:
+    if _is_formula(value):
+        warnings.append(_warning("formula_ignored", f"{label} is a formula and was not evaluated."))
+        return None
+    text = _text(value)
+    if text is None:
+        return None
+    if len(text) > limit:
+        warnings.append(_warning("value_too_long", f"{label} is too long."))
+        return None
+    return text if field != "unused" else text
+
+
+def _require_text(
+    value: str | None, code: str, message: str, warnings: list[ImportWarningOut]
+) -> None:
+    if value is None and not any(item.code == code for item in warnings):
+        warnings.append(_warning(code, message))
+
+
+def _mapped(row: list[object], columns: dict[str, int | None], field: str) -> object:
+    index = columns.get(field)
+    if index is None or index >= len(row):
+        return None
+    return row[index]
+
+
+def _row_blank(row: list[object]) -> bool:
+    return all(_text(value) is None and not _is_formula(value) for value in row)
+
+
+def _text(value: object) -> str | None:
+    if value is None or _is_formula(value):
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    text = str(value).strip()
+    text = re.sub(r"\s+", " ", text)
+    return text or None
+
+
+def _header_text(value: object) -> str:
+    text = _text(value)
+    return text or ""
+
+
+def _normalize_header(value: object) -> str:
+    return _header_text(value).casefold()
+
+
+def _is_formula(value: object) -> bool:
+    return isinstance(value, str) and value.lstrip().startswith("=")
+
+
+def _warning(code: str, message: str) -> ImportWarningOut:
+    return ImportWarningOut(code=code, message=message)
+
+
+def _printable(value: str, limit: int) -> str:
+    cleaned = "".join(char for char in value if char.isprintable())
+    return cleaned.strip()[:limit]
+
+
+def _excel_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = _printable(value, 2_000)
+    if text[:1] in {"=", "+", "-", "@"}:
+        return f"'{text}"
+    return text
+
+
+def _needs_attention(row: ImportPreviewRowOut) -> bool:
+    return row.disposition != "new_document" or bool(row.warnings)
+
+
+def _disposition_label(disposition: str) -> str:
+    return {
+        "new_document": "New document",
+        "potential_update": "Potential update",
+        "duplicate_in_workbook": "Duplicate within workbook",
+        "manual_review": "Requires manual review",
+    }.get(disposition, disposition)

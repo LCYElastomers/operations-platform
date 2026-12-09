@@ -1,4 +1,4 @@
-import { ApiError, apiGet, apiSend, APP_HEADER } from "@/lib/api-client";
+import { ApiError, apiDownload, apiGet, apiSend, APP_HEADER } from "@/lib/api-client";
 
 export type Department = {
   id: number;
@@ -686,4 +686,126 @@ export function restoreControlledDocument(
     `/api/v1/documents/controlled-documents/${id}/restore`,
     body,
   );
+}
+
+export type ImportDisposition =
+  | "new_document"
+  | "potential_update"
+  | "duplicate_in_workbook"
+  | "manual_review";
+
+export type ImportColumnMapping = {
+  department: string | null;
+  documentNumber: string | null;
+  revision: string | null;
+  documentType: string | null;
+  title: string | null;
+  owner: string | null;
+  effectiveDate: string | null;
+  frequency: string | null;
+  nextReviewDate: string | null;
+  documentStatus: string | null;
+  notes: string | null;
+  classification: string | null;
+};
+
+export type ImportWarning = { code: string; message: string };
+
+export type ImportCatalogChoice = {
+  id: number;
+  code: string;
+  name: string;
+  active: boolean;
+};
+
+export type ImportPreviewRow = {
+  excelRow: number;
+  disposition: ImportDisposition;
+  documentNumber: string | null;
+  title: string | null;
+  revision: string | null;
+  documentType: string | null;
+  documentTypeLabel: string | null;
+  workbookDepartment: string | null;
+  departmentId: number | null;
+  departmentCode: string | null;
+  departmentName: string | null;
+  departmentMapping: "mapped" | "override" | "unmapped";
+  classificationId: number | null;
+  classificationCode: string | null;
+  classificationName: string | null;
+  owner: string | null;
+  effectiveDate: string | null;
+  reviewFrequencyDays: number | null;
+  reviewFrequencyUnit: string | null;
+  frequencyLabel: string | null;
+  dueNext: string | null;
+  status: string | null;
+  notes: string | null;
+  matchedDocumentId: number | null;
+  matchesRegister: boolean;
+  duplicateInWorkbook: boolean;
+  warnings: ImportWarning[];
+};
+
+export type ImportPreview = {
+  sheetName: string;
+  headers: string[];
+  columnMapping: ImportColumnMapping;
+  notices: ImportWarning[];
+  summary: {
+    totalRows: number;
+    validRecords: number;
+    attentionRecords: number;
+    potentialDuplicates: number;
+    missingRequired: number;
+    departmentExceptions: number;
+    frequencyExceptions: number;
+  };
+  departments: ImportCatalogChoice[];
+  classifications: ImportCatalogChoice[];
+  rows: ImportPreviewRow[];
+  persisted: boolean;
+};
+
+export type ImportUploadInput = {
+  fileName: string;
+  fileBase64: string;
+  columnMapping?: ImportColumnMapping;
+  departmentOverrides?: Record<string, string>;
+  classificationOverrides?: Record<string, number>;
+};
+
+export function previewDocumentImport(body: ImportUploadInput): Promise<ImportPreview> {
+  return apiSend<ImportPreview>("POST", "/api/v1/documents/imports/preview", body);
+}
+
+export async function downloadImportExceptions(body: ImportUploadInput): Promise<void> {
+  const { blob, filename } = await apiDownload(
+    "/api/v1/documents/imports/preview/exceptions",
+    body,
+  );
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename ?? "document-import-exceptions.xlsx";
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const value = typeof reader.result === "string" ? reader.result : "";
+      const encoded = value.split(",")[1];
+      if (!encoded) {
+        reject(new Error("The file could not be read."));
+        return;
+      }
+      resolve(encoded);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("The file could not be read."));
+    reader.readAsDataURL(file);
+  });
 }
