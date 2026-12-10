@@ -10,6 +10,7 @@ DOCCTRL-060: review PDF packets and management reports.
 import base64
 import datetime as dt
 import logging
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from typing import Annotated, Any
@@ -25,6 +26,7 @@ from app.documents import (
     classification_service,
     dashboard_service,
     import_preview,
+    import_service,
     register_service,
     review_export,
     review_service,
@@ -61,7 +63,12 @@ from app.documents.schemas import (
     DocumentStatusFilter,
     DocumentTypeListOut,
     EligibleReviewerListOut,
+    ImportApprovalCreateIn,
+    ImportApprovalOut,
+    ImportExecuteIn,
     ImportPreviewOut,
+    ImportRunDetailOut,
+    ImportRunListOut,
     ImportUploadIn,
     ReviewComplianceFilter,
     ReviewTrackerOut,
@@ -790,6 +797,97 @@ def download_import_review_export(_importer: Importer, db: Db, body: ImportUploa
             "Content-Disposition": 'attachment; filename="document-import-review-decisions.xlsx"'
         },
     )
+
+
+@router.post("/imports/approvals", response_model=ImportApprovalOut)
+def create_document_import_approval(
+    importer: Importer, db: Db, body: ImportApprovalCreateIn
+) -> ImportApprovalOut:
+    """Bind an approval to the exact workbook hash and resolution decisions."""
+    try:
+        content, options = _decode_upload(body)
+        result = import_service.create_approval(
+            db,
+            body,
+            content=content,
+            options=options,
+            actor=_actor(importer),
+        )
+        return _commit(db, result)
+    except import_preview.ImportPreviewError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except import_service.ImportServiceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.post("/imports/approvals/{approval_id}/execute", response_model=ImportRunDetailOut)
+def execute_document_import(
+    importer: Importer, db: Db, approval_id: uuid.UUID, body: ImportExecuteIn
+) -> ImportRunDetailOut:
+    """Revalidate the approved workbook and import approved rows transactionally."""
+    if not body.confirm:
+        raise _error(
+            status.HTTP_400_BAD_REQUEST,
+            "confirmation_required",
+            "Confirm that approved documents should be created or updated.",
+        )
+    try:
+        content, options = _decode_upload(body)
+        result = import_service.execute_import(
+            db,
+            approval_id,
+            body,
+            content=content,
+            options=options,
+            actor=_actor(importer),
+        )
+        return _commit(db, result)
+    except import_preview.ImportPreviewError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except import_service.ImportServiceError as error:
+        # Failed-run history may already be staged after the document savepoint rolled back.
+        if error.error == "import_failed":
+            try:
+                db.commit()
+            except SQLAlchemyError:
+                logger.exception("document import failed-run history commit failed")
+                db.rollback()
+        else:
+            db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        logger.exception("document import execute failed")
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.get("/imports/runs", response_model=ImportRunListOut)
+def list_document_import_runs(_importer: Importer, db: Db) -> ImportRunListOut:
+    """Import history for Document Control administration."""
+    try:
+        return import_service.list_import_runs(db)
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.get("/imports/runs/{run_id}", response_model=ImportRunDetailOut)
+def get_document_import_run(_importer: Importer, db: Db, run_id: uuid.UUID) -> ImportRunDetailOut:
+    """Inspect one import run and its per-row outcomes."""
+    try:
+        return import_service.get_import_run(db, run_id)
+    except import_service.ImportServiceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
 
 
 @router.post("/reviews/{review_id}/reassign", response_model=DocumentReviewOut)

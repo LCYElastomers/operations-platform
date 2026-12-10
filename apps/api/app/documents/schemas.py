@@ -1,7 +1,8 @@
 """Document Control API schemas."""
 
 import datetime as dt
-from typing import Literal
+import uuid
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -553,3 +554,77 @@ class ImportPreviewOut(CamelModel):
     classifications: list[ImportCatalogChoice]
     rows: list[ImportPreviewRowOut]
     persisted: bool = False
+
+
+class ImportApprovalSummaryOut(CamelModel):
+    total_rows: int
+    new_documents: int
+    existing_documents: int
+    potential_updates: int
+    excluded_records: int
+    duplicate_records: int
+    import_ready_records: int
+    approved_creates: int
+    approved_updates: int
+    requires_attention: int
+
+
+class ImportApprovalCreateIn(ImportUploadIn):
+    """Create a short-lived approval bound to this workbook and resolutions."""
+
+    approved_excel_rows: list[int] = Field(min_length=1)
+
+
+class ImportApprovalOut(CamelModel):
+    approval_id: uuid.UUID
+    status: Literal["pending", "used", "expired", "invalidated"]
+    source_file_name: str
+    source_sha256: str
+    source_worksheet: str
+    expires_at: dt.datetime
+    approved_excel_rows: list[int]
+    summary: ImportApprovalSummaryOut
+
+
+class ImportExecuteIn(ImportUploadIn):
+    """Re-upload the approved workbook to execute the import."""
+
+    confirm: bool = False
+
+
+class ImportRunOut(CamelModel):
+    run_id: uuid.UUID
+    approval_id: uuid.UUID | None = None
+    source_file_name: str
+    source_worksheet: str
+    initiated_by: str
+    started_at: dt.datetime
+    finished_at: dt.datetime
+    status: Literal["applied", "failed", "nothing_to_apply"]
+    analyzed_count: int
+    created_count: int
+    updated_count: int
+    skipped_count: int
+    rejected_count: int
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ImportRunRowOut(CamelModel):
+    excel_row: int
+    disposition: str
+    outcome: Literal["created", "updated", "skipped", "rejected", "excluded"]
+    document_id: int | None = None
+    document_number: str | None = None
+    title: str | None = None
+    matched_document_id: int | None = None
+    original_source_document_number: str | None = None
+    message: str | None = None
+    lineage: dict[str, Any] = Field(default_factory=dict)
+
+
+class ImportRunDetailOut(ImportRunOut):
+    rows: list[ImportRunRowOut] = Field(default_factory=list)
+
+
+class ImportRunListOut(CamelModel):
+    items: list[ImportRunOut] = Field(default_factory=list)

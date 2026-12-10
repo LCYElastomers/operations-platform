@@ -3,9 +3,12 @@
 DOCCTRL-010 created the department catalog. DOCCTRL-020 adds optional
 description for administration. DOCCTRL-030 adds the controlled-document
 register. DOCCTRL-040 adds review cycles and required-change actions.
+DOCCTRL-065C adds workbook import approvals, runs, and row lineage.
 """
 
 import datetime as dt
+import uuid
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -19,9 +22,11 @@ from sqlalchemy import (
     Integer,
     Text,
     UniqueConstraint,
+    Uuid,
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -422,3 +427,140 @@ class DocumentReviewAction(Base):
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
 
     review: Mapped[DocumentReview] = relationship(back_populates="actions")
+
+
+IMPORT_APPROVAL_STATUSES = ("pending", "used", "expired", "invalidated")
+IMPORT_RUN_STATUSES = ("applied", "failed", "nothing_to_apply")
+IMPORT_ROW_OUTCOMES = ("created", "updated", "skipped", "rejected", "excluded")
+
+
+class DocumentImportApproval(Base):
+    """Short-lived approval binding a workbook hash to import decisions.
+
+    Workbook bytes are never stored. Execute must re-upload the same file and
+    options; the server revalidates fingerprint before writing documents.
+    """
+
+    __tablename__ = "document_import_approvals"
+    __table_args__ = (
+        CheckConstraint(_in("status", IMPORT_APPROVAL_STATUSES), name="status"),
+        CheckConstraint("source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256"),
+        CheckConstraint(
+            "fingerprint_sha256 ~ '^[0-9a-f]{64}$'",
+            name="fingerprint_sha256",
+        ),
+        CheckConstraint("btrim(source_file_name) <> ''", name="source_file_name"),
+        CheckConstraint("btrim(source_worksheet) <> ''", name="source_worksheet"),
+        CheckConstraint("btrim(created_by) <> ''", name="created_by"),
+        CheckConstraint("expires_at > created_at", name="expires_at"),
+        CheckConstraint("(status = 'used') = (used_at IS NOT NULL)", name="used"),
+        Index("ix_document_import_approvals_status", "status"),
+        Index("ix_document_import_approvals_created_at", "created_at"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    source_file_name: Mapped[str] = mapped_column(Text, nullable=False)
+    source_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    source_worksheet: Mapped[str] = mapped_column(Text, nullable=False)
+    options_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    fingerprint_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    approved_excel_rows: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    summary_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    import_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+
+
+class DocumentImportRun(Base):
+    """Durable history of one approved workbook import execution."""
+
+    __tablename__ = "document_import_runs"
+    __table_args__ = (
+        UniqueConstraint("run_id", name="uq_document_import_runs_run_id"),
+        CheckConstraint(_in("status", IMPORT_RUN_STATUSES), name="status"),
+        CheckConstraint("source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256"),
+        CheckConstraint("btrim(source_file_name) <> ''", name="source_file_name"),
+        CheckConstraint("btrim(source_worksheet) <> ''", name="source_worksheet"),
+        CheckConstraint("btrim(initiated_by) <> ''", name="initiated_by"),
+        CheckConstraint("finished_at IS NOT NULL", name="finished_at"),
+        CheckConstraint(
+            "analyzed_count >= 0 AND created_count >= 0 AND updated_count >= 0 "
+            "AND skipped_count >= 0 AND rejected_count >= 0",
+            name="counts",
+        ),
+        CheckConstraint(
+            "change_set_id IS NULL OR status IN ('applied', 'nothing_to_apply')",
+            name="change_set",
+        ),
+        Index("ix_document_import_runs_started_at", "started_at"),
+        Index("ix_document_import_runs_status", "status"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_import_approvals.id")
+    )
+    source_file_name: Mapped[str] = mapped_column(Text, nullable=False)
+    source_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    source_worksheet: Mapped[str] = mapped_column(Text, nullable=False)
+    initiated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    started_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    analyzed_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    skipped_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    rejected_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    messages: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    change_set_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    rows: Mapped[list["DocumentImportRunRow"]] = relationship(back_populates="run")
+
+
+class DocumentImportRunRow(Base):
+    """Per-workbook-row outcome and lineage for an import run."""
+
+    __tablename__ = "document_import_run_rows"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "excel_row",
+            name="uq_document_import_run_rows_run_excel_row",
+        ),
+        CheckConstraint(_in("outcome", IMPORT_ROW_OUTCOMES), name="outcome"),
+        CheckConstraint("excel_row >= 1", name="excel_row"),
+        Index("ix_document_import_run_rows_run_id", "run_id"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_import_runs.run_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    excel_row: Mapped[int] = mapped_column(Integer, nullable=False)
+    disposition: Mapped[str] = mapped_column(Text, nullable=False)
+    outcome: Mapped[str] = mapped_column(Text, nullable=False)
+    document_id: Mapped[int | None] = mapped_column(BigInteger)
+    document_number: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    matched_document_id: Mapped[int | None] = mapped_column(BigInteger)
+    original_source_document_number: Mapped[str | None] = mapped_column(Text)
+    message: Mapped[str | None] = mapped_column(Text)
+    lineage_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+
+    run: Mapped[DocumentImportRun] = relationship(back_populates="rows")

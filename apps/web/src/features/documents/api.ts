@@ -815,8 +815,101 @@ export type ImportUploadInput = {
   rowResolutions?: Record<string, ImportRowResolution>;
 };
 
+export type ImportApprovalSummary = {
+  totalRows: number;
+  newDocuments: number;
+  existingDocuments: number;
+  potentialUpdates: number;
+  excludedRecords: number;
+  duplicateRecords: number;
+  importReadyRecords: number;
+  approvedCreates: number;
+  approvedUpdates: number;
+  requiresAttention: number;
+};
+
+export type ImportApproval = {
+  approvalId: string;
+  status: "pending" | "used" | "expired" | "invalidated";
+  sourceFileName: string;
+  sourceSha256: string;
+  sourceWorksheet: string;
+  expiresAt: string;
+  approvedExcelRows: number[];
+  summary: ImportApprovalSummary;
+};
+
+export type ImportApprovalInput = ImportUploadInput & {
+  approvedExcelRows: number[];
+};
+
+export type ImportExecuteInput = ImportUploadInput & {
+  confirm: boolean;
+};
+
+export type ImportRun = {
+  runId: string;
+  approvalId: string | null;
+  sourceFileName: string;
+  sourceWorksheet: string;
+  initiatedBy: string;
+  startedAt: string;
+  finishedAt: string;
+  status: "applied" | "failed" | "nothing_to_apply";
+  analyzedCount: number;
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  rejectedCount: number;
+  messages: { error?: string; message?: string }[];
+};
+
+export type ImportRunRow = {
+  excelRow: number;
+  disposition: string;
+  outcome: "created" | "updated" | "skipped" | "rejected" | "excluded";
+  documentId: number | null;
+  documentNumber: string | null;
+  title: string | null;
+  matchedDocumentId: number | null;
+  originalSourceDocumentNumber: string | null;
+  message: string | null;
+  lineage: Record<string, unknown>;
+};
+
+export type ImportRunDetail = ImportRun & {
+  rows: ImportRunRow[];
+};
+
+export type ImportRunList = {
+  items: ImportRun[];
+};
+
 export function previewDocumentImport(body: ImportUploadInput): Promise<ImportPreview> {
   return apiSend<ImportPreview>("POST", "/api/v1/documents/imports/preview", body);
+}
+
+export function createDocumentImportApproval(body: ImportApprovalInput): Promise<ImportApproval> {
+  return apiSend<ImportApproval>("POST", "/api/v1/documents/imports/approvals", body);
+}
+
+export function executeDocumentImport(
+  approvalId: string,
+  body: ImportExecuteInput,
+): Promise<ImportRunDetail> {
+  return apiSend<ImportRunDetail>(
+    "POST",
+    `/api/v1/documents/imports/approvals/${approvalId}/execute`,
+    body,
+  );
+}
+
+export function listDocumentImportRuns(): Promise<ImportRunList> {
+  return apiGet<ImportRunList>("/api/v1/documents/imports/runs");
+}
+
+export function getDocumentImportRun(runId: string): Promise<ImportRunDetail> {
+  return apiGet<ImportRunDetail>(`/api/v1/documents/imports/runs/${runId}`);
 }
 
 export async function downloadImportExceptions(body: ImportUploadInput): Promise<void> {

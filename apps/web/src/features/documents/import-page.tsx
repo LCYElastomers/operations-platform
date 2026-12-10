@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -14,16 +14,24 @@ import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 import {
+  createDocumentImportApproval,
   downloadImportExceptions,
   downloadImportReviewExport,
+  executeDocumentImport,
   fileToBase64,
+  getDocumentImportRun,
+  listDocumentImportRuns,
   previewDocumentImport,
+  type ImportApproval,
   type ImportColumnMapping,
   type ImportPreview,
   type ImportPreviewRow,
   type ImportRowResolution,
+  type ImportRunDetail,
   type ImportUploadInput,
 } from "./api";
+
+type WorkflowStage = "preview" | "approval" | "results";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -141,6 +149,7 @@ export function DocumentsImportPage({
   title: string;
   description?: string;
 }) {
+  const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [mapping, setMapping] = useState<ImportColumnMapping | null>(null);
@@ -149,6 +158,22 @@ export function DocumentsImportPage({
   const [filter, setFilter] = useState<AttentionFilter>("attention");
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [stage, setStage] = useState<WorkflowStage>("preview");
+  const [approvedRows, setApprovedRows] = useState<number[]>([]);
+  const [approval, setApproval] = useState<ImportApproval | null>(null);
+  const [importResult, setImportResult] = useState<ImportRunDetail | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+
+  const historyQuery = useQuery({
+    queryKey: ["documents", "import-runs"],
+    queryFn: listDocumentImportRuns,
+  });
+
+  const runDetailQuery = useQuery({
+    queryKey: ["documents", "import-runs", selectedRunId],
+    queryFn: () => getDocumentImportRun(selectedRunId!),
+    enabled: Boolean(selectedRunId),
+  });
 
   const applyPreview = (result: ImportPreview, resetResolutions = false) => {
     setPreview(result);
@@ -163,7 +188,26 @@ export function DocumentsImportPage({
     if (resetResolutions) {
       setRowResolutions({});
       setSelectedRow(null);
+      setApprovedRows(
+        result.rows
+          .filter((row) => row.importReady && row.disposition === "new_document")
+          .map((row) => row.excelRow),
+      );
+    } else {
+      const ready = new Set(
+        result.rows.filter((row) => row.importReady).map((row) => row.excelRow),
+      );
+      setApprovedRows((current) => {
+        const retained = current.filter((row) => ready.has(row));
+        const creates = result.rows
+          .filter((row) => row.importReady && row.disposition === "new_document")
+          .map((row) => row.excelRow);
+        return [...new Set([...retained, ...creates])].sort((a, b) => a - b);
+      });
     }
+    setStage("preview");
+    setApproval(null);
+    setImportResult(null);
   };
 
   const previewMutation = useMutation({
@@ -182,6 +226,33 @@ export function DocumentsImportPage({
 
   const reviewExportMutation = useMutation({
     mutationFn: downloadImportReviewExport,
+    onError: (error) => setFormError(describeError(error)),
+  });
+
+  const approveMutation = useMutation({
+    mutationFn: createDocumentImportApproval,
+    onSuccess: (result) => {
+      setFormError(null);
+      setApproval(result);
+      setStage("approval");
+    },
+    onError: (error) => setFormError(describeError(error)),
+  });
+
+  const executeMutation = useMutation({
+    mutationFn: ({
+      approvalId,
+      body,
+    }: {
+      approvalId: string;
+      body: ImportUploadInput & { confirm: boolean };
+    }) => executeDocumentImport(approvalId, body),
+    onSuccess: (result) => {
+      setFormError(null);
+      setImportResult(result);
+      setStage("results");
+      void queryClient.invalidateQueries({ queryKey: ["documents", "import-runs"] });
+    },
     onError: (error) => setFormError(describeError(error)),
   });
 
@@ -238,6 +309,50 @@ export function DocumentsImportPage({
     }
   }
 
+  async function runApprovePlan() {
+    try {
+      setFormError(null);
+      if (!approvedRows.length) {
+        setFormError("Select at least one import-ready row to approve.");
+        return;
+      }
+      const body = await buildUpload();
+      approveMutation.mutate({ ...body, approvedExcelRows: approvedRows });
+    } catch (error) {
+      setFormError(describeError(error));
+    }
+  }
+
+  async function runExecuteImport() {
+    try {
+      setFormError(null);
+      if (!approval) {
+        setFormError("Approve the import plan before importing.");
+        return;
+      }
+      const confirmed = window.confirm(
+        "Import approved documents? This will create or update records in the selected development database. Existing review history will not be overwritten.",
+      );
+      if (!confirmed) return;
+      const body = await buildUpload();
+      executeMutation.mutate({
+        approvalId: approval.approvalId,
+        body: { ...body, confirm: true },
+      });
+    } catch (error) {
+      setFormError(describeError(error));
+    }
+  }
+
+  function toggleApprovedRow(excelRow: number, checked: boolean) {
+    setApprovedRows((current) => {
+      if (checked) return [...new Set([...current, excelRow])].sort((a, b) => a - b);
+      return current.filter((row) => row !== excelRow);
+    });
+    setApproval(null);
+    setStage("preview");
+  }
+
   function updateResolution(excelRow: number, patch: Partial<ImportRowResolution>) {
     const key = String(excelRow);
     setRowResolutions((current) => {
@@ -269,6 +384,58 @@ export function DocumentsImportPage({
   const selectedResolution = selected
     ? (rowResolutions[String(selected.excelRow)] ?? emptyResolution())
     : emptyResolution();
+
+  const approvalCounts = useMemo(() => {
+    if (!preview) {
+      return {
+        newDocuments: 0,
+        existingDocuments: 0,
+        potentialUpdates: 0,
+        excludedRecords: 0,
+        duplicateRecords: 0,
+        approvedCreates: 0,
+        approvedUpdates: 0,
+      };
+    }
+    const approved = new Set(approvedRows);
+    let newDocuments = 0;
+    let existingDocuments = 0;
+    let potentialUpdates = 0;
+    let excludedRecords = 0;
+    let duplicateRecords = 0;
+    let approvedCreates = 0;
+    let approvedUpdates = 0;
+    for (const row of preview.rows) {
+      if (row.disposition === "new_document") {
+        newDocuments += 1;
+        if (approved.has(row.excelRow)) approvedCreates += 1;
+      } else if (row.disposition === "potential_update") {
+        potentialUpdates += 1;
+        existingDocuments += 1;
+        if (approved.has(row.excelRow)) approvedUpdates += 1;
+      } else if (row.disposition === "duplicate_in_workbook") {
+        duplicateRecords += 1;
+        excludedRecords += 1;
+      } else {
+        excludedRecords += 1;
+        if (row.matchesRegister) existingDocuments += 1;
+      }
+    }
+    return {
+      newDocuments,
+      existingDocuments,
+      potentialUpdates,
+      excludedRecords,
+      duplicateRecords,
+      approvedCreates,
+      approvedUpdates,
+    };
+  }, [preview, approvedRows]);
+
+  const readyRows = useMemo(
+    () => (preview?.rows ?? []).filter((row) => row.importReady),
+    [preview],
+  );
 
   const columns = useMemo<DataTableColumn<ImportPreviewRow>[]>(
     () => [
@@ -367,8 +534,8 @@ export function DocumentsImportPage({
 
       <section className={cn(panelClassName, "space-y-4 p-4")}>
         <p className="text-sm text-muted-foreground">
-          Preview and exception review only. Corrections stay in this browser session. The workbook
-          is not stored, and no documents are created or updated.
+          Upload → Preview → Resolve Exceptions → Review Changes → Approve Import → Import Results.
+          Workbook bytes are not stored. Database writes happen only after explicit approval.
         </p>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:flex-wrap">
           <label className="flex-1 space-y-1 text-sm font-medium min-w-56">
@@ -385,6 +552,10 @@ export function DocumentsImportPage({
                 setRowResolutions({});
                 setSelectedRow(null);
                 setFormError(null);
+                setStage("preview");
+                setApproval(null);
+                setImportResult(null);
+                setApprovedRows([]);
               }}
             />
           </label>
@@ -559,6 +730,161 @@ export function DocumentsImportPage({
               pending={previewMutation.isPending}
             />
           ) : null}
+
+          <section className={cn(panelClassName, "space-y-4 p-4")}>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold">Review Changes</h2>
+                <p className="text-sm text-muted-foreground">
+                  New documents are selected by default when import-ready. Potential updates require
+                  explicit selection before approval.
+                </p>
+              </div>
+              <Button
+                type="button"
+                disabled={!approvedRows.length || approveMutation.isPending}
+                onClick={() => void runApprovePlan()}
+              >
+                Approve import plan
+              </Button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Summary label="New documents" value={approvalCounts.newDocuments} />
+              <Summary label="Existing documents" value={approvalCounts.existingDocuments} />
+              <Summary label="Potential updates" value={approvalCounts.potentialUpdates} />
+              <Summary label="Excluded records" value={approvalCounts.excludedRecords} />
+              <Summary label="Duplicate records" value={approvalCounts.duplicateRecords} />
+              <Summary label="Requires attention" value={preview.summary.attentionRecords} />
+            </div>
+
+            <div className={cn(panelClassName, "space-y-2 p-3")}>
+              <p className="text-sm font-medium">Import Ready</p>
+              <ul className="space-y-1 text-sm text-muted-foreground">
+                <li>New documents selected: {approvalCounts.approvedCreates}</li>
+                <li>Updates selected: {approvalCounts.approvedUpdates}</li>
+                <li>Requires attention: {preview.summary.attentionRecords}</li>
+              </ul>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left">
+                    <th className="py-2 pr-3 font-medium">Include</th>
+                    <th className="py-2 pr-3 font-medium">Row</th>
+                    <th className="py-2 pr-3 font-medium">Disposition</th>
+                    <th className="py-2 pr-3 font-medium">Document</th>
+                    <th className="py-2 font-medium">Title</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {readyRows.map((row) => (
+                    <tr key={row.excelRow} className="border-b border-border/60">
+                      <td className="py-2 pr-3">
+                        <input
+                          type="checkbox"
+                          checked={approvedRows.includes(row.excelRow)}
+                          disabled={
+                            row.disposition === "new_document"
+                              ? false
+                              : row.disposition !== "potential_update"
+                          }
+                          onChange={(event) =>
+                            toggleApprovedRow(row.excelRow, event.target.checked)
+                          }
+                        />
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums">{row.excelRow}</td>
+                      <td className="py-2 pr-3">{DISPOSITIONS[row.disposition]}</td>
+                      <td className="py-2 pr-3">{row.documentNumber ?? "—"}</td>
+                      <td className="py-2">{row.title ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!readyRows.length ? (
+                <p className="pt-3 text-sm text-muted-foreground">
+                  No import-ready rows yet. Resolve exceptions and revalidate.
+                </p>
+              ) : null}
+            </div>
+          </section>
+
+          {stage === "approval" && approval ? (
+            <section className={cn(panelClassName, "space-y-4 p-4")}>
+              <h2 className="text-sm font-semibold">Approval Screen</h2>
+              <p className="text-sm text-muted-foreground">
+                No database writes until you confirm. The server will revalidate this workbook and
+                these resolutions before importing.
+              </p>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left">
+                    <th className="py-2 pr-3 font-medium">Category</th>
+                    <th className="py-2 font-medium">Description</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-b border-border/60">
+                    <td className="py-2 pr-3">New Documents</td>
+                    <td className="py-2">
+                      Records that will be created ({approval.summary.approvedCreates})
+                    </td>
+                  </tr>
+                  <tr className="border-b border-border/60">
+                    <td className="py-2 pr-3">Existing Documents</td>
+                    <td className="py-2">
+                      Records already in the register ({approval.summary.existingDocuments})
+                    </td>
+                  </tr>
+                  <tr className="border-b border-border/60">
+                    <td className="py-2 pr-3">Potential Updates</td>
+                    <td className="py-2">
+                      Records requiring update approval ({approval.summary.approvedUpdates} approved)
+                    </td>
+                  </tr>
+                  <tr className="border-b border-border/60">
+                    <td className="py-2 pr-3">Excluded Records</td>
+                    <td className="py-2">
+                      Unresolved or invalid records ({approval.summary.excludedRecords})
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-3">Duplicate Records</td>
+                    <td className="py-2">
+                      Records requiring manual review ({approval.summary.duplicateRecords})
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <Button
+                type="button"
+                disabled={executeMutation.isPending}
+                onClick={() => void runExecuteImport()}
+              >
+                Import Approved Documents
+              </Button>
+            </section>
+          ) : null}
+
+          {stage === "results" && importResult ? (
+            <section className={cn(panelClassName, "space-y-4 p-4")}>
+              <h2 className="text-sm font-semibold">Import Results</h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Summary label="Created" value={importResult.createdCount} />
+                <Summary label="Updated" value={importResult.updatedCount} />
+                <Summary label="Skipped" value={importResult.skippedCount} />
+                <Summary label="Rejected" value={importResult.rejectedCount} />
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Result: {importResult.status}. See Import History below for the full run detail.
+              </p>
+              <Button type="button" variant="outline" onClick={() => setSelectedRunId(importResult.runId)}>
+                Open this import in history
+              </Button>
+            </section>
+          ) : null}
         </>
       ) : (
         <EmptyState
@@ -567,6 +893,96 @@ export function DocumentsImportPage({
           description="Choose the master document list and preview it. Exception review stays in this session until you export decisions."
         />
       )}
+
+      <section className={cn(panelClassName, "space-y-4 p-4")}>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold">Import History</h2>
+            <p className="text-sm text-muted-foreground">
+              Metadata and outcomes only. Uploaded workbooks are not retained.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void historyQuery.refetch()}
+            disabled={historyQuery.isFetching}
+          >
+            Refresh
+          </Button>
+        </div>
+        {historyQuery.isError ? (
+          <p className="text-sm text-destructive">{describeError(historyQuery.error)}</p>
+        ) : null}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b text-left">
+                <th className="py-2 pr-3 font-medium">Import date</th>
+                <th className="py-2 pr-3 font-medium">Filename</th>
+                <th className="py-2 pr-3 font-medium">User</th>
+                <th className="py-2 pr-3 font-medium">Analyzed</th>
+                <th className="py-2 pr-3 font-medium">Created</th>
+                <th className="py-2 pr-3 font-medium">Updated</th>
+                <th className="py-2 pr-3 font-medium">Skipped</th>
+                <th className="py-2 pr-3 font-medium">Rejected</th>
+                <th className="py-2 font-medium">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(historyQuery.data?.items ?? []).map((run) => (
+                <tr
+                  key={run.runId}
+                  className="cursor-pointer border-b border-border/60 hover:bg-muted/40"
+                  onClick={() => setSelectedRunId(run.runId)}
+                >
+                  <td className="py-2 pr-3">{new Date(run.startedAt).toLocaleString()}</td>
+                  <td className="py-2 pr-3">{run.sourceFileName}</td>
+                  <td className="py-2 pr-3 font-mono text-xs">{run.initiatedBy}</td>
+                  <td className="py-2 pr-3 tabular-nums">{run.analyzedCount}</td>
+                  <td className="py-2 pr-3 tabular-nums">{run.createdCount}</td>
+                  <td className="py-2 pr-3 tabular-nums">{run.updatedCount}</td>
+                  <td className="py-2 pr-3 tabular-nums">{run.skippedCount}</td>
+                  <td className="py-2 pr-3 tabular-nums">{run.rejectedCount}</td>
+                  <td className="py-2">{run.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!historyQuery.data?.items.length && !historyQuery.isLoading ? (
+            <p className="pt-3 text-sm text-muted-foreground">No imports recorded yet.</p>
+          ) : null}
+        </div>
+        {selectedRunId && runDetailQuery.data ? (
+          <div className="space-y-2 border-t pt-4">
+            <h3 className="text-sm font-semibold">
+              Run detail — {runDetailQuery.data.sourceFileName}
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left">
+                    <th className="py-2 pr-3 font-medium">Row</th>
+                    <th className="py-2 pr-3 font-medium">Outcome</th>
+                    <th className="py-2 pr-3 font-medium">Document</th>
+                    <th className="py-2 font-medium">Message</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runDetailQuery.data.rows.map((row) => (
+                    <tr key={`${row.excelRow}-${row.outcome}`} className="border-b border-border/60">
+                      <td className="py-2 pr-3 tabular-nums">{row.excelRow}</td>
+                      <td className="py-2 pr-3">{row.outcome}</td>
+                      <td className="py-2 pr-3">{row.documentNumber ?? "—"}</td>
+                      <td className="py-2">{row.message ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }

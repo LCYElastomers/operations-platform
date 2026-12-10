@@ -416,7 +416,7 @@ export const navigation: NavSection[] = [
                 status: "in-development",
                 requires: { all: ["documentControl.import"] },
                 description:
-                  "Preview a master document workbook, resolve import exceptions in session, and export review decisions. Nothing is saved to the register.",
+                  "Preview a master document workbook, resolve exceptions, approve the import plan, execute approved creates and updates, and review import history.",
               },
             ],
           },
