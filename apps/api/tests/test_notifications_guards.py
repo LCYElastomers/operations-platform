@@ -159,6 +159,24 @@ def test_document_control_notification_migration_is_disabled_draft_only() -> Non
     assert "psm.action.assigned" not in {code for code, *_ in migration.EVENT_TYPE_SEEDS}
 
 
+def test_document_control_reminder_migration_is_disabled_draft_only() -> None:
+    path = next(VERSIONS.glob("*-0029_document_control_review_reminders.py"))
+    source = path.read_text(encoding="utf-8")
+    migration = _load_migration(path, "migration_0029_guard")
+    assert (migration.revision, migration.down_revision) == ("0029", "0028")
+    assert len(migration.EVENT_TYPE_SEEDS) == 4
+    assert all(
+        code.startswith("document_control.review.") for code, *_ in migration.EVENT_TYPE_SEEDS
+    )
+    assert all(code == code.lower() for code, *_ in migration.EVENT_TYPE_SEEDS)
+    assert '"enabled": False' in source
+    assert '"status": "draft"' in source
+    assert '"status": "published"' not in source
+    assert "overdue_interval_days" in source
+    assert "INSERT INTO core.users" not in source
+    assert "psm.action.due_soon" not in {code for code, *_ in migration.EVENT_TYPE_SEEDS}
+
+
 def test_migration_permissions_and_grants_match_the_catalog_and_roles() -> None:
     migration = _migration()
     assert {Permission(code) for code in migration.PERMISSIONS} == NOTIFICATION_PERMISSIONS

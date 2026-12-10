@@ -105,6 +105,11 @@ function WorkflowEditor({
 }) {
   const [displayName, setDisplayName] = useState(workflow.displayName);
   const [enabled, setEnabled] = useState(workflow.enabled);
+  const isOverdueReminder = workflow.eventTypeCode === "document_control.review.overdue";
+  const initialInterval = Number(workflow.scheduleConfigJson?.overdue_interval_days ?? 7);
+  const [overdueIntervalDays, setOverdueIntervalDays] = useState(
+    Number.isFinite(initialInterval) ? initialInterval : 7,
+  );
   const [rules, setRules] = useState<RecipientRuleInput[]>(
     workflow.recipientRules.map((r) => ({
       recipientType: r.recipientType,
@@ -119,6 +124,8 @@ function WorkflowEditor({
   useEffect(() => {
     setDisplayName(workflow.displayName);
     setEnabled(workflow.enabled);
+    const nextInterval = Number(workflow.scheduleConfigJson?.overdue_interval_days ?? 7);
+    setOverdueIntervalDays(Number.isFinite(nextInterval) ? nextInterval : 7);
     setRules(
       workflow.recipientRules.map((r) => ({
         recipientType: r.recipientType,
@@ -132,7 +139,17 @@ function WorkflowEditor({
   }, [workflow]);
 
   const save = useNotificationsMutation(() =>
-    updateWorkflow(workflow.id, { displayName, enabled, recipientRules: rules }),
+    updateWorkflow(workflow.id, {
+      displayName,
+      enabled,
+      recipientRules: rules,
+      scheduleConfigJson: isOverdueReminder
+        ? {
+            ...(workflow.scheduleConfigJson ?? {}),
+            overdue_interval_days: Math.min(90, Math.max(1, Math.trunc(overdueIntervalDays) || 7)),
+          }
+        : workflow.scheduleConfigJson,
+    }),
   );
 
   return (
@@ -183,6 +200,24 @@ function WorkflowEditor({
         <p className="text-xs text-muted-foreground">
           Event: <span className="font-mono">{workflow.eventTypeCode}</span> · Timing: {workflow.deliveryTimingCode}
         </p>
+
+        {isOverdueReminder && (
+          <label className="block space-y-1">
+            <span className="text-sm font-medium">Overdue reminder interval (days)</span>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              className={inputClass}
+              value={overdueIntervalDays}
+              disabled={!canManage}
+              onChange={(e) => setOverdueIntervalDays(Number(e.target.value))}
+            />
+            <span className="text-xs text-muted-foreground">
+              Recurring overdue reminders use this interval (default 7). Daily overdue mail is not sent.
+            </span>
+          </label>
+        )}
 
         <div className="space-y-2">
           <p className="text-sm font-medium">Recipient rules</p>

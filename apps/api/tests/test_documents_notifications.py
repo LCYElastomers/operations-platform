@@ -541,7 +541,8 @@ def test_seeded_document_control_workflows_default_disabled(db_session: Session)
             NotificationWorkflow.event_type_code.like("document_control.%")
         )
     ).all()
-    assert len(rows) == 7
+    # DOCCTRL-070 lifecycle (7) + DOCCTRL-080 reminders (4).
+    assert len(rows) == 11
     assert all(not row.enabled for row in rows)
     for code in DOCCTRL_EVENTS:
         assert not has_enabled_workflow(db_session, code)

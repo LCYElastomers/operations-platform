@@ -74,6 +74,11 @@ DOCUMENT_CONTROL_VARIABLES = COMMON_VARIABLES + (
     "assigned_reviewer.name",
 )
 
+DOCUMENT_CONTROL_REMINDER_VARIABLES = DOCUMENT_CONTROL_VARIABLES + (
+    "reminder.days_until",
+    "reminder.milestone",
+)
+
 EVENT_TYPES: tuple[EventTypeDef, ...] = (
     EventTypeDef(
         "psm.action.assigned",
@@ -270,6 +275,34 @@ EVENT_TYPES: tuple[EventTypeDef, ...] = (
         "documentControl",
         "A controlled document was archived.",
         DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.due_in_60_days",
+        "Document Control review due in 60 days",
+        "documentControl",
+        "Initial reminder 60 days before the controlled-document review due date.",
+        DOCUMENT_CONTROL_REMINDER_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.due_in_30_days",
+        "Document Control review due in 30 days",
+        "documentControl",
+        "Follow-up reminder 30 days before the controlled-document review due date.",
+        DOCUMENT_CONTROL_REMINDER_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.due_in_7_days",
+        "Document Control review due in 7 days",
+        "documentControl",
+        "Final reminder 7 days before the controlled-document review due date.",
+        DOCUMENT_CONTROL_REMINDER_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.review.overdue",
+        "Document Control review overdue",
+        "documentControl",
+        "Recurring reminder while a controlled-document review remains overdue.",
+        DOCUMENT_CONTROL_REMINDER_VARIABLES,
     ),
 )
 
