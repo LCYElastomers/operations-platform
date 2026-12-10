@@ -409,6 +409,26 @@ export const navigation: NavSection[] = [
                   "Maintain document classifications used on the controlled-document register.",
               },
               {
+                id: "document-control-review-groups",
+                label: "Review Groups",
+                href: "/documents/review-groups",
+                icon: Users,
+                status: "in-development",
+                requires: { all: ["documentControl.manageGroups"] },
+                description:
+                  "Configure SOP review assignment groups by shift and function, and manage group membership.",
+              },
+              {
+                id: "document-control-employee-roster",
+                label: "Employee Roster",
+                href: "/documents/employee-roster",
+                icon: UserRound,
+                status: "in-development",
+                requires: { all: ["documentControl.manageRoster"] },
+                description:
+                  "Maintain the Document Control review employee roster independent of application accounts.",
+              },
+              {
                 id: "document-control-import",
                 label: "Import Review",
                 href: "/documents/import",

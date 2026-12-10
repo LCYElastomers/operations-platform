@@ -26,6 +26,7 @@ VERSIONS = Path(__file__).parents[1] / "alembic" / "versions"
 MIGRATION = next(VERSIONS.glob("*-0013_users_roles_permissions.py"))
 PSM_MIGRATION = next(VERSIONS.glob("*-0015_process_safety_management.py"))
 DOCUMENTS_MIGRATION = next(VERSIONS.glob("*-0021_document_control_foundation.py"))
+ROSTER_MIGRATION = next(VERSIONS.glob("*-0032_document_control_review_roster.py"))
 COST_RECORDS = "/api/v1/quality/cost/records"
 
 
@@ -80,9 +81,7 @@ def test_module_roles_stay_in_their_module() -> None:
     quality = {p.value.split(".")[0] for p in ROLES["QUALITY_ADMIN"].permissions}
     safety = {p.value.split(".")[0] for p in ROLES["SAFETY_ADMIN"].permissions}
     psm = {p.value.split(".")[0] for p in ROLES["PSM_ADMIN"].permissions}
-    document_control = {
-        p.value.split(".")[0] for p in ROLES["DOCUMENT_CONTROL_ADMIN"].permissions
-    }
+    document_control = {p.value.split(".")[0] for p in ROLES["DOCUMENT_CONTROL_ADMIN"].permissions}
     assert not quality & {
         "safety",
         "safetyRecord",
@@ -137,29 +136,27 @@ def test_contributor_has_no_module_access() -> None:
 
 def test_migration_seed_matches_the_catalog_and_roles() -> None:
     """0013 seeds the catalog and roles; 0015 adds ``psm.*``; 0018 adds ``notifications.*``;
-    0021 adds ``documentControl.*``."""
+    0021 adds ``documentControl.*``; 0032 adds roster/group management permissions."""
     notifications_migration = next(VERSIONS.glob("*-0018_notifications_email_platform.py"))
-    migration, psm, notifications, documents = (
+    migration, psm, notifications, documents, roster = (
         _migration(),
         _migration(PSM_MIGRATION),
         _migration(notifications_migration),
         _migration(DOCUMENTS_MIGRATION),
+        _migration(ROSTER_MIGRATION),
     )
     seeded = (
         *migration.PERMISSIONS,
         *psm.PERMISSIONS,
         *notifications.PERMISSIONS,
         *documents.PERMISSIONS,
+        *roster.PERMISSIONS,
     )
     assert set(seeded) == {p.value for p in Permission}
     assert len(seeded) == len(set(seeded))
-    assert (
-        set(migration.MODULE_LABELS)
-        | {"psm"}
-        | set(notifications.MODULE_LABELS)
-        | set(documents.MODULE_LABELS)
-        == {p.value.split(".")[0] for p in Permission}
-    )
+    assert set(migration.MODULE_LABELS) | {"psm"} | set(notifications.MODULE_LABELS) | set(
+        documents.MODULE_LABELS
+    ) == {p.value.split(".")[0] for p in Permission}
     roles = [
         *migration.ROLES,
         psm.NEW_ROLE,
@@ -176,6 +173,8 @@ def test_migration_seed_matches_the_catalog_and_roles() -> None:
         grants[code] |= set(codes)
     for code, _, _, permissions in documents.NEW_ROLES:
         grants[code] = set(permissions)
+    grants["ADMIN"] |= set(roster.PERMISSIONS)
+    grants["DOCUMENT_CONTROL_ADMIN"] |= set(roster.PERMISSIONS)
     for code, name, description in roles:
         assert (name, description) == (ROLES[code].name, ROLES[code].description)
         assert grants[code] == {p.value for p in ROLES[code].permissions}, code

@@ -138,6 +138,7 @@ REGISTER_COLUMNS = [
     Column("Last Completed", "date", 14),
     Column("Compliance", "text", 12),
     Column("SharePoint URL", "text", 40),
+    Column("Notes", "text", 36),
 ]
 
 
@@ -163,6 +164,7 @@ def build_register(ctx: ReportContext) -> ReportContent:
                 document.last_completed_on,
                 REVIEW_COMPLIANCE_LABELS[compliance],
                 _safe_text(document.sharepoint_url),
+                _safe_text(document.notes),
             ]
         )
     return ReportContent(

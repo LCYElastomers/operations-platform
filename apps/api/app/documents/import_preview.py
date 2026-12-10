@@ -25,6 +25,7 @@ from app.documents.reference import (
     DOCUMENT_PREFIX_MAP,
     DOCUMENT_STATUSES,
     DOCUMENT_TYPES,
+    MAX_DOCUMENT_NOTES,
     NONSTANDARD_DOCUMENT_NUMBERS,
     WORKBOOK_GROUP_DEPARTMENTS,
 )
@@ -50,7 +51,7 @@ from app.documents.schemas import (
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_PREVIEW_ROWS = 2_000
 MAX_HEADER_SCAN_ROWS = 20
-MAX_NOTES_LENGTH = 2_000
+MAX_NOTES_LENGTH = MAX_DOCUMENT_NOTES
 _XLSX_MAGIC = b"PK"
 
 CANONICAL_FIELDS = (
@@ -213,6 +214,7 @@ class RegisterMatch:
     document_type: str
     document_number_key: str
     title_key: str
+    notes: str | None = None
 
 
 @dataclass
@@ -279,6 +281,7 @@ def load_catalog(
             row.document_type,
             row.document_number_key,
             normalize_title_key(row.title),
+            row.notes,
         )
         for row in db.scalars(select(ControlledDocument))
     ]
@@ -791,6 +794,7 @@ def _dispositions(
         if key is not None:
             workbook_keys[key] += 1
     register_index: dict[tuple[int, str, str], list[RegisterMatch]] = {}
+    register_by_id = {match.document_id: match for match in register}
     for match in register:
         register_index.setdefault(
             (match.department_id, match.document_type, match.document_number_key), []
@@ -831,6 +835,10 @@ def _dispositions(
                 )
             )
         matches_register = bool(matched_ids)
+        matched_id = matched_ids[0] if matched_ids else None
+        matched_notes = (
+            register_by_id[matched_id].notes if matched_id in register_by_id else None
+        )
         codes = {item.code for item in warnings}
         department = row.department
         classification = row.classification
@@ -865,6 +873,11 @@ def _dispositions(
             resolved_fields=resolved_fields,
             warnings=warnings,
         )
+        notes_changed = (
+            disposition == "potential_update"
+            and row.notes is not None
+            and row.notes != matched_notes
+        )
         output.append(
             ImportPreviewRowOut(
                 excel_row=row.excel_row,
@@ -893,7 +906,9 @@ def _dispositions(
                 due_next=row.due_next,
                 status=row.status,
                 notes=row.notes,
-                matched_document_id=matched_ids[0] if matched_ids else None,
+                matched_document_id=matched_id,
+                matched_document_notes=matched_notes,
+                notes_changed=notes_changed,
                 matches_register=matches_register,
                 duplicate_in_workbook=duplicate,
                 warnings=warnings,
@@ -1647,13 +1662,18 @@ def _parse_date(value: object) -> tuple[dt.date | None, str | None]:
 
 
 def _notes(value: object, warnings: list[ImportWarningOut]) -> str | None:
+    """Preserve workbook note text, including line breaks."""
     if _is_formula(value):
         warnings.append(
             _warning("formula_ignored", "Notes contain a formula and were not evaluated.")
         )
         return None
-    text = _text(value)
-    if text is None:
+    if value is None:
+        return None
+    if isinstance(value, (dt.datetime, dt.date)):
+        return None
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
         return None
     if len(text) > MAX_NOTES_LENGTH:
         warnings.append(_warning("value_too_long", "Notes were shortened for preview."))

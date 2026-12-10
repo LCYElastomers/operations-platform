@@ -133,6 +133,8 @@ export const PERMISSIONS = [
   "documentControl.export",
   "documentControl.admin",
   "documentControl.import",
+  "documentControl.manageGroups",
+  "documentControl.manageRoster",
   "qualityDashboard.view",
   "safetyDashboard.view",
   "assignments.viewOwn",

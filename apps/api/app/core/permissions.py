@@ -162,6 +162,8 @@ class Permission(StrEnum):
     DOCUMENT_CONTROL_EXPORT = "documentControl.export"
     DOCUMENT_CONTROL_ADMIN = "documentControl.admin"
     DOCUMENT_CONTROL_IMPORT = "documentControl.import"
+    DOCUMENT_CONTROL_MANAGE_GROUPS = "documentControl.manageGroups"
+    DOCUMENT_CONTROL_MANAGE_ROSTER = "documentControl.manageRoster"
 
     QUALITY_DASHBOARD_VIEW = "qualityDashboard.view"
     SAFETY_DASHBOARD_VIEW = "safetyDashboard.view"

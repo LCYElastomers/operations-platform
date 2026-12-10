@@ -19,7 +19,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.core.authorization import UserPrincipal, ensure, require_permission
+from app.core.authorization import (
+    UserPrincipal,
+    ensure,
+    require_any_permission,
+    require_permission,
+)
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
 from app.documents import (
@@ -30,6 +35,7 @@ from app.documents import (
     register_service,
     review_export,
     review_service,
+    roster_service,
     service,
 )
 from app.documents.review_pdf import REVIEW_PDF_TYPES
@@ -71,6 +77,17 @@ from app.documents.schemas import (
     ImportRunListOut,
     ImportUploadIn,
     ReviewComplianceFilter,
+    ReviewEmployeeCreate,
+    ReviewEmployeeListOut,
+    ReviewEmployeeOut,
+    ReviewEmployeeUpdate,
+    ReviewGroupCreate,
+    ReviewGroupDetailOut,
+    ReviewGroupListOut,
+    ReviewGroupMemberAdd,
+    ReviewGroupMemberOut,
+    ReviewGroupOut,
+    ReviewGroupUpdate,
     ReviewTrackerOut,
     SetupOut,
 )
@@ -95,6 +112,12 @@ Approver = Annotated[
 Admin = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_ADMIN))]
 Exporter = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_EXPORT))]
 Importer = Annotated[UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_IMPORT))]
+RosterManager = Annotated[
+    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_MANAGE_ROSTER))
+]
+GroupManager = Annotated[
+    UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_MANAGE_GROUPS))
+]
 
 
 def _database_unavailable() -> HTTPException:
@@ -116,6 +139,16 @@ def _error(status_code: int, error: str, message: str, **extra: Any) -> HTTPExce
 def _write_error(error: Exception) -> HTTPException:
     if isinstance(error, service.DepartmentNotFoundError):
         return _error(status.HTTP_404_NOT_FOUND, "department_not_found", "No such department.")
+    if isinstance(error, roster_service.EmployeeNotFoundError):
+        return _error(status.HTTP_404_NOT_FOUND, "employee_not_found", "No such roster employee.")
+    if isinstance(error, roster_service.GroupNotFoundError):
+        return _error(status.HTTP_404_NOT_FOUND, "group_not_found", "No such review group.")
+    if isinstance(error, roster_service.MemberNotFoundError):
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "member_not_found",
+            "No such group membership.",
+        )
     if isinstance(error, classification_service.ClassificationNotFoundError):
         return _error(
             status.HTTP_404_NOT_FOUND,
@@ -147,6 +180,7 @@ def _write_error(error: Exception) -> HTTPException:
             classification_service.ClassificationRuleError,
             register_service.DocumentRuleError,
             review_service.ReviewRuleError,
+            roster_service.RosterRuleError,
         ),
     ):
         return _error(
@@ -305,6 +339,216 @@ def reactivate_department(admin: Admin, db: Db, department_id: int) -> Departmen
     try:
         return _commit(db, service.reactivate_department(db, department_id, _actor(admin)))
     except (service.DepartmentNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.get("/review-employees/reference", response_model=ReviewEmployeeListOut)
+def get_review_employee_reference(
+    _viewer: Annotated[
+        UserPrincipal,
+        Depends(
+            require_any_permission(
+                Permission.DOCUMENT_CONTROL_MANAGE_GROUPS,
+                Permission.DOCUMENT_CONTROL_MANAGE_ROSTER,
+            )
+        ),
+    ],
+    db: Db,
+) -> ReviewEmployeeListOut:
+    """Active roster employees for group membership pickers."""
+    return roster_service.list_employees(db, active="active")
+
+
+@router.get("/review-employees", response_model=ReviewEmployeeListOut)
+def list_review_employees(
+    _manager: RosterManager,
+    db: Db,
+    active: Annotated[ActiveFilter | None, Query()] = "all",
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    source_system: Annotated[str | None, Query(alias="sourceSystem", max_length=32)] = None,
+    shift: Annotated[str | None, Query(max_length=8)] = None,
+    functional_area: Annotated[str | None, Query(alias="functionalArea", max_length=64)] = None,
+) -> ReviewEmployeeListOut:
+    return roster_service.list_employees(
+        db,
+        active=active,
+        q=q,
+        source_system=source_system,
+        shift=shift,
+        functional_area=functional_area,
+    )
+
+
+@router.get("/review-employees/{employee_id}", response_model=ReviewEmployeeOut)
+def get_review_employee(_manager: RosterManager, db: Db, employee_id: int) -> ReviewEmployeeOut:
+    try:
+        return roster_service.get_employee(db, employee_id)
+    except roster_service.EmployeeNotFoundError as error:
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/review-employees",
+    response_model=ReviewEmployeeOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_review_employee(
+    manager: RosterManager, db: Db, body: ReviewEmployeeCreate
+) -> ReviewEmployeeOut:
+    try:
+        return _commit(db, roster_service.create_employee(db, body, _actor(manager)))
+    except (roster_service.RosterRuleError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.patch("/review-employees/{employee_id}", response_model=ReviewEmployeeOut)
+def update_review_employee(
+    manager: RosterManager, db: Db, employee_id: int, body: ReviewEmployeeUpdate
+) -> ReviewEmployeeOut:
+    try:
+        return _commit(db, roster_service.update_employee(db, employee_id, body, _actor(manager)))
+    except (
+        roster_service.EmployeeNotFoundError,
+        roster_service.RosterRuleError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/review-employees/{employee_id}/deactivate", response_model=ReviewEmployeeOut)
+def deactivate_review_employee(
+    manager: RosterManager, db: Db, employee_id: int
+) -> ReviewEmployeeOut:
+    try:
+        return _commit(db, roster_service.deactivate_employee(db, employee_id, _actor(manager)))
+    except (roster_service.EmployeeNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/review-employees/{employee_id}/reactivate", response_model=ReviewEmployeeOut)
+def reactivate_review_employee(
+    manager: RosterManager, db: Db, employee_id: int
+) -> ReviewEmployeeOut:
+    try:
+        return _commit(db, roster_service.reactivate_employee(db, employee_id, _actor(manager)))
+    except (roster_service.EmployeeNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.get("/review-groups", response_model=ReviewGroupListOut)
+def list_review_groups(
+    _manager: GroupManager,
+    db: Db,
+    active: Annotated[ActiveFilter | None, Query()] = "all",
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    shift: Annotated[str | None, Query(max_length=8)] = None,
+    function: Annotated[str | None, Query(max_length=32)] = None,
+) -> ReviewGroupListOut:
+    return roster_service.list_groups(db, active=active, q=q, shift=shift, function=function)
+
+
+@router.get("/review-groups/{group_id}", response_model=ReviewGroupDetailOut)
+def get_review_group(
+    _manager: GroupManager,
+    db: Db,
+    group_id: int,
+    include_inactive_members: Annotated[bool, Query(alias="includeInactiveMembers")] = False,
+) -> ReviewGroupDetailOut:
+    try:
+        return roster_service.get_group(
+            db, group_id, include_inactive_members=include_inactive_members
+        )
+    except roster_service.GroupNotFoundError as error:
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/review-groups",
+    response_model=ReviewGroupOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_review_group(manager: GroupManager, db: Db, body: ReviewGroupCreate) -> ReviewGroupOut:
+    try:
+        return _commit(db, roster_service.create_group(db, body, _actor(manager)))
+    except (roster_service.RosterRuleError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.patch("/review-groups/{group_id}", response_model=ReviewGroupOut)
+def update_review_group(
+    manager: GroupManager, db: Db, group_id: int, body: ReviewGroupUpdate
+) -> ReviewGroupOut:
+    try:
+        return _commit(db, roster_service.update_group(db, group_id, body, _actor(manager)))
+    except (
+        roster_service.GroupNotFoundError,
+        roster_service.RosterRuleError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/review-groups/{group_id}/deactivate", response_model=ReviewGroupOut)
+def deactivate_review_group(manager: GroupManager, db: Db, group_id: int) -> ReviewGroupOut:
+    try:
+        return _commit(db, roster_service.deactivate_group(db, group_id, _actor(manager)))
+    except (roster_service.GroupNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/review-groups/{group_id}/reactivate", response_model=ReviewGroupOut)
+def reactivate_review_group(manager: GroupManager, db: Db, group_id: int) -> ReviewGroupOut:
+    try:
+        return _commit(db, roster_service.reactivate_group(db, group_id, _actor(manager)))
+    except (roster_service.GroupNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/review-groups/{group_id}/members",
+    response_model=ReviewGroupMemberOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_review_group_member(
+    manager: GroupManager, db: Db, group_id: int, body: ReviewGroupMemberAdd
+) -> ReviewGroupMemberOut:
+    try:
+        return _commit(db, roster_service.add_group_member(db, group_id, body, _actor(manager)))
+    except (
+        roster_service.GroupNotFoundError,
+        roster_service.EmployeeNotFoundError,
+        roster_service.RosterRuleError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/review-groups/{group_id}/members/{member_id}/remove",
+    response_model=ReviewGroupMemberOut,
+)
+def remove_review_group_member(
+    manager: GroupManager, db: Db, group_id: int, member_id: int
+) -> ReviewGroupMemberOut:
+    try:
+        return _commit(
+            db, roster_service.remove_group_member(db, group_id, member_id, _actor(manager))
+        )
+    except (
+        roster_service.MemberNotFoundError,
+        roster_service.EmployeeNotFoundError,
+        SQLAlchemyError,
+    ) as error:
         db.rollback()
         raise _write_error(error) from error
 

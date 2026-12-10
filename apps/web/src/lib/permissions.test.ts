@@ -82,6 +82,16 @@ describe("navigation by permission", () => {
     );
     expect(withAdmin).toContain("/documents/departments");
     expect(withAdmin).not.toContain("/documents/import");
+    expect(withAdmin).not.toContain("/documents/review-groups");
+    expect(withAdmin).not.toContain("/documents/employee-roster");
+    const withGroups = hrefs(
+      filterNavigation(navigation, granted("app.view", "documentControl.manageGroups")),
+    );
+    expect(withGroups).toContain("/documents/review-groups");
+    const withRoster = hrefs(
+      filterNavigation(navigation, granted("app.view", "documentControl.manageRoster")),
+    );
+    expect(withRoster).toContain("/documents/employee-roster");
     const withImport = hrefs(
       filterNavigation(navigation, granted("app.view", "documentControl.import")),
     );

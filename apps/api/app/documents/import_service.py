@@ -462,7 +462,10 @@ def _row_fingerprint(row: ImportPreviewRowOut) -> dict[str, Any]:
         "review_frequency_unit": row.review_frequency_unit,
         "due_next": row.due_next.isoformat() if row.due_next else None,
         "status": row.status,
+        "notes": row.notes,
         "matched_document_id": row.matched_document_id,
+        "matched_document_notes": row.matched_document_notes,
+        "notes_changed": row.notes_changed,
         "import_ready": row.import_ready,
         "resolved_fields": list(row.resolved_fields),
         "resolution_reason": row.resolution_reason,
@@ -547,6 +550,7 @@ def _create_row(
             last_completed_on=None,
             document_owner=row.owner or "",
             sharepoint_url=None,
+            notes=row.notes,
             status=row.status or "active",
             source="spreadsheet",
             source_id=source_id,
@@ -573,6 +577,8 @@ def _update_row(
     schedule_reason = None
     if row.due_next != current.due_next:
         schedule_reason = SCHEDULE_CHANGE_REASON
+    # Empty workbook notes leave existing notes unchanged (never silent overwrite).
+    notes = current.notes if row.notes is None else row.notes
     updated = update_controlled_document(
         db,
         current.id,
@@ -593,6 +599,7 @@ def _update_row(
             last_completed_on=current.last_completed_on,
             document_owner=row.owner or current.document_owner,
             sharepoint_url=current.sharepoint_url,
+            notes=notes,
             status=row.status or current.status,
             requires_secondary_approval=current.requires_secondary_approval,
             schedule_change_reason=schedule_reason,
@@ -633,6 +640,9 @@ def _run_row(
             "import_timestamp": imported_at.isoformat(),
             "importing_user": importing_user,
             "original_source_document_number": row.document_number,
+            "notes": row.notes,
+            "matched_document_notes": row.matched_document_notes,
+            "notes_changed": row.notes_changed,
         },
     )
 

@@ -189,6 +189,7 @@ MAX_DOCUMENT_NUMBER = 100
 MAX_DOCUMENT_TITLE = 500
 MAX_DOCUMENT_REVISION = 50
 MAX_DOCUMENT_OWNER = 200
+MAX_DOCUMENT_NOTES = 4000
 MAX_SHAREPOINT_URL = 2000
 MAX_SOURCE_ID = 200
 MAX_ARCHIVE_REASON = 1000
@@ -238,3 +239,55 @@ REVIEW_ACTION_STATUSES: dict[str, str] = {
 MAX_REVIEW_NOTES = 5000
 MAX_REVIEW_ACTION_TEXT = 4000
 MAX_RESOLUTION_NOTES = 4000
+
+# --- Review roster / assignment groups (DOCCTRL-085) ---
+
+EmployeeSourceSystem = Literal["OPERATORHUB", "MUNDY_MOM", "MANUAL"]
+
+EMPLOYEE_SOURCE_SYSTEMS: dict[str, str] = {
+    "OPERATORHUB": "OperatorHub",
+    "MUNDY_MOM": "Mundy MOM",
+    "MANUAL": "Manual",
+}
+
+ReviewShiftCode = Literal["A", "B", "C", "D"]
+
+REVIEW_SHIFTS: dict[str, str] = {
+    "A": "Shift A",
+    "B": "Shift B",
+    "C": "Shift C",
+    "D": "Shift D",
+}
+
+ReviewGroupFunction = Literal["FINISHING", "REACTION", "SUPERVISOR"]
+
+REVIEW_GROUP_FUNCTIONS: dict[str, str] = {
+    "FINISHING": "Finishing",
+    "REACTION": "Reaction",
+    "SUPERVISOR": "Supervisor",
+}
+
+# (code, name, shift, function, display_order) — keep equal to migration 0032 seed.
+SEED_REVIEW_GROUPS: tuple[tuple[str, str, str, str, int], ...] = (
+    ("A_FINISHING", "A Finishing", "A", "FINISHING", 10),
+    ("A_REACTION", "A Reaction", "A", "REACTION", 20),
+    ("A_SUPERVISOR", "A Supervisor", "A", "SUPERVISOR", 30),
+    ("B_FINISHING", "B Finishing", "B", "FINISHING", 40),
+    ("B_REACTION", "B Reaction", "B", "REACTION", 50),
+    ("B_SUPERVISOR", "B Supervisor", "B", "SUPERVISOR", 60),
+    ("C_FINISHING", "C Finishing", "C", "FINISHING", 70),
+    ("C_REACTION", "C Reaction", "C", "REACTION", 80),
+    ("C_SUPERVISOR", "C Supervisor", "C", "SUPERVISOR", 90),
+    ("D_FINISHING", "D Finishing", "D", "FINISHING", 100),
+    ("D_REACTION", "D Reaction", "D", "REACTION", 110),
+    ("D_SUPERVISOR", "D Supervisor", "D", "SUPERVISOR", 120),
+)
+
+REVIEW_GROUP_CODE_PATTERN = r"^[A-Z][A-Z0-9_]{1,31}$"
+MAX_EMPLOYEE_FULL_NAME = 200
+MAX_EMPLOYEE_NUMBER = 64
+MAX_EMPLOYEE_ORGANIZATION = 200
+MAX_EXTERNAL_SOURCE_ID = 200
+MAX_FUNCTIONAL_AREA = 64
+MAX_REVIEW_GROUP_NAME = 200
+MAX_REVIEW_GROUP_DESCRIPTION = 1000

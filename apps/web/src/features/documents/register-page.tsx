@@ -47,6 +47,7 @@ type Draft = {
   lastCompletedOn: string;
   documentOwner: string;
   sharepointUrl: string;
+  notes: string;
   status: string;
   scheduleChangeReason: string;
   requiresSecondaryApproval: boolean;
@@ -66,6 +67,7 @@ const EMPTY_DRAFT: Draft = {
   lastCompletedOn: "",
   documentOwner: "",
   sharepointUrl: "",
+  notes: "",
   status: "active",
   scheduleChangeReason: "",
   requiresSecondaryApproval: false,
@@ -113,6 +115,7 @@ function toDraft(row: ControlledDocument): Draft {
     lastCompletedOn: row.lastCompletedOn ?? "",
     documentOwner: row.documentOwner,
     sharepointUrl: row.sharepointUrl ?? "",
+    notes: row.notes ?? "",
     status: row.status === "archived" ? "active" : row.status,
     scheduleChangeReason: "",
     requiresSecondaryApproval: row.requiresSecondaryApproval,
@@ -134,6 +137,7 @@ function payloadFromDraft(form: Draft) {
     lastCompletedOn: form.lastCompletedOn || null,
     documentOwner: form.documentOwner,
     sharepointUrl: form.sharepointUrl || null,
+    notes: form.notes.trim() ? form.notes : null,
     status: form.status,
     requiresSecondaryApproval: form.requiresSecondaryApproval,
   };
@@ -160,6 +164,7 @@ export function DocumentsRegisterPage({
   const [reviewStatus, setReviewStatus] = useState<ReviewCompliance | "all">("all");
   const [status, setStatus] = useState<DocumentStatus | "all">("active");
   const [creating, setCreating] = useState(false);
+  const [viewing, setViewing] = useState<ControlledDocument | null>(null);
   const [editing, setEditing] = useState<ControlledDocument | null>(null);
   const [archiving, setArchiving] = useState<ControlledDocument | null>(null);
   const [archiveReason, setArchiveReason] = useState("");
@@ -320,6 +325,9 @@ export function DocumentsRegisterPage({
           const doc = row.original;
           return (
             <span className="flex flex-wrap gap-1">
+              <Button size="sm" variant="ghost" onClick={() => setViewing(doc)}>
+                Details
+              </Button>
               {doc.sharepointUrl ? (
                 <a
                   href={doc.sharepointUrl}
@@ -543,6 +551,63 @@ export function DocumentsRegisterPage({
           }
         />
       )}
+
+      <Dialog
+        open={viewing !== null}
+        onClose={() => setViewing(null)}
+        title="Document details"
+        description={
+          viewing
+            ? `${viewing.documentNumber} · ${viewing.documentTypeLabel}`
+            : undefined
+        }
+      >
+        {viewing ? (
+          <div className="space-y-3 text-sm">
+            <dl className="grid gap-2 sm:grid-cols-2">
+              <div>
+                <dt className="text-muted-foreground">Title</dt>
+                <dd className="font-medium">{viewing.title}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Department</dt>
+                <dd className="font-medium">{viewing.departmentName}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Owner</dt>
+                <dd className="font-medium">{viewing.documentOwner}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Revision</dt>
+                <dd className="font-medium">{viewing.revision}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Status</dt>
+                <dd className="font-medium">{viewing.statusLabel}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Next review</dt>
+                <dd className="font-medium">{viewing.dueNext ?? "—"}</dd>
+              </div>
+            </dl>
+            <div>
+              <p className="text-muted-foreground">Document notes</p>
+              <p className="mt-1 whitespace-pre-wrap rounded-md border bg-muted/30 p-3">
+                {viewing.notes?.trim() ? viewing.notes : "No document notes."}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                General information about the controlled document. Review findings remain on the
+                review record.
+              </p>
+            </div>
+            <div className="flex justify-end">
+              <Button type="button" variant="ghost" onClick={() => setViewing(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
 
       <Dialog
         open={creating}
@@ -839,6 +904,23 @@ function DocumentForm({
         error={fieldError(error, "sharepointUrl")}
         onChange={(e) => setForm({ ...form, sharepointUrl: e.target.value })}
       />
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Document notes</span>
+        <textarea
+          className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm shadow-xs whitespace-pre-wrap"
+          value={form.notes}
+          maxLength={4000}
+          placeholder="Optional administrative comments about this controlled document."
+          onChange={(e) => setForm({ ...form, notes: e.target.value })}
+        />
+        <span className="block text-xs text-muted-foreground">
+          General information about the controlled document. Separate from review findings
+          recorded during a review cycle.
+        </span>
+        {fieldError(error, "notes") && (
+          <span className="block text-xs text-destructive">{fieldError(error, "notes")}</span>
+        )}
+      </label>
       <label className="block space-y-1">
         <span className="text-sm font-medium">Status</span>
         <select

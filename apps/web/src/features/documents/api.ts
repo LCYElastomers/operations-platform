@@ -89,6 +89,7 @@ export type ControlledDocument = {
   lastCompletedOn: string | null;
   documentOwner: string;
   sharepointUrl: string | null;
+  notes: string | null;
   status: DocumentStatus | string;
   statusLabel: string;
   source: string;
@@ -117,6 +118,7 @@ export type ControlledDocumentCreateInput = {
   lastCompletedOn?: string | null;
   documentOwner: string;
   sharepointUrl?: string | null;
+  notes?: string | null;
   status?: string;
   requiresSecondaryApproval?: boolean;
 };
@@ -336,6 +338,231 @@ export function reactivateClassification(id: number): Promise<DocumentClassifica
   return apiSend<DocumentClassification>(
     "POST",
     `/api/v1/documents/classifications/${id}/reactivate`,
+  );
+}
+
+export type ReviewEmployeeSource = "OPERATORHUB" | "MUNDY_MOM" | "MANUAL";
+export type ReviewShift = "A" | "B" | "C" | "D";
+export type ReviewGroupFunction = "FINISHING" | "REACTION" | "SUPERVISOR";
+export type RosterActiveFilter = DepartmentActiveFilter;
+
+export type ReviewEmployee = {
+  id: number;
+  employeeId: string;
+  employeeNumber: string | null;
+  fullName: string;
+  employmentOrganization: string | null;
+  sourceSystem: ReviewEmployeeSource | string;
+  sourceSystemLabel: string;
+  externalSourceId: string | null;
+  active: boolean;
+  shift: ReviewShift | string | null;
+  functionalArea: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ReviewEmployeeCreateInput = {
+  fullName: string;
+  employeeNumber?: string | null;
+  employmentOrganization?: string | null;
+  sourceSystem: string;
+  externalSourceId?: string | null;
+  shift?: string | null;
+  functionalArea?: string | null;
+};
+
+export type ReviewEmployeeUpdateInput = {
+  fullName: string;
+  employeeNumber?: string | null;
+  employmentOrganization?: string | null;
+  externalSourceId?: string | null;
+  shift?: string | null;
+  functionalArea?: string | null;
+};
+
+export type ReviewGroup = {
+  id: number;
+  code: string;
+  name: string;
+  shift: ReviewShift | string;
+  shiftLabel: string;
+  function: ReviewGroupFunction | string;
+  functionLabel: string;
+  active: boolean;
+  description: string | null;
+  displayOrder: number;
+  memberCount: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ReviewGroupMember = {
+  id: number;
+  groupId: number;
+  employeeId: number;
+  employeePublicId: string;
+  employeeNumber: string | null;
+  fullName: string;
+  sourceSystem: string;
+  employeeActive: boolean;
+  active: boolean;
+  joinedAt: string;
+  leftAt: string | null;
+};
+
+export type ReviewGroupDetail = ReviewGroup & {
+  members: ReviewGroupMember[];
+};
+
+export type ReviewGroupCreateInput = {
+  code: string;
+  name: string;
+  shift: string;
+  function: string;
+  description?: string | null;
+  displayOrder?: number;
+};
+
+export type ReviewGroupUpdateInput = {
+  name: string;
+  shift: string;
+  function: string;
+  description?: string | null;
+  displayOrder: number;
+};
+
+export function fetchReviewEmployees(options?: {
+  active?: RosterActiveFilter;
+  q?: string;
+  sourceSystem?: string;
+  shift?: string;
+  functionalArea?: string;
+}): Promise<{ employees: ReviewEmployee[] }> {
+  const params = new URLSearchParams();
+  if (options?.active) params.set("active", options.active);
+  if (options?.q?.trim()) params.set("q", options.q.trim());
+  if (options?.sourceSystem) params.set("sourceSystem", options.sourceSystem);
+  if (options?.shift) params.set("shift", options.shift);
+  if (options?.functionalArea?.trim()) params.set("functionalArea", options.functionalArea.trim());
+  const query = params.toString();
+  return apiGet<{ employees: ReviewEmployee[] }>(
+    `/api/v1/documents/review-employees${query ? `?${query}` : ""}`,
+  );
+}
+
+export function fetchReviewEmployeeReference(): Promise<{ employees: ReviewEmployee[] }> {
+  return apiGet<{ employees: ReviewEmployee[] }>("/api/v1/documents/review-employees/reference");
+}
+
+export function createReviewEmployee(body: ReviewEmployeeCreateInput): Promise<ReviewEmployee> {
+  return apiSend<ReviewEmployee>("POST", "/api/v1/documents/review-employees", {
+    fullName: body.fullName,
+    employeeNumber: body.employeeNumber ?? null,
+    employmentOrganization: body.employmentOrganization ?? null,
+    sourceSystem: body.sourceSystem,
+    externalSourceId: body.externalSourceId ?? null,
+    shift: body.shift ?? null,
+    functionalArea: body.functionalArea ?? null,
+  });
+}
+
+export function updateReviewEmployee(
+  id: number,
+  body: ReviewEmployeeUpdateInput,
+): Promise<ReviewEmployee> {
+  return apiSend<ReviewEmployee>("PATCH", `/api/v1/documents/review-employees/${id}`, {
+    fullName: body.fullName,
+    employeeNumber: body.employeeNumber ?? null,
+    employmentOrganization: body.employmentOrganization ?? null,
+    externalSourceId: body.externalSourceId ?? null,
+    shift: body.shift ?? null,
+    functionalArea: body.functionalArea ?? null,
+  });
+}
+
+export function deactivateReviewEmployee(id: number): Promise<ReviewEmployee> {
+  return apiSend<ReviewEmployee>("POST", `/api/v1/documents/review-employees/${id}/deactivate`);
+}
+
+export function reactivateReviewEmployee(id: number): Promise<ReviewEmployee> {
+  return apiSend<ReviewEmployee>("POST", `/api/v1/documents/review-employees/${id}/reactivate`);
+}
+
+export function fetchReviewGroups(options?: {
+  active?: RosterActiveFilter;
+  q?: string;
+  shift?: string;
+  function?: string;
+}): Promise<{ groups: ReviewGroup[] }> {
+  const params = new URLSearchParams();
+  if (options?.active) params.set("active", options.active);
+  if (options?.q?.trim()) params.set("q", options.q.trim());
+  if (options?.shift) params.set("shift", options.shift);
+  if (options?.function) params.set("function", options.function);
+  const query = params.toString();
+  return apiGet<{ groups: ReviewGroup[] }>(
+    `/api/v1/documents/review-groups${query ? `?${query}` : ""}`,
+  );
+}
+
+export function fetchReviewGroup(
+  id: number,
+  options?: { includeInactiveMembers?: boolean },
+): Promise<ReviewGroupDetail> {
+  const params = new URLSearchParams();
+  if (options?.includeInactiveMembers) params.set("includeInactiveMembers", "true");
+  const query = params.toString();
+  return apiGet<ReviewGroupDetail>(
+    `/api/v1/documents/review-groups/${id}${query ? `?${query}` : ""}`,
+  );
+}
+
+export function createReviewGroup(body: ReviewGroupCreateInput): Promise<ReviewGroup> {
+  return apiSend<ReviewGroup>("POST", "/api/v1/documents/review-groups", {
+    code: body.code,
+    name: body.name,
+    shift: body.shift,
+    function: body.function,
+    description: body.description ?? null,
+    displayOrder: body.displayOrder ?? 0,
+  });
+}
+
+export function updateReviewGroup(id: number, body: ReviewGroupUpdateInput): Promise<ReviewGroup> {
+  return apiSend<ReviewGroup>("PATCH", `/api/v1/documents/review-groups/${id}`, {
+    name: body.name,
+    shift: body.shift,
+    function: body.function,
+    description: body.description ?? null,
+    displayOrder: body.displayOrder,
+  });
+}
+
+export function deactivateReviewGroup(id: number): Promise<ReviewGroup> {
+  return apiSend<ReviewGroup>("POST", `/api/v1/documents/review-groups/${id}/deactivate`);
+}
+
+export function reactivateReviewGroup(id: number): Promise<ReviewGroup> {
+  return apiSend<ReviewGroup>("POST", `/api/v1/documents/review-groups/${id}/reactivate`);
+}
+
+export function addReviewGroupMember(
+  groupId: number,
+  employeeId: number,
+): Promise<ReviewGroupMember> {
+  return apiSend<ReviewGroupMember>("POST", `/api/v1/documents/review-groups/${groupId}/members`, {
+    employeeId,
+  });
+}
+
+export function removeReviewGroupMember(
+  groupId: number,
+  memberId: number,
+): Promise<ReviewGroupMember> {
+  return apiSend<ReviewGroupMember>(
+    "POST",
+    `/api/v1/documents/review-groups/${groupId}/members/${memberId}/remove`,
   );
 }
 
@@ -770,6 +997,8 @@ export type ImportPreviewRow = {
   status: string | null;
   notes: string | null;
   matchedDocumentId: number | null;
+  matchedDocumentNotes: string | null;
+  notesChanged: boolean;
   matchesRegister: boolean;
   duplicateInWorkbook: boolean;
   warnings: ImportWarning[];

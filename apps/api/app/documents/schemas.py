@@ -15,10 +15,18 @@ from app.documents.reference import (
     MAX_DEPARTMENT_CODE_LENGTH,
     MAX_DEPARTMENT_DESCRIPTION,
     MAX_DEPARTMENT_NAME,
+    MAX_DOCUMENT_NOTES,
     MAX_DOCUMENT_NUMBER,
     MAX_DOCUMENT_OWNER,
     MAX_DOCUMENT_REVISION,
     MAX_DOCUMENT_TITLE,
+    MAX_EMPLOYEE_FULL_NAME,
+    MAX_EMPLOYEE_NUMBER,
+    MAX_EMPLOYEE_ORGANIZATION,
+    MAX_EXTERNAL_SOURCE_ID,
+    MAX_FUNCTIONAL_AREA,
+    MAX_REVIEW_GROUP_DESCRIPTION,
+    MAX_REVIEW_GROUP_NAME,
     MAX_SCHEDULE_CHANGE_REASON,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
@@ -126,6 +134,7 @@ class ControlledDocumentOut(CamelModel):
     last_completed_on: dt.date | None = None
     document_owner: str
     sharepoint_url: str | None = None
+    notes: str | None = None
     status: str
     status_label: str
     source: str
@@ -158,6 +167,7 @@ class ControlledDocumentCreate(CamelModel):
     last_completed_on: dt.date | None = None
     document_owner: str = Field(min_length=1, max_length=MAX_DOCUMENT_OWNER)
     sharepoint_url: str | None = Field(default=None, max_length=MAX_SHAREPOINT_URL)
+    notes: str | None = Field(default=None, max_length=MAX_DOCUMENT_NOTES)
     status: str = Field(default="active", max_length=20)
     source: str = Field(default="manual", max_length=20)
     source_id: str | None = Field(default=None, max_length=MAX_SOURCE_ID)
@@ -179,6 +189,7 @@ class ControlledDocumentUpdate(CamelModel):
     last_completed_on: dt.date | None = None
     document_owner: str = Field(min_length=1, max_length=MAX_DOCUMENT_OWNER)
     sharepoint_url: str | None = Field(default=None, max_length=MAX_SHAREPOINT_URL)
+    notes: str | None = Field(default=None, max_length=MAX_DOCUMENT_NOTES)
     status: str = Field(min_length=1, max_length=20)
     requires_secondary_approval: bool = False
     schedule_change_reason: str | None = Field(default=None, max_length=MAX_SCHEDULE_CHANGE_REASON)
@@ -518,6 +529,8 @@ class ImportPreviewRowOut(CamelModel):
     status: str | None = None
     notes: str | None = None
     matched_document_id: int | None = None
+    matched_document_notes: str | None = None
+    notes_changed: bool = False
     matches_register: bool = False
     duplicate_in_workbook: bool = False
     warnings: list[ImportWarningOut] = Field(default_factory=list)
@@ -628,3 +641,104 @@ class ImportRunDetailOut(ImportRunOut):
 
 class ImportRunListOut(CamelModel):
     items: list[ImportRunOut] = Field(default_factory=list)
+
+
+# --- Review roster / assignment groups (DOCCTRL-085) ---
+
+
+class ReviewEmployeeOut(CamelModel):
+    id: int
+    employee_id: uuid.UUID
+    employee_number: str | None = None
+    full_name: str
+    employment_organization: str | None = None
+    source_system: str
+    source_system_label: str
+    external_source_id: str | None = None
+    active: bool
+    shift: str | None = None
+    functional_area: str | None = None
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+class ReviewEmployeeListOut(CamelModel):
+    employees: list[ReviewEmployeeOut]
+
+
+class ReviewEmployeeCreate(CamelModel):
+    full_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_FULL_NAME)
+    employee_number: str | None = Field(default=None, max_length=MAX_EMPLOYEE_NUMBER)
+    employment_organization: str | None = Field(default=None, max_length=MAX_EMPLOYEE_ORGANIZATION)
+    source_system: str = Field(min_length=1, max_length=32)
+    external_source_id: str | None = Field(default=None, max_length=MAX_EXTERNAL_SOURCE_ID)
+    shift: str | None = Field(default=None, max_length=8)
+    functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
+
+
+class ReviewEmployeeUpdate(CamelModel):
+    full_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_FULL_NAME)
+    employee_number: str | None = Field(default=None, max_length=MAX_EMPLOYEE_NUMBER)
+    employment_organization: str | None = Field(default=None, max_length=MAX_EMPLOYEE_ORGANIZATION)
+    external_source_id: str | None = Field(default=None, max_length=MAX_EXTERNAL_SOURCE_ID)
+    shift: str | None = Field(default=None, max_length=8)
+    functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
+
+
+class ReviewGroupOut(CamelModel):
+    id: int
+    code: str
+    name: str
+    shift: str
+    shift_label: str
+    function: str
+    function_label: str
+    active: bool
+    description: str | None = None
+    display_order: int
+    member_count: int | None = None
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+class ReviewGroupListOut(CamelModel):
+    groups: list[ReviewGroupOut]
+
+
+class ReviewGroupCreate(CamelModel):
+    code: str = Field(min_length=2, max_length=32)
+    name: str = Field(min_length=1, max_length=MAX_REVIEW_GROUP_NAME)
+    shift: str = Field(min_length=1, max_length=8)
+    function: str = Field(min_length=1, max_length=32)
+    description: str | None = Field(default=None, max_length=MAX_REVIEW_GROUP_DESCRIPTION)
+    display_order: int = Field(ge=0, default=0)
+
+
+class ReviewGroupUpdate(CamelModel):
+    name: str = Field(min_length=1, max_length=MAX_REVIEW_GROUP_NAME)
+    shift: str = Field(min_length=1, max_length=8)
+    function: str = Field(min_length=1, max_length=32)
+    description: str | None = Field(default=None, max_length=MAX_REVIEW_GROUP_DESCRIPTION)
+    display_order: int = Field(ge=0)
+
+
+class ReviewGroupMemberOut(CamelModel):
+    id: int
+    group_id: int
+    employee_id: int
+    employee_public_id: uuid.UUID
+    employee_number: str | None = None
+    full_name: str
+    source_system: str
+    employee_active: bool
+    active: bool
+    joined_at: dt.datetime
+    left_at: dt.datetime | None = None
+
+
+class ReviewGroupDetailOut(ReviewGroupOut):
+    members: list[ReviewGroupMemberOut] = Field(default_factory=list)
+
+
+class ReviewGroupMemberAdd(CamelModel):
+    employee_id: int = Field(ge=1)

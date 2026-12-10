@@ -4,6 +4,7 @@ DOCCTRL-010 created the department catalog. DOCCTRL-020 adds optional
 description for administration. DOCCTRL-030 adds the controlled-document
 register. DOCCTRL-040 adds review cycles and required-change actions.
 DOCCTRL-065C adds workbook import approvals, runs, and row lineage.
+DOCCTRL-085 adds the review employee roster and assignment groups.
 """
 
 import datetime as dt
@@ -36,21 +37,33 @@ from app.documents.reference import (
     DOCUMENT_SOURCES,
     DOCUMENT_STATUSES,
     DOCUMENT_TYPES,
+    EMPLOYEE_SOURCE_SYSTEMS,
     MAX_ARCHIVE_REASON,
     MAX_CLASSIFICATION_DESCRIPTION,
     MAX_DEPARTMENT_DESCRIPTION,
+    MAX_DOCUMENT_NOTES,
     MAX_DOCUMENT_NUMBER,
     MAX_DOCUMENT_OWNER,
     MAX_DOCUMENT_REVISION,
     MAX_DOCUMENT_TITLE,
+    MAX_EMPLOYEE_FULL_NAME,
+    MAX_EMPLOYEE_NUMBER,
+    MAX_EMPLOYEE_ORGANIZATION,
+    MAX_EXTERNAL_SOURCE_ID,
+    MAX_FUNCTIONAL_AREA,
     MAX_RESOLUTION_NOTES,
     MAX_REVIEW_ACTION_TEXT,
+    MAX_REVIEW_GROUP_DESCRIPTION,
+    MAX_REVIEW_GROUP_NAME,
     MAX_REVIEW_NOTES,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
     REVIEW_ACTION_STATUSES,
     REVIEW_FREQUENCY_UNITS,
+    REVIEW_GROUP_CODE_PATTERN,
+    REVIEW_GROUP_FUNCTIONS,
     REVIEW_OUTCOMES,
+    REVIEW_SHIFTS,
     REVIEW_STATUSES,
 )
 
@@ -209,6 +222,10 @@ class ControlledDocument(Base):
             "sharepoint_url IS NULL OR sharepoint_url ~* '^https://'",
             name="sharepoint_url_https",
         ),
+        CheckConstraint(
+            _text("notes", MAX_DOCUMENT_NOTES, optional=True),
+            name="notes",
+        ),
         CheckConstraint(_in("status", DOCUMENT_STATUSES), name="status"),
         CheckConstraint(_in("source", DOCUMENT_SOURCES), name="source"),
         CheckConstraint(_text("source_id", MAX_SOURCE_ID, optional=True), name="source_id"),
@@ -254,6 +271,7 @@ class ControlledDocument(Base):
     last_completed_on: Mapped[dt.date | None] = mapped_column(Date)
     document_owner: Mapped[str] = mapped_column(Text, nullable=False)
     sharepoint_url: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
     source: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'manual'"))
     source_id: Mapped[str | None] = mapped_column(Text)
@@ -564,3 +582,168 @@ class DocumentImportRunRow(Base):
     )
 
     run: Mapped[DocumentImportRun] = relationship(back_populates="rows")
+
+
+class ReviewEmployee(Base):
+    """Document Control review roster person (independent of application users).
+
+    Designed for future OperatorHub / Mundy MOM sync via ``source_system`` +
+    ``external_source_id`` without duplicating employees. Soft-deactivate only.
+    DOCCTRL-086 can snapshot these rows onto review assignments.
+    """
+
+    __tablename__ = "review_employees"
+    __table_args__ = (
+        UniqueConstraint("employee_id", name="uq_review_employees_employee_id"),
+        CheckConstraint(
+            _text("full_name", MAX_EMPLOYEE_FULL_NAME),
+            name="full_name",
+        ),
+        CheckConstraint(
+            _text("employee_number", MAX_EMPLOYEE_NUMBER, optional=True),
+            name="employee_number",
+        ),
+        CheckConstraint(
+            _text("employment_organization", MAX_EMPLOYEE_ORGANIZATION, optional=True),
+            name="employment_organization",
+        ),
+        CheckConstraint(_in("source_system", EMPLOYEE_SOURCE_SYSTEMS), name="source_system"),
+        CheckConstraint(
+            _text("external_source_id", MAX_EXTERNAL_SOURCE_ID, optional=True),
+            name="external_source_id",
+        ),
+        CheckConstraint(
+            "shift IS NULL OR " + _in("shift", REVIEW_SHIFTS),
+            name="shift",
+        ),
+        CheckConstraint(
+            _text("functional_area", MAX_FUNCTIONAL_AREA, optional=True),
+            name="functional_area",
+        ),
+        Index("ix_review_employees_active", "active"),
+        Index("ix_review_employees_source_system", "source_system"),
+        Index("ix_review_employees_full_name", "full_name"),
+        Index(
+            "uq_review_employees_source_external",
+            "source_system",
+            "external_source_id",
+            unique=True,
+            postgresql_where=text("external_source_id IS NOT NULL"),
+        ),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    employee_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    employee_number: Mapped[str | None] = mapped_column(Text)
+    full_name: Mapped[str] = mapped_column(Text, nullable=False)
+    employment_organization: Mapped[str | None] = mapped_column(Text)
+    source_system: Mapped[str] = mapped_column(Text, nullable=False)
+    external_source_id: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    shift: Mapped[str | None] = mapped_column(Text)
+    functional_area: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    memberships: Mapped[list["ReviewGroupMember"]] = relationship(back_populates="employee")
+
+
+class ReviewGroup(Base):
+    """Configurable SOP review assignment group (shift × function).
+
+    DOCCTRL-086 may assign one or more groups to a review and expand membership
+    into individual employee assignments with a frozen snapshot.
+    """
+
+    __tablename__ = "review_groups"
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_review_groups_code"),
+        CheckConstraint(f"code ~ '{REVIEW_GROUP_CODE_PATTERN}'", name="code"),
+        CheckConstraint(_text("name", MAX_REVIEW_GROUP_NAME), name="name"),
+        CheckConstraint(_in("shift", REVIEW_SHIFTS), name="shift"),
+        CheckConstraint(_in("function", REVIEW_GROUP_FUNCTIONS), name="function"),
+        CheckConstraint(
+            _text("description", MAX_REVIEW_GROUP_DESCRIPTION, optional=True),
+            name="description",
+        ),
+        CheckConstraint("display_order >= 0", name="display_order"),
+        Index("ix_review_groups_active", "active"),
+        Index("ix_review_groups_shift_function", "shift", "function"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    shift: Mapped[str] = mapped_column(Text, nullable=False)
+    function: Mapped[str] = mapped_column(Text, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    description: Mapped[str | None] = mapped_column(Text)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    members: Mapped[list["ReviewGroupMember"]] = relationship(back_populates="group")
+
+
+class ReviewGroupMember(Base):
+    """Membership of a roster employee in a review group.
+
+    Soft-remove only (``active=false``, ``left_at``). One row per
+    group+employee; re-adding reactivates the same row for history continuity.
+    """
+
+    __tablename__ = "review_group_members"
+    __table_args__ = (
+        UniqueConstraint(
+            "group_id",
+            "employee_id",
+            name="uq_review_group_members_group_employee",
+        ),
+        CheckConstraint(
+            "(active = true AND left_at IS NULL) OR (active = false)",
+            name="active_left",
+        ),
+        Index("ix_review_group_members_group_id", "group_id"),
+        Index("ix_review_group_members_employee_id", "employee_id"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.review_groups.id"),
+        nullable=False,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.review_employees.id"),
+        nullable=False,
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    joined_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    left_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    group: Mapped[ReviewGroup] = relationship(back_populates="members")
+    employee: Mapped[ReviewEmployee] = relationship(back_populates="memberships")

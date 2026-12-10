@@ -775,7 +775,8 @@ export function DocumentsImportPage({
                     <th className="py-2 pr-3 font-medium">Row</th>
                     <th className="py-2 pr-3 font-medium">Disposition</th>
                     <th className="py-2 pr-3 font-medium">Document</th>
-                    <th className="py-2 font-medium">Title</th>
+                    <th className="py-2 pr-3 font-medium">Title</th>
+                    <th className="py-2 font-medium">Notes</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -798,7 +799,12 @@ export function DocumentsImportPage({
                       <td className="py-2 pr-3 tabular-nums">{row.excelRow}</td>
                       <td className="py-2 pr-3">{DISPOSITIONS[row.disposition]}</td>
                       <td className="py-2 pr-3">{row.documentNumber ?? "—"}</td>
-                      <td className="py-2">{row.title ?? "—"}</td>
+                      <td className="py-2 pr-3">{row.title ?? "—"}</td>
+                      <td className="py-2 whitespace-pre-wrap">
+                        {row.notesChanged
+                          ? `Update: ${row.matchedDocumentNotes ?? "—"} → ${row.notes ?? "—"}`
+                          : (row.notes ?? "—")}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1081,7 +1087,18 @@ function ResolutionPanel({
           label="Exception types"
           value={row.exceptionTypes.length ? row.exceptionTypes.join("; ") : null}
         />
+        <Detail label="Workbook notes" value={row.notes} />
+        {row.disposition === "potential_update" ? (
+          <Detail label="Current register notes" value={row.matchedDocumentNotes} />
+        ) : null}
       </dl>
+
+      {row.disposition === "potential_update" && row.notesChanged ? (
+        <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+          Document notes will change if this update is approved. Existing notes are preserved when
+          the workbook notes cell is empty.
+        </p>
+      ) : null}
 
       {row.warnings.length ? (
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
@@ -1272,7 +1289,7 @@ function Detail({ label, value }: { label: string; value: string | null | undefi
   return (
     <div>
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-medium">{value || "—"}</dd>
+      <dd className="whitespace-pre-wrap font-medium">{value || "—"}</dd>
     </div>
   );
 }

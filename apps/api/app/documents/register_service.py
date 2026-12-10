@@ -25,6 +25,7 @@ from app.documents.reference import (
     DOCUMENT_TYPES,
     DUE_SOON_DAYS,
     MAX_ARCHIVE_REASON,
+    MAX_DOCUMENT_NOTES,
     MAX_DOCUMENT_NUMBER,
     MAX_DOCUMENT_OWNER,
     MAX_DOCUMENT_REVISION,
@@ -232,6 +233,22 @@ def _normalize_source_id(value: str | None) -> str | None:
     return text
 
 
+def _normalize_notes(value: str | None) -> str | None:
+    """Document-level notes. Preserves line breaks; distinct from review findings."""
+    if value is None:
+        return None
+    text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return None
+    if len(text) > MAX_DOCUMENT_NOTES:
+        raise DocumentRuleError(
+            "notes_too_long",
+            f"Keep document notes under {MAX_DOCUMENT_NOTES} characters.",
+            field="notes",
+        )
+    return text
+
+
 def _normalize_reason(value: str, *, field: str, max_len: int) -> str:
     text = _collapse(value)
     if not text:
@@ -319,6 +336,7 @@ def _snapshot(row: ControlledDocument) -> dict[str, Any]:
         ),
         "document_owner": row.document_owner,
         "sharepoint_url": row.sharepoint_url,
+        "notes": row.notes,
         "status": row.status,
         "source": row.source,
         "source_id": row.source_id,
@@ -356,6 +374,7 @@ def _out(row: ControlledDocument, *, today: dt.date) -> ControlledDocumentOut:
         last_completed_on=row.last_completed_on,
         document_owner=row.document_owner,
         sharepoint_url=row.sharepoint_url,
+        notes=row.notes,
         status=row.status,
         status_label=DOCUMENT_STATUSES[row.status],
         source=row.source,
@@ -550,6 +569,7 @@ def create_controlled_document(
     revision = _normalize_revision(request.revision)
     owner = _normalize_owner(request.document_owner)
     url = validate_sharepoint_url(request.sharepoint_url)
+    notes = _normalize_notes(request.notes)
     status = _normalize_status(request.status or DEFAULT_DOCUMENT_STATUS)
     source = _normalize_source(request.source or DEFAULT_DOCUMENT_SOURCE)
     source_id = _normalize_source_id(request.source_id)
@@ -581,6 +601,7 @@ def create_controlled_document(
         last_completed_on=request.last_completed_on,
         document_owner=owner,
         sharepoint_url=url,
+        notes=notes,
         status=status,
         source=source,
         source_id=source_id,
@@ -687,6 +708,8 @@ def update_controlled_document(
     row.last_completed_on = request.last_completed_on
     row.document_owner = owner
     row.sharepoint_url = url
+    if "notes" in request.model_fields_set:
+        row.notes = _normalize_notes(request.notes)
     row.status = status
     row.requires_secondary_approval = bool(request.requires_secondary_approval)
     _touch(row, actor)
