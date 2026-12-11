@@ -80,7 +80,8 @@ export type ControlledDocument = {
   classificationId: number | null;
   classificationCode: string | null;
   classificationName: string | null;
-  revision: string;
+  revision: string | null;
+  revisionLabel: string;
   revisionEffectiveDate: string | null;
   reviewFrequencyDays: number;
   reviewFrequencyUnit: ReviewFrequencyUnit | string;
@@ -110,7 +111,7 @@ export type ControlledDocumentCreateInput = {
   departmentId: number;
   documentType: string;
   classificationId?: number | null;
-  revision: string;
+  revision?: string | null;
   revisionEffectiveDate?: string | null;
   reviewFrequencyDays: number;
   reviewFrequencyUnit?: ReviewFrequencyUnit;
@@ -737,7 +738,8 @@ export type DocumentReview = {
   documentType: string;
   departmentCode: string;
   departmentName: string;
-  documentRevision: string;
+  documentRevision: string | null;
+  documentRevisionLabel: string;
   sharepointUrl: string | null;
   status: ReviewStatus | string;
   statusLabel: string;

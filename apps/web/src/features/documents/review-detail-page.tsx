@@ -206,7 +206,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   useEffect(() => {
     if (review) {
       setFeedback(feedbackFromReview(review));
-      setSignOffRevision(review.revisionAtSignOff ?? review.documentRevision);
+      setSignOffRevision(review.revisionAtSignOff ?? review.documentRevision ?? "");
     }
   }, [review]);
 
@@ -605,7 +605,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           </div>
           <div>
             <dt className="text-muted-foreground">Revision</dt>
-            <dd className="font-mono text-xs">{review.documentRevision}</dd>
+            <dd className="font-mono text-xs">{review.documentRevisionLabel}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Review due</dt>
@@ -967,7 +967,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             <section ref={signoffRef} className={cn(panelClassName, "space-y-3 p-4")}>
               <h2 className="text-sm font-semibold">Revision verification and sign-off</h2>
               <TextField
-                label="Document revision"
+                label="Document revision (verified)"
                 value={signOffRevision}
                 required
                 maxLength={50}

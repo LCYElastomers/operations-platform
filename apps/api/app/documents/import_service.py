@@ -542,7 +542,7 @@ def _create_row(
             department_id=row.department_id or 0,
             document_type=row.document_type or "sop",
             classification_id=row.classification_id,
-            revision=row.revision or "",
+            revision=(row.revision.strip() if row.revision and row.revision.strip() else None),
             revision_effective_date=row.effective_date,
             review_frequency_days=row.review_frequency_days or 365,
             review_frequency_unit=row.review_frequency_unit or "days",  # type: ignore[arg-type]
@@ -589,7 +589,11 @@ def _update_row(
             department_id=row.department_id or current.department_id,
             document_type=row.document_type or current.document_type,
             classification_id=row.classification_id,
-            revision=row.revision or current.revision,
+            revision=(
+                row.revision.strip()
+                if row.revision and row.revision.strip()
+                else current.revision
+            ),
             revision_effective_date=row.effective_date,
             review_frequency_days=row.review_frequency_days or current.review_frequency_days,
             review_frequency_unit=(

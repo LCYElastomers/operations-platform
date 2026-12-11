@@ -195,6 +195,14 @@ MAX_SOURCE_ID = 200
 MAX_ARCHIVE_REASON = 1000
 MAX_SCHEDULE_CHANGE_REASON = 1000
 
+# Display label when controlled_documents.revision is NULL (never invent a value).
+REVISION_NOT_VERIFIED_LABEL = "Not Verified"
+
+
+def format_revision_display(revision: str | None) -> str:
+    text = (revision or "").strip()
+    return text if text else REVISION_NOT_VERIFIED_LABEL
+
 # Postgres expression matching ``normalize_document_number_key`` in service.
 DOCUMENT_NUMBER_KEY_SQL = "lower(regexp_replace(btrim(document_number), '\\s+', ' ', 'g'))"
 

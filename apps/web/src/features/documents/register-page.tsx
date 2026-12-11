@@ -107,7 +107,7 @@ function toDraft(row: ControlledDocument): Draft {
     departmentId: String(row.departmentId),
     documentType: row.documentType,
     classificationId: row.classificationId != null ? String(row.classificationId) : "",
-    revision: row.revision,
+    revision: row.revision ?? "",
     revisionEffectiveDate: row.revisionEffectiveDate ?? "",
     reviewFrequencyDays: String(row.reviewFrequencyDays),
     reviewFrequencyUnit: (row.reviewFrequencyUnit as ReviewFrequencyUnit) || "days",
@@ -129,7 +129,7 @@ function payloadFromDraft(form: Draft) {
     departmentId: Number(form.departmentId),
     documentType: form.documentType,
     classificationId: form.classificationId ? Number(form.classificationId) : null,
-    revision: form.revision,
+    revision: form.revision.trim() ? form.revision.trim() : null,
     revisionEffectiveDate: form.revisionEffectiveDate || null,
     reviewFrequencyDays: Number(form.reviewFrequencyDays) || 1,
     reviewFrequencyUnit: form.reviewFrequencyUnit,
@@ -278,8 +278,9 @@ export function DocumentsRegisterPage({
         cell: ({ row }) => row.original.classificationName ?? "—",
       },
       {
-        accessorKey: "revision",
+        id: "revision",
         header: "Revision",
+        cell: ({ row }) => row.original.revisionLabel,
       },
       {
         accessorKey: "revisionEffectiveDate",
@@ -579,7 +580,7 @@ export function DocumentsRegisterPage({
               </div>
               <div>
                 <dt className="text-muted-foreground">Revision</dt>
-                <dd className="font-medium">{viewing.revision}</dd>
+                <dd className="font-medium">{viewing.revisionLabel}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">Status</dt>
@@ -823,9 +824,8 @@ function DocumentForm({
       <TextField
         label="Revision"
         value={form.revision}
-        required
         maxLength={50}
-        hint='Text labels are allowed (for example "New" or "A").'
+        hint='Leave blank for Not Verified. Text labels are allowed (for example "New" or "A"). Final review sign-off still requires a verified revision.'
         error={fieldError(error, "revision")}
         onChange={(e) => setForm({ ...form, revision: e.target.value })}
       />

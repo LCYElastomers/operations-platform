@@ -33,12 +33,14 @@ from app.documents import (
     dashboard_service,
     import_preview,
     import_service,
+    operatorhub_import,
     register_service,
     review_export,
     review_service,
     roster_service,
     service,
 )
+from app.documents.operatorhub_source import OperatorHubSourceError
 from app.documents.review_pdf import REVIEW_PDF_TYPES
 from app.documents.schemas import (
     ActiveFilter,
@@ -77,6 +79,10 @@ from app.documents.schemas import (
     ImportRunDetailOut,
     ImportRunListOut,
     ImportUploadIn,
+    OperatorHubApprovalCreateIn,
+    OperatorHubExecuteIn,
+    OperatorHubPreviewIn,
+    OperatorHubPreviewOut,
     ReviewComplianceFilter,
     ReviewEmployeeAssignmentUpdate,
     ReviewEmployeeCreate,
@@ -1154,6 +1160,124 @@ def get_document_import_run(_importer: Importer, db: Db, run_id: uuid.UUID) -> I
     try:
         return import_service.get_import_run(db, run_id)
     except import_service.ImportServiceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.post("/imports/operatorhub/preview", response_model=OperatorHubPreviewOut)
+def preview_operatorhub_import(
+    _importer: Importer, db: Db, body: OperatorHubPreviewIn
+) -> OperatorHubPreviewOut:
+    """Extract OperatorHub SOP metadata (SELECT-only) and preview import readiness.
+
+    Does not create or update Document Control records.
+    """
+    try:
+        result = operatorhub_import.preview_operatorhub(
+            db, resolutions=body.row_resolutions
+        )
+    except OperatorHubSourceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except operatorhub_import.OperatorHubImportError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+    db.rollback()
+    return result
+
+
+@router.post("/imports/operatorhub/approvals", response_model=ImportApprovalOut)
+def create_operatorhub_import_approval(
+    importer: Importer, db: Db, body: OperatorHubApprovalCreateIn
+) -> ImportApprovalOut:
+    """Bind approval to the current OperatorHub extract fingerprint and resolutions."""
+    try:
+        result = operatorhub_import.create_approval(
+            db,
+            approved_source_ids=body.approved_source_ids,
+            resolutions=body.row_resolutions,
+            actor=_actor(importer),
+        )
+        return _commit(db, result)
+    except OperatorHubSourceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except operatorhub_import.OperatorHubImportError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.post(
+    "/imports/operatorhub/approvals/{approval_id}/execute",
+    response_model=ImportRunDetailOut,
+)
+def execute_operatorhub_import(
+    importer: Importer,
+    db: Db,
+    approval_id: uuid.UUID,
+    body: OperatorHubExecuteIn,
+) -> ImportRunDetailOut:
+    """Re-extract, revalidate, and import approved SOPs. Requires confirm=true."""
+    if not body.confirm:
+        raise _error(
+            status.HTTP_400_BAD_REQUEST,
+            "confirmation_required",
+            "Confirm that approved OperatorHub SOPs should be created or updated.",
+        )
+    try:
+        result = operatorhub_import.execute_import(
+            db,
+            approval_id,
+            confirm=body.confirm,
+            approved_source_ids=body.approved_source_ids,
+            resolutions=body.row_resolutions,
+            actor=_actor(importer),
+        )
+        return _commit(db, result)
+    except OperatorHubSourceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except operatorhub_import.OperatorHubImportError as error:
+        if error.error == "import_failed":
+            try:
+                db.commit()
+            except SQLAlchemyError:
+                logger.exception("operatorhub import failed-run history commit failed")
+                db.rollback()
+        else:
+            db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        logger.exception("operatorhub import execute failed")
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.get("/imports/operatorhub/runs", response_model=ImportRunListOut)
+def list_operatorhub_import_runs(_importer: Importer, db: Db) -> ImportRunListOut:
+    try:
+        return operatorhub_import.list_operatorhub_runs(db)
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.get("/imports/operatorhub/runs/{run_id}", response_model=ImportRunDetailOut)
+def get_operatorhub_import_run(
+    _importer: Importer, db: Db, run_id: uuid.UUID
+) -> ImportRunDetailOut:
+    try:
+        return operatorhub_import.verify_import_run(db, run_id)
+    except operatorhub_import.OperatorHubImportError as error:
         db.rollback()
         raise _error(error.status_code, error.error, error.message) from None
     except SQLAlchemyError:

@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     # Kept as SecretStr so it is never rendered in logs or reprs.
     database_url: SecretStr | None = None
 
+    # Read-only OperatorHub (operator_exam) connector URL. Must use a
+    # SELECT-only role on Sop / SopPlantArea / PlantArea — never the writable
+    # operator_exam_app application account. Refused if unset when OH import runs.
+    operatorhub_database_url: SecretStr | None = None
+
     # Where the moisture API reads from. "fixture" serves the labeled
     # development fixture (refused in production); "database" reads current
     # versions from quality.finishing_measurements.
@@ -182,7 +187,7 @@ class Settings(BaseSettings):
             and self.email_redirect_to is not None
         )
 
-    @field_validator("database_url", mode="before")
+    @field_validator("database_url", "operatorhub_database_url", mode="before")
     @classmethod
     def _blank_database_url_is_unset(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -214,6 +219,26 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DATABASE_URL must not target operations_platform when "
                 f"ENVIRONMENT={self.environment}; use operations_platform_dev"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _operatorhub_database_is_source_only(self) -> Self:
+        """OperatorHub URL must target operator_exam, never Operations Platform DBs."""
+        if self.operatorhub_database_url is None:
+            return self
+        parsed = make_url(self.operatorhub_database_url.get_secret_value())
+        if parsed.database != "operator_exam":
+            raise ValueError(
+                "OPERATORHUB_DATABASE_URL must target database operator_exam "
+                f"(got {parsed.database!r})"
+            )
+        if parsed.database in {PRODUCTION_SHAPED_DATABASE_NAME, "operations_platform_dev"}:
+            raise ValueError("OPERATORHUB_DATABASE_URL must not target Operations Platform")
+        if (parsed.username or "").casefold() == "operator_exam_app":
+            raise ValueError(
+                "OPERATORHUB_DATABASE_URL must not use writable account operator_exam_app; "
+                "use a dedicated SELECT-only role"
             )
         return self
 

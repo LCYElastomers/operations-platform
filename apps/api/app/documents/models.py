@@ -6,6 +6,7 @@ register. DOCCTRL-040 adds review cycles and required-change actions.
 DOCCTRL-065C adds workbook import approvals, runs, and row lineage.
 DOCCTRL-085 adds the review employee roster and assignment groups.
 DOCCTRL-086 adds review group assignments and frozen employee assignment rows.
+DOCCTRL-090 makes controlled_documents.revision nullable (unverified).
 """
 
 import datetime as dt
@@ -208,7 +209,9 @@ class ControlledDocument(Base):
         ),
         CheckConstraint(_text("title", MAX_DOCUMENT_TITLE), name="title"),
         CheckConstraint(_in("document_type", DOCUMENT_TYPES), name="document_type"),
-        CheckConstraint(_text("revision", MAX_DOCUMENT_REVISION), name="revision"),
+        CheckConstraint(
+            _text("revision", MAX_DOCUMENT_REVISION, optional=True), name="revision"
+        ),
         CheckConstraint("review_frequency_days >= 1", name="review_frequency_days"),
         CheckConstraint(
             _in("review_frequency_unit", REVIEW_FREQUENCY_UNITS),
@@ -264,7 +267,7 @@ class ControlledDocument(Base):
     classification_id: Mapped[int | None] = mapped_column(
         ForeignKey(f"{DOCUMENTS_SCHEMA}.document_classifications.id")
     )
-    revision: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[str | None] = mapped_column(Text)
     revision_effective_date: Mapped[dt.date | None] = mapped_column(Date)
     review_frequency_days: Mapped[int] = mapped_column(Integer, nullable=False)
     review_frequency_unit: Mapped[str] = mapped_column(

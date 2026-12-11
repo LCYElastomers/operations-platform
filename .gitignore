@@ -57,3 +57,7 @@ payloads/
 *.mdb
 *.laccdb
 *.ldb
+
+# Local DBA password fills (never commit)
+scripts/sql/*.LOCAL.sql
+

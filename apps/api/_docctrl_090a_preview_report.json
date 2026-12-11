@@ -1,0 +1,596 @@
+{
+  "source": {
+    "host": "192.168.50.12",
+    "database": "operator_exam",
+    "user": "operator_exam_app",
+    "sop_privileges": [
+      "DELETE",
+      "INSERT",
+      "REFERENCES",
+      "SELECT",
+      "TRIGGER",
+      "TRUNCATE",
+      "UPDATE"
+    ],
+    "has_write_privileges_on_Sop": true
+  },
+  "destination": {
+    "host": "192.168.50.12",
+    "database": "operations_platform_dev",
+    "user": "operations_platform_dev_user"
+  },
+  "sop_counts": {
+    "total": 204,
+    "active_not_archived": 203,
+    "archived": 1,
+    "inactive_flag": 0
+  },
+  "sop_columns": [
+    {
+      "column_name": "id",
+      "data_type": "uuid",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "number",
+      "data_type": "text",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "title",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "revision",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "description",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "isActive",
+      "data_type": "boolean",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "legacyId",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "createdAt",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "updatedAt",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "createdById",
+      "data_type": "uuid",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "updatedById",
+      "data_type": "uuid",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "documentPath",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "jobPosition",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "sharePointUrl",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "sharePointLinkStatus",
+      "data_type": "USER-DEFINED",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "sharePointVerifiedAt",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "sharePointVerifiedById",
+      "data_type": "uuid",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "reviewFrequencyDays",
+      "data_type": "integer",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "dueNext",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "dateCompleted",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "dateLastIssuedForReview",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "needsReview",
+      "data_type": "boolean",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "reviewedAt",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "reviewedById",
+      "data_type": "uuid",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "reviewerNotes",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "isArchived",
+      "data_type": "boolean",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "archivedAt",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "archivedById",
+      "data_type": "uuid",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "archiveReason",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "dataSource",
+      "data_type": "USER-DEFINED",
+      "is_nullable": "NO"
+    },
+    {
+      "column_name": "legacyCid",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "trainingRecordId",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "importedProcedureNo",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "importedArea",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "importedJobPosition",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "importedSharePointUrl",
+      "data_type": "text",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "importedAt",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES"
+    },
+    {
+      "column_name": "requiresSecondaryApproval",
+      "data_type": "boolean",
+      "is_nullable": "NO"
+    }
+  ],
+  "extracted_count": 204,
+  "data_quality_exception_count": 204,
+  "data_quality_exception_issue_counts": {
+    "missing_revision": 204,
+    "missing_title": 6,
+    "missing_review_frequency": 10,
+    "missing_due_next": 22,
+    "missing_sharepoint_url": 6,
+    "missing_plant_area": 9
+  },
+  "data_quality_exceptions_sample": [
+    {
+      "id": "f6ccdba8-9df5-4b05-a378-cc8cf67baed2",
+      "number": "100.10.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "c02de163-9358-40bf-b280-30a5369b19dd",
+      "number": "100.11.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "682c292a-8fba-415d-b312-5627629b547c",
+      "number": "100.11.2",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "649458ba-cc86-440d-bc05-663018f62756",
+      "number": "100.1.1b",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "bb9a6be6-853c-4126-a380-959214417f93",
+      "number": "100.1.1b(1)",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "9793385b-9341-412e-83fe-8611a2f3d2c3",
+      "number": "100.2.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "0b74e207-3ac7-4744-acb9-0a5287b548b9",
+      "number": "100.3.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "2379fc12-9219-46ce-a9fa-647fa504e97f",
+      "number": "100.4.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "85fc8961-5c5f-4c41-b9da-a267c8f785ab",
+      "number": "100.5.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "087f4045-3f8d-4cb9-96c8-58dc6f32b709",
+      "number": "100.6.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "0f85b794-75ed-47fb-add4-712037928323",
+      "number": "100.7.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "45955f68-eb76-4254-b1f8-a089277de0d1",
+      "number": "100.9.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "e074febf-94bb-4039-b881-cb9f39487096",
+      "number": "100.9.2",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "461699b8-19ff-4561-9f10-f6aeac6dfcda",
+      "number": "200.1.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "5eefdc7b-a74c-4f69-8684-c709e52568b0",
+      "number": "200.1.2",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "c1311db0-daef-435e-88d5-cedff9c7703a",
+      "number": "200.1.3",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "daa6816a-2797-469b-93a5-8fa3b536bf54",
+      "number": "200.1.4",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "ce72cbb7-7c1d-4152-a2c8-d7ffecffcb2a",
+      "number": "200.1.5",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "6942885c-db87-4d6a-8f88-cb40fa314fe9",
+      "number": "200.2.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "ae227ba6-17b3-4b48-9c0a-cc1a81dedb33",
+      "number": "200.2.2",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "ecd2b8e6-7936-41a0-acbb-86f65118b205",
+      "number": "200.2.3",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "a0317a29-65e1-46d6-9992-4562e8f1c070",
+      "number": "200.2.4",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "d545d729-d63c-40be-9be2-7f26c867eb24",
+      "number": "200.2.5",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "fc6f0a4f-56c7-4a05-a3ee-ad503568537c",
+      "number": "200.2.6",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "9e719a4f-79b3-4e0e-bfc7-5189e136a0b5",
+      "number": "300.1.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "6d7a03ab-1961-4d80-9dc5-4b3dd02752a9",
+      "number": "300.1.2",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "38e9a37d-7769-4b08-a6f1-c882a98cf171",
+      "number": "300.1.3",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "96dd2976-7e6e-469c-965d-26d7c5404bea",
+      "number": "300.1.4",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "2ad8fcb3-a3a9-401b-9498-99a7fda859da",
+      "number": "300.1.5",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "9dc2ba0d-b83e-4c95-ab68-f45ec29b814b",
+      "number": "300.1.6",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "3dff6f2a-e621-4d45-aaeb-6c39f7659a6f",
+      "number": "300.1.7",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "f0edf0a9-4a45-4e97-b8fc-a3e6581fea8d",
+      "number": "400.1.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "11c5d2bc-2b5f-413e-be61-9417891e6d28",
+      "number": "400.1.1.1",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "fe655ea7-79a5-45b7-b853-9647dc711d4b",
+      "number": "400.1.11",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "9ba5007e-20c2-49ad-816c-87380b985f78",
+      "number": "400.1.12a",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "76b7eded-1e62-451c-a4f0-6527dfd69192",
+      "number": "400.1.1a",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "565830e5-0be0-42ce-8810-0eba0f19ba73",
+      "number": "400.1.2",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "7398870e-7e2b-461a-8318-cb377697d8c4",
+      "number": "400.1.3",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "e5bf15f1-305a-4d28-b3a3-5473d5e324b0",
+      "number": "400.1.4",
+      "issues": [
+        "missing_revision"
+      ]
+    },
+    {
+      "id": "5cd85a44-5e10-4c33-9ade-1a05d7639b41",
+      "number": "400.1.5",
+      "issues": [
+        "missing_revision"
+      ]
+    }
+  ],
+  "operatorhub_duplicate_numbers": [],
+  "destination_prod_department": {
+    "id": 1,
+    "code": "PROD",
+    "name": "Production",
+    "active": true
+  },
+  "destination_controlled_document_count": 15,
+  "duplicate_conflicts_count": 0,
+  "duplicate_conflicts_sample": [],
+  "existing_operatorhub_source_id_matches": [],
+  "proposed_field_mapping": {
+    "Sop.id": "controlled_documents.source_id = 'operatorhub:' || uuid; source='operatorhub'",
+    "Sop.number": "controlled_documents.document_number",
+    "Sop.title": "controlled_documents.title",
+    "Sop.revision": "controlled_documents.revision (NULL/blank \u2192 exception; do not invent)",
+    "Sop.reviewFrequencyDays": "controlled_documents.review_frequency_days + unit=days",
+    "Sop.dueNext": "controlled_documents.due_next (date only; do not auto-correct)",
+    "Sop.sharePointUrl|documentPath": "controlled_documents.sharepoint_url (HTTPS required)",
+    "Sop.isArchived/isActive": "status archived|inactive|active mapping",
+    "department": "documents.departments PROD (Production) \u2014 OperatorHub has no department",
+    "SopPlantArea/PlantArea.code": "preserve as notes or future classification/plant-area metadata; not exam links",
+    "SopReview / questions / exams": "OUT OF SCOPE \u2014 do not import"
+  },
+  "import_readiness": {
+    "preview_only": true,
+    "execute_allowed": false,
+    "blocking_issues": [
+      "Source PostgreSQL role is not SELECT-only on \"Sop\"; provision a dedicated read-only account before connector enablement.",
+      "All 204 SOPs lack revision; Document Control requires revision and DOCCTRL-090A forbids inventing values."
+    ],
+    "warnings": [
+      "204 SOPs have data-quality exceptions requiring review before import.",
+      "3 document numbers look like URLs/filenames or are oversized."
+    ],
+    "ready_for_execute": false,
+    "note": "DOCCTRL-090A stops at preview/assessment. No records were imported."
+  },
+  "sharepoint_url_stats": {
+    "https_ok": 198,
+    "missing": 6,
+    "not_https": 0
+  },
+  "plant_area_stats": {
+    "with_plant_area": 195,
+    "missing_plant_area": 9,
+    "codes": [
+      {
+        "code": "300",
+        "n": 154
+      },
+      {
+        "code": "FINISHING",
+        "n": 41
+      }
+    ]
+  },
+  "document_number_anomalies": [
+    {
+      "number": "SOP AllItems.aspx",
+      "issues": [
+        "number_looks_like_filename"
+      ]
+    },
+    {
+      "number": "SOP BP 541.xlsx",
+      "issues": [
+        "number_looks_like_filename"
+      ]
+    },
+    {
+      "number": "SOP https://lcyelastomers0.sharepoint.com/sites/Procedures/procedure/Documents/Production/SBS%20and%20SIS%20Operations%2",
+      "issues": [
+        "number_looks_like_url",
+        "number_too_long"
+      ]
+    }
+  ],
+  "document_number_anomaly_count": 3,
+  "blocking_for_import_beyond_credentials": [
+    "All 204 SOPs have NULL/blank revision; ControlledDocument.revision is NOT NULL and policy forbids inventing revisions.",
+    "6 SOPs missing title (required for register create).",
+    "10 SOPs missing reviewFrequencyDays."
+  ]
+}

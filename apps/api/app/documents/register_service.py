@@ -37,6 +37,7 @@ from app.documents.reference import (
     REVIEW_COMPLIANCE_LABELS,
     REVIEW_FREQUENCY_UNITS,
     ReviewComplianceCode,
+    format_revision_display,
 )
 from app.documents.review_schedule import format_frequency_label
 from app.documents.schemas import (
@@ -157,10 +158,13 @@ def _normalize_title(value: str) -> str:
     return text
 
 
-def _normalize_revision(value: str) -> str:
+def _normalize_revision(value: str | None) -> str | None:
+    """Normalize revision. Blank/None stays NULL (Not Verified). Never invent."""
+    if value is None:
+        return None
     text = value.strip()
     if not text:
-        raise DocumentRuleError("revision_required", "Enter a revision.", field="revision")
+        return None
     if len(text) > MAX_DOCUMENT_REVISION:
         raise DocumentRuleError(
             "revision_too_long",
@@ -366,6 +370,7 @@ def _out(row: ControlledDocument, *, today: dt.date) -> ControlledDocumentOut:
         classification_code=classification.code if classification else None,
         classification_name=classification.name if classification else None,
         revision=row.revision,
+        revision_label=format_revision_display(row.revision),
         revision_effective_date=row.revision_effective_date,
         review_frequency_days=row.review_frequency_days,
         review_frequency_unit=unit,  # type: ignore[arg-type]

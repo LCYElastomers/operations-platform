@@ -29,6 +29,7 @@ from app.documents.reference import (
     REVIEW_COMPLIANCE_LABELS,
     REVIEW_OUTCOMES,
     REVIEW_STATUSES,
+    format_revision_display,
 )
 from app.documents.register_service import DocumentNotFoundError, review_compliance
 from app.documents.review_schedule import calculate_next_review_schedule, format_frequency_label
@@ -442,6 +443,7 @@ def _out(
         department_code=department.code,
         department_name=department.name,
         document_revision=document.revision,
+        document_revision_label=format_revision_display(document.revision),
         sharepoint_url=document.sharepoint_url,
         status=review.status,
         status_label=REVIEW_STATUSES[review.status],

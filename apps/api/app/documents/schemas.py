@@ -127,7 +127,8 @@ class ControlledDocumentOut(CamelModel):
     classification_id: int | None = None
     classification_code: str | None = None
     classification_name: str | None = None
-    revision: str
+    revision: str | None = None
+    revision_label: str
     revision_effective_date: dt.date | None = None
     review_frequency_days: int
     review_frequency_unit: ReviewFrequencyUnit = "days"
@@ -161,7 +162,7 @@ class ControlledDocumentCreate(CamelModel):
     department_id: int = Field(ge=1)
     document_type: str = Field(min_length=1, max_length=50)
     classification_id: int | None = Field(default=None, ge=1)
-    revision: str = Field(min_length=1, max_length=MAX_DOCUMENT_REVISION)
+    revision: str | None = Field(default=None, max_length=MAX_DOCUMENT_REVISION)
     revision_effective_date: dt.date | None = None
     review_frequency_days: int = Field(ge=1, default=365)
     review_frequency_unit: ReviewFrequencyUnit = "days"
@@ -183,7 +184,7 @@ class ControlledDocumentUpdate(CamelModel):
     department_id: int = Field(ge=1)
     document_type: str = Field(min_length=1, max_length=50)
     classification_id: int | None = Field(default=None, ge=1)
-    revision: str = Field(min_length=1, max_length=MAX_DOCUMENT_REVISION)
+    revision: str | None = Field(default=None, max_length=MAX_DOCUMENT_REVISION)
     revision_effective_date: dt.date | None = None
     review_frequency_days: int = Field(ge=1)
     review_frequency_unit: ReviewFrequencyUnit = "days"
@@ -288,7 +289,8 @@ class DocumentReviewOut(CamelModel):
     document_type: str
     department_code: str
     department_name: str
-    document_revision: str
+    document_revision: str | None = None
+    document_revision_label: str
     sharepoint_url: str | None = None
     status: str
     status_label: str
@@ -704,6 +706,95 @@ class ImportRunDetailOut(ImportRunOut):
 
 class ImportRunListOut(CamelModel):
     items: list[ImportRunOut] = Field(default_factory=list)
+
+
+# --- OperatorHub SOP connector (DOCCTRL-090) ---
+
+
+class OperatorHubRowResolution(CamelModel):
+    """Session-only correction for one OperatorHub SOP. Nothing is persisted."""
+
+    title: str | None = Field(default=None, max_length=MAX_DOCUMENT_TITLE)
+    review_frequency_days: int | None = Field(default=None, ge=1)
+    confirm_frequency: bool = False
+    due_next: dt.date | None = None
+    confirm_schedule: bool = False
+    sharepoint_url: str | None = Field(default=None, max_length=MAX_SHAREPOINT_URL)
+    status: str | None = Field(default=None, max_length=32)
+    acknowledge_unusual_number: bool = False
+    acknowledge_number_conflict: bool = False
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class OperatorHubPreviewIn(CamelModel):
+    row_resolutions: dict[str, OperatorHubRowResolution] = Field(default_factory=dict)
+
+
+class OperatorHubPreviewRowOut(CamelModel):
+    excel_row: int
+    source_id: str
+    sop_uuid: str
+    disposition: ImportDisposition
+    document_number: str | None = None
+    title: str | None = None
+    revision: str | None = None
+    document_type: str | None = None
+    department_id: int | None = None
+    department_code: str | None = None
+    department_name: str | None = None
+    review_frequency_days: int | None = None
+    review_frequency_unit: str | None = None
+    due_next: dt.date | None = None
+    sharepoint_url: str | None = None
+    status: str | None = None
+    notes: str | None = None
+    plant_area_codes: list[str] = Field(default_factory=list)
+    matched_document_id: int | None = None
+    match_via: str | None = None
+    matches_register: bool = False
+    warnings: list[ImportWarningOut] = Field(default_factory=list)
+    exception_types: list[str] = Field(default_factory=list)
+    resolution_status: Literal["clear", "unresolved", "resolved"] = "clear"
+    import_ready: bool = False
+    resolution_reason: str | None = None
+
+
+class OperatorHubPreviewSummaryOut(CamelModel):
+    total_rows: int
+    import_ready_records: int
+    attention_records: int
+    new_documents: int
+    potential_updates: int
+    manual_review: int
+    missing_revision: int
+    missing_title: int
+    missing_due_next: int
+    missing_sharepoint_url: int
+    unusual_document_numbers: int
+    duplicate_conflicts: int
+
+
+class OperatorHubPreviewOut(CamelModel):
+    source_database: str
+    source_worksheet: str
+    source_sha256: str
+    extracted_count: int
+    department_code: str
+    department_id: int
+    department_name: str
+    notices: list[ImportWarningOut] = Field(default_factory=list)
+    summary: OperatorHubPreviewSummaryOut
+    rows: list[OperatorHubPreviewRowOut]
+    persisted: bool = False
+
+
+class OperatorHubApprovalCreateIn(OperatorHubPreviewIn):
+    approved_source_ids: list[str] = Field(min_length=1)
+
+
+class OperatorHubExecuteIn(OperatorHubPreviewIn):
+    approved_source_ids: list[str] = Field(min_length=1)
+    confirm: bool = False
 
 
 # --- Review roster / assignment groups (DOCCTRL-085) ---
