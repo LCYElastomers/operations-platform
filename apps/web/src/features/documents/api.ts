@@ -455,6 +455,10 @@ export function fetchReviewEmployeeReference(): Promise<{ employees: ReviewEmplo
   return apiGet<{ employees: ReviewEmployee[] }>("/api/v1/documents/review-employees/reference");
 }
 
+export function fetchReviewGroupReference(): Promise<{ groups: ReviewGroup[] }> {
+  return apiGet<{ groups: ReviewGroup[] }>("/api/v1/documents/review-groups/reference");
+}
+
 export function createReviewEmployee(body: ReviewEmployeeCreateInput): Promise<ReviewEmployee> {
   return apiSend<ReviewEmployee>("POST", "/api/v1/documents/review-employees", {
     fullName: body.fullName,
@@ -678,6 +682,53 @@ export type DocumentReviewAction = {
   updatedAt: string;
 };
 
+export type ReviewAssignmentStatus = "pending" | "completed" | "excused";
+
+export type ReviewGroupAssignment = {
+  id: number;
+  reviewId: number;
+  groupId: number;
+  groupCode: string;
+  groupName: string;
+  shift: string;
+  shiftLabel: string;
+  function: string;
+  functionLabel: string;
+  active: boolean;
+  assignedAt: string;
+  removedAt: string | null;
+  expandedMemberCount: number;
+};
+
+export type ReviewEmployeeAssignment = {
+  id: number;
+  reviewId: number;
+  groupAssignmentId: number | null;
+  sourceGroupId: number | null;
+  employeeId: number;
+  employeePublicId: string;
+  employeeNumber: string | null;
+  fullName: string;
+  employmentOrganization: string | null;
+  sourceSystem: string;
+  shift: string | null;
+  functionalArea: string | null;
+  groupCode: string | null;
+  groupName: string | null;
+  status: ReviewAssignmentStatus | string;
+  statusLabel: string;
+  excusedReason: string | null;
+  completedAt: string | null;
+  statusChangedAt: string;
+};
+
+export type ReviewAssignmentSummary = {
+  pending: number;
+  completed: number;
+  excused: number;
+  total: number;
+};
+
 export type DocumentReview = {
   id: number;
   documentId: number;
@@ -714,6 +765,9 @@ export type DocumentReview = {
   openActionCount: number;
   actionCount: number;
   actions: DocumentReviewAction[];
+  groupAssignments: ReviewGroupAssignment[];
+  employeeAssignments: ReviewEmployeeAssignment[];
+  assignmentSummary: ReviewAssignmentSummary;
   nextStep: NextStep;
   version: number;
   createdAt: string;
@@ -776,6 +830,48 @@ export function fetchDocumentReviews(
 
 export function fetchReview(id: number): Promise<DocumentReview> {
   return apiGet<DocumentReview>(`/api/v1/documents/reviews/${id}`);
+}
+
+export function assignReviewGroups(
+  reviewId: number,
+  body: { version: number; groupIds: number[] },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${reviewId}/assignment-groups`, {
+    version: body.version,
+    groupIds: body.groupIds,
+  });
+}
+
+export function removeReviewGroupAssignment(
+  reviewId: number,
+  groupAssignmentId: number,
+  version: number,
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/assignment-groups/${groupAssignmentId}/remove`,
+    { version },
+  );
+}
+
+export function updateReviewEmployeeAssignment(
+  reviewId: number,
+  assignmentId: number,
+  body: {
+    version: number;
+    status: ReviewAssignmentStatus;
+    excusedReason?: string | null;
+  },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>(
+    "PATCH",
+    `/api/v1/documents/reviews/${reviewId}/employee-assignments/${assignmentId}`,
+    {
+      version: body.version,
+      status: body.status,
+      excusedReason: body.excusedReason ?? null,
+    },
+  );
 }
 
 export type ReviewPdfType = "review-sheet" | "change-form" | "packet";

@@ -5,6 +5,7 @@ description for administration. DOCCTRL-030 adds the controlled-document
 register. DOCCTRL-040 adds review cycles and required-change actions.
 DOCCTRL-065C adds workbook import approvals, runs, and row lineage.
 DOCCTRL-085 adds the review employee roster and assignment groups.
+DOCCTRL-086 adds review group assignments and frozen employee assignment rows.
 """
 
 import datetime as dt
@@ -49,6 +50,7 @@ from app.documents.reference import (
     MAX_EMPLOYEE_FULL_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_EMPLOYEE_ORGANIZATION,
+    MAX_EXCUSED_REASON,
     MAX_EXTERNAL_SOURCE_ID,
     MAX_FUNCTIONAL_AREA,
     MAX_RESOLUTION_NOTES,
@@ -59,6 +61,7 @@ from app.documents.reference import (
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
     REVIEW_ACTION_STATUSES,
+    REVIEW_ASSIGNMENT_STATUSES,
     REVIEW_FREQUENCY_UNITS,
     REVIEW_GROUP_CODE_PATTERN,
     REVIEW_GROUP_FUNCTIONS,
@@ -391,6 +394,12 @@ class DocumentReview(Base):
     document: Mapped[ControlledDocument] = relationship(back_populates="reviews")
     actions: Mapped[list["DocumentReviewAction"]] = relationship(
         back_populates="review", cascade="all, delete-orphan"
+    )
+    group_assignments: Mapped[list["ReviewGroupAssignment"]] = relationship(
+        back_populates="review"
+    )
+    employee_assignments: Mapped[list["ReviewEmployeeAssignment"]] = relationship(
+        back_populates="review"
     )
 
 
@@ -747,3 +756,170 @@ class ReviewGroupMember(Base):
 
     group: Mapped[ReviewGroup] = relationship(back_populates="members")
     employee: Mapped[ReviewEmployee] = relationship(back_populates="memberships")
+
+
+class ReviewGroupAssignment(Base):
+    """Group assigned to a review cycle with a frozen group snapshot.
+
+    Soft-remove only. Expanding membership creates
+    ``ReviewEmployeeAssignment`` rows; later group membership changes do not
+    rewrite those historical rows.
+    """
+
+    __tablename__ = "review_group_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "review_id",
+            "group_id",
+            name="uq_review_group_assignments_review_group",
+        ),
+        CheckConstraint("btrim(group_code) <> ''", name="group_code"),
+        CheckConstraint("btrim(group_name) <> ''", name="group_name"),
+        CheckConstraint(_in("shift", REVIEW_SHIFTS), name="shift"),
+        CheckConstraint(_in("function", REVIEW_GROUP_FUNCTIONS), name="function"),
+        CheckConstraint(
+            "(active = true AND removed_at IS NULL AND removed_by IS NULL) "
+            "OR (active = false AND removed_at IS NOT NULL)",
+            name="active_removed",
+        ),
+        Index("ix_review_group_assignments_review_id", "review_id"),
+        Index("ix_review_group_assignments_group_id", "group_id"),
+        Index("ix_review_group_assignments_active", "active"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    review_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.review_groups.id"),
+        nullable=False,
+    )
+    group_code: Mapped[str] = mapped_column(Text, nullable=False)
+    group_name: Mapped[str] = mapped_column(Text, nullable=False)
+    shift: Mapped[str] = mapped_column(Text, nullable=False)
+    function: Mapped[str] = mapped_column(Text, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    assigned_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    assigned_by: Mapped[str] = mapped_column(Text, nullable=False)
+    removed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    removed_by: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    review: Mapped[DocumentReview] = relationship(back_populates="group_assignments")
+    employee_assignments: Mapped[list["ReviewEmployeeAssignment"]] = relationship(
+        back_populates="group_assignment"
+    )
+
+
+class ReviewEmployeeAssignment(Base):
+    """Frozen individual assignment expanded from a review group.
+
+    Status is Pending, Completed, or Excused. One row per review+employee;
+    membership churn on live groups does not delete or rewrite history.
+    """
+
+    __tablename__ = "review_employee_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "review_id",
+            "employee_id",
+            name="uq_review_employee_assignments_review_employee",
+        ),
+        CheckConstraint(_text("full_name", MAX_EMPLOYEE_FULL_NAME), name="full_name"),
+        CheckConstraint(
+            _text("employee_number", MAX_EMPLOYEE_NUMBER, optional=True),
+            name="employee_number",
+        ),
+        CheckConstraint(
+            _text("employment_organization", MAX_EMPLOYEE_ORGANIZATION, optional=True),
+            name="employment_organization",
+        ),
+        CheckConstraint("btrim(source_system) <> ''", name="source_system"),
+        CheckConstraint(
+            "shift IS NULL OR " + _in("shift", REVIEW_SHIFTS),
+            name="shift",
+        ),
+        CheckConstraint(
+            _text("functional_area", MAX_FUNCTIONAL_AREA, optional=True),
+            name="functional_area",
+        ),
+        CheckConstraint(_in("status", REVIEW_ASSIGNMENT_STATUSES), name="status"),
+        CheckConstraint(
+            _text("excused_reason", MAX_EXCUSED_REASON, optional=True),
+            name="excused_reason",
+        ),
+        CheckConstraint(
+            "(status = 'excused' AND excused_reason IS NOT NULL) "
+            "OR (status <> 'excused' AND excused_reason IS NULL)",
+            name="status_excused",
+        ),
+        CheckConstraint(
+            "(status = 'completed' AND completed_at IS NOT NULL) "
+            "OR (status <> 'completed' AND completed_at IS NULL)",
+            name="status_completed",
+        ),
+        Index("ix_review_employee_assignments_review_id", "review_id"),
+        Index("ix_review_employee_assignments_employee_id", "employee_id"),
+        Index("ix_review_employee_assignments_status", "status"),
+        Index("ix_review_employee_assignments_group_assignment_id", "group_assignment_id"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    review_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    group_assignment_id: Mapped[int | None] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.review_group_assignments.id"),
+    )
+    source_group_id: Mapped[int | None] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.review_groups.id"),
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.review_employees.id"),
+        nullable=False,
+    )
+    employee_public_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    employee_number: Mapped[str | None] = mapped_column(Text)
+    full_name: Mapped[str] = mapped_column(Text, nullable=False)
+    employment_organization: Mapped[str | None] = mapped_column(Text)
+    source_system: Mapped[str] = mapped_column(Text, nullable=False)
+    shift: Mapped[str | None] = mapped_column(Text)
+    functional_area: Mapped[str | None] = mapped_column(Text)
+    group_code: Mapped[str | None] = mapped_column(Text)
+    group_name: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'pending'")
+    )
+    excused_reason: Mapped[str | None] = mapped_column(Text)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    status_changed_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    status_changed_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    review: Mapped[DocumentReview] = relationship(back_populates="employee_assignments")
+    group_assignment: Mapped[ReviewGroupAssignment | None] = relationship(
+        back_populates="employee_assignments"
+    )

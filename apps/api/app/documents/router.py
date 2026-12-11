@@ -28,6 +28,7 @@ from app.core.authorization import (
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
 from app.documents import (
+    assignment_service,
     classification_service,
     dashboard_service,
     import_preview,
@@ -77,10 +78,12 @@ from app.documents.schemas import (
     ImportRunListOut,
     ImportUploadIn,
     ReviewComplianceFilter,
+    ReviewEmployeeAssignmentUpdate,
     ReviewEmployeeCreate,
     ReviewEmployeeListOut,
     ReviewEmployeeOut,
     ReviewEmployeeUpdate,
+    ReviewGroupAssignIn,
     ReviewGroupCreate,
     ReviewGroupDetailOut,
     ReviewGroupListOut,
@@ -149,6 +152,12 @@ def _write_error(error: Exception) -> HTTPException:
             "member_not_found",
             "No such group membership.",
         )
+    if isinstance(error, assignment_service.AssignmentNotFoundError):
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "assignment_not_found",
+            "No such review assignment.",
+        )
     if isinstance(error, classification_service.ClassificationNotFoundError):
         return _error(
             status.HTTP_404_NOT_FOUND,
@@ -181,6 +190,7 @@ def _write_error(error: Exception) -> HTTPException:
             register_service.DocumentRuleError,
             review_service.ReviewRuleError,
             roster_service.RosterRuleError,
+            assignment_service.AssignmentRuleError,
         ),
     ):
         return _error(
@@ -438,6 +448,23 @@ def reactivate_review_employee(
     except (roster_service.EmployeeNotFoundError, SQLAlchemyError) as error:
         db.rollback()
         raise _write_error(error) from error
+
+
+@router.get("/review-groups/reference", response_model=ReviewGroupListOut)
+def get_review_group_reference(
+    _viewer: Annotated[
+        UserPrincipal,
+        Depends(
+            require_any_permission(
+                Permission.DOCUMENT_CONTROL_MANAGE_REVIEWS,
+                Permission.DOCUMENT_CONTROL_MANAGE_GROUPS,
+            )
+        ),
+    ],
+    db: Db,
+) -> ReviewGroupListOut:
+    """Active assignment groups for review scheduling pickers."""
+    return roster_service.list_groups(db, active="active")
 
 
 @router.get("/review-groups", response_model=ReviewGroupListOut)
@@ -1142,4 +1169,113 @@ def reassign_document_review(
         return _commit(db, review_service.reassign(db, review_id, body, _actor(manager)))
     except _review_write_errors() as error:
         db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/assignment-groups", response_model=DocumentReviewOut)
+def assign_review_groups(
+    manager: ReviewManager, db: Db, review_id: int, body: ReviewGroupAssignIn
+) -> DocumentReviewOut:
+    """Assign one or more roster groups and expand active membership snapshots."""
+    try:
+        assignment_service.assign_groups(
+            db,
+            review_id,
+            body,
+            _actor(manager),
+            lock_review=review_service.lock_review_for_assignment,
+        )
+        db.flush()
+        result = review_service.get_review(db, review_id)
+        return _commit(db, result)
+    except (
+        *_review_write_errors(),
+        assignment_service.AssignmentRuleError,
+        assignment_service.AssignmentNotFoundError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/reviews/{review_id}/assignment-groups/{group_assignment_id}/remove",
+    response_model=DocumentReviewOut,
+)
+def remove_review_group_assignment(
+    manager: ReviewManager,
+    db: Db,
+    review_id: int,
+    group_assignment_id: int,
+    body: DocumentReviewVersioned,
+) -> DocumentReviewOut:
+    """Soft-remove a group from the review; keep expanded employee history."""
+    try:
+        assignment_service.remove_group_assignment(
+            db,
+            review_id,
+            group_assignment_id,
+            body.version,
+            _actor(manager),
+            lock_review=review_service.lock_review_for_assignment,
+        )
+        db.flush()
+        result = review_service.get_review(db, review_id)
+        return _commit(db, result)
+    except (
+        *_review_write_errors(),
+        assignment_service.AssignmentRuleError,
+        assignment_service.AssignmentNotFoundError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.patch(
+    "/reviews/{review_id}/employee-assignments/{assignment_id}",
+    response_model=DocumentReviewOut,
+)
+def update_review_employee_assignment(
+    principal: Annotated[
+        UserPrincipal,
+        Depends(
+            require_any_permission(
+                Permission.DOCUMENT_CONTROL_MANAGE_REVIEWS,
+                Permission.DOCUMENT_CONTROL_REVIEW,
+            )
+        ),
+    ],
+    db: Db,
+    review_id: int,
+    assignment_id: int,
+    body: ReviewEmployeeAssignmentUpdate,
+) -> DocumentReviewOut:
+    """Set Pending / Completed / Excused on a frozen employee assignment."""
+    try:
+        assignment_service.update_employee_assignment(
+            db,
+            review_id,
+            assignment_id,
+            body,
+            _actor(principal),
+            lock_review=review_service.lock_review_for_assignment,
+            require_assigned_reviewer=not principal.has(Permission.DOCUMENT_CONTROL_MANAGE_REVIEWS),
+        )
+        db.flush()
+        result = review_service.get_review(db, review_id)
+        return _commit(db, result)
+    except (
+        *_review_write_errors(),
+        assignment_service.AssignmentRuleError,
+        assignment_service.AssignmentNotFoundError,
+    ) as error:
+        db.rollback()
+        if (
+            isinstance(error, assignment_service.AssignmentRuleError)
+            and error.error == "not_assigned_reviewer"
+        ):
+            raise _error(
+                status.HTTP_403_FORBIDDEN,
+                "permission_denied",
+                error.message,
+            ) from error
         raise _write_error(error) from error

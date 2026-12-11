@@ -21,17 +21,22 @@ import { cn } from "@/lib/utils";
 import {
   addReviewAction,
   approveReview,
+  assignReviewGroups,
   downloadReviewPdf,
   fetchDocumentReviews,
   fetchReview,
+  fetchReviewGroupReference,
   prepareSignOff,
   reassignReview,
+  removeReviewGroupAssignment,
   resolveReviewAction,
   signOffReview,
   startReview,
+  updateReviewEmployeeAssignment,
   updateReviewFeedback,
   type DocumentReview,
   type DocumentReviewAction,
+  type ReviewAssignmentStatus,
   type ReviewStatus,
 } from "./api";
 import { ReviewerSelect } from "./reviewer-select";
@@ -124,7 +129,7 @@ function feedbackFromReview(review: DocumentReview): FeedbackDraft {
 }
 
 export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
-  const { has } = usePermissions();
+  const { has, session } = usePermissions();
   const canReview = has("documentControl.review") || has("documentControl.manageReviews");
   const canApprove = has("documentControl.approve");
   const canManageReviews = has("documentControl.manageReviews");
@@ -159,10 +164,22 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignUserId, setReassignUserId] = useState("");
   const [reassignError, setReassignError] = useState<unknown>(null);
+  const [assignGroupsOpen, setAssignGroupsOpen] = useState(false);
+  const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
+  const [assignGroupsError, setAssignGroupsError] = useState<unknown>(null);
+  const [excuseTarget, setExcuseTarget] = useState<number | null>(null);
+  const [excuseReason, setExcuseReason] = useState("");
+  const [excuseError, setExcuseError] = useState<unknown>(null);
 
   const reviewQuery = useQuery({
     queryKey: ["documents", "reviews", reviewId],
     queryFn: () => fetchReview(reviewId),
+  });
+
+  const groupChoices = useQuery({
+    queryKey: ["documents", "review-groups", "reference"],
+    queryFn: () => fetchReviewGroupReference(),
+    enabled: assignGroupsOpen,
   });
 
   const historyQuery = useQuery({
@@ -174,6 +191,17 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const review = reviewQuery.data;
   const isCompleted = review?.status === "completed";
   const showWorkflow = review && !isCompleted;
+  const canUpdateAssignments =
+    Boolean(review) &&
+    !isCompleted &&
+    (canManageReviews ||
+      (has("documentControl.review") &&
+        session?.user.id === review?.assignedReviewerUserId));
+  const activeGroupAssignments =
+    review?.groupAssignments.filter((row) => row.active) ?? [];
+  const availableGroups = (groupChoices.data?.groups ?? []).filter(
+    (group) => !activeGroupAssignments.some((assigned) => assigned.groupId === group.id),
+  );
 
   useEffect(() => {
     if (review) {
@@ -300,6 +328,64 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       invalidateReview();
     },
     onError: (error) => setReassignError(error),
+  });
+
+  const assignGroups = useMutation({
+    mutationFn: () =>
+      assignReviewGroups(reviewId, {
+        version: review!.version,
+        groupIds: selectedGroupIds,
+      }),
+    onSuccess: () => {
+      toast("success", "Assignment groups updated");
+      setAssignGroupsOpen(false);
+      setSelectedGroupIds([]);
+      setAssignGroupsError(null);
+      invalidateReview();
+    },
+    onError: (error) => setAssignGroupsError(error),
+  });
+
+  const removeGroup = useMutation({
+    mutationFn: (groupAssignmentId: number) =>
+      removeReviewGroupAssignment(reviewId, groupAssignmentId, review!.version),
+    onSuccess: () => onMutationSuccess("Group removed from review"),
+    onError: (error) => toast("error", describeError(error)),
+  });
+
+  const setAssignmentStatus = useMutation({
+    mutationFn: ({
+      assignmentId,
+      status,
+      excusedReason,
+    }: {
+      assignmentId: number;
+      status: ReviewAssignmentStatus;
+      excusedReason?: string | null;
+    }) =>
+      updateReviewEmployeeAssignment(reviewId, assignmentId, {
+        version: review!.version,
+        status,
+        excusedReason,
+      }),
+    onSuccess: (_data, variables) => {
+      toast(
+        "success",
+        variables.status === "completed"
+          ? "Assignment marked completed"
+          : variables.status === "excused"
+            ? "Assignment marked excused"
+            : "Assignment set to pending",
+      );
+      setExcuseTarget(null);
+      setExcuseReason("");
+      setExcuseError(null);
+      invalidateReview();
+    },
+    onError: (error) => {
+      if (excuseTarget != null) setExcuseError(error);
+      else toast("error", describeError(error));
+    },
   });
 
   const runPrimaryAction = useCallback(() => {
@@ -547,6 +633,163 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             Open Document
           </a>
         ) : null}
+      </Panel>
+
+      <Panel className="space-y-4 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">SOP assignment groups</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Expand roster groups into individual Pending / Completed / Excused
+              assignments. Membership snapshots stay with this review.
+            </p>
+          </div>
+          {canManageReviews && !isCompleted ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAssignGroupsOpen(true);
+                setSelectedGroupIds([]);
+                setAssignGroupsError(null);
+              }}
+            >
+              Assign groups
+            </Button>
+          ) : null}
+        </div>
+        <dl className="grid gap-2 text-sm sm:grid-cols-4">
+          <div>
+            <dt className="text-muted-foreground">Pending</dt>
+            <dd className="font-medium">{review.assignmentSummary?.pending ?? 0}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Completed</dt>
+            <dd className="font-medium">{review.assignmentSummary?.completed ?? 0}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Excused</dt>
+            <dd className="font-medium">{review.assignmentSummary?.excused ?? 0}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Total</dt>
+            <dd className="font-medium">{review.assignmentSummary?.total ?? 0}</dd>
+          </div>
+        </dl>
+        {activeGroupAssignments.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No assignment groups on this review yet.</p>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {activeGroupAssignments.map((group) => (
+              <li
+                key={group.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+              >
+                <div>
+                  <div className="font-medium">{group.groupName}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {group.groupCode} · {group.shiftLabel} · {group.functionLabel} ·{" "}
+                    {group.expandedMemberCount} assigned
+                  </div>
+                </div>
+                {canManageReviews && !isCompleted ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={removeGroup.isPending}
+                    onClick={() => removeGroup.mutate(group.id)}
+                  >
+                    Remove
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {(review.employeeAssignments?.length ?? 0) === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No employee assignments yet. Assign a group with active members to expand.
+          </p>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {review.employeeAssignments.map((assignment) => (
+              <li
+                key={assignment.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+              >
+                <div>
+                  <div className="font-medium">{assignment.fullName}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {assignment.employeeNumber ?? "No employee #"}
+                    {assignment.groupName ? ` · ${assignment.groupName}` : ""}
+                    {assignment.excusedReason ? ` · ${assignment.excusedReason}` : ""}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge
+                    tone={
+                      assignment.status === "completed"
+                        ? "success"
+                        : assignment.status === "excused"
+                          ? "neutral"
+                          : "info"
+                    }
+                  >
+                    {assignment.statusLabel}
+                  </StatusBadge>
+                  {canUpdateAssignments ? (
+                    <>
+                      {assignment.status !== "completed" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={setAssignmentStatus.isPending}
+                          onClick={() =>
+                            setAssignmentStatus.mutate({
+                              assignmentId: assignment.id,
+                              status: "completed",
+                            })
+                          }
+                        >
+                          Complete
+                        </Button>
+                      ) : null}
+                      {assignment.status !== "excused" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={setAssignmentStatus.isPending}
+                          onClick={() => {
+                            setExcuseTarget(assignment.id);
+                            setExcuseReason("");
+                            setExcuseError(null);
+                          }}
+                        >
+                          Excuse
+                        </Button>
+                      ) : null}
+                      {assignment.status !== "pending" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={setAssignmentStatus.isPending}
+                          onClick={() =>
+                            setAssignmentStatus.mutate({
+                              assignmentId: assignment.id,
+                              status: "pending",
+                            })
+                          }
+                        >
+                          Reset
+                        </Button>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </Panel>
 
       {isCompleted ? (
@@ -947,6 +1190,126 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             </Button>
             <Button type="submit" disabled={reassign.isPending || !reassignUserId.trim()}>
               Reassign
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={assignGroupsOpen}
+        onClose={() => {
+          setAssignGroupsOpen(false);
+          setAssignGroupsError(null);
+        }}
+        title="Assign review groups"
+        description="Active group membership is snapshotted onto this review when you assign."
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (selectedGroupIds.length) assignGroups.mutate();
+          }}
+        >
+          {groupChoices.isPending ? (
+            <p className="text-sm text-muted-foreground">Loading groups…</p>
+          ) : availableGroups.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No additional active groups are available to assign.
+            </p>
+          ) : (
+            <ul className="max-h-64 space-y-2 overflow-y-auto rounded-md border p-3">
+              {availableGroups.map((group) => {
+                const checked = selectedGroupIds.includes(group.id);
+                return (
+                  <li key={group.id}>
+                    <label className="flex cursor-pointer items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedGroupIds((current) =>
+                            checked
+                              ? current.filter((id) => id !== group.id)
+                              : [...current, group.id],
+                          )
+                        }
+                      />
+                      <span>
+                        <span className="font-medium">{group.name}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {group.code} · {group.shiftLabel} · {group.functionLabel}
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {assignGroupsError != null && (
+            <p role="alert" className="text-sm text-destructive">
+              {describeError(assignGroupsError)}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" onClick={() => setAssignGroupsOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={assignGroups.isPending || selectedGroupIds.length === 0}
+            >
+              Assign
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={excuseTarget !== null}
+        onClose={() => {
+          setExcuseTarget(null);
+          setExcuseError(null);
+        }}
+        title="Excuse assignment"
+        description="Record why this employee is excused from the review assignment."
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (excuseTarget == null) return;
+            setAssignmentStatus.mutate({
+              assignmentId: excuseTarget,
+              status: "excused",
+              excusedReason: excuseReason.trim(),
+            });
+          }}
+        >
+          <TextField
+            label="Reason"
+            value={excuseReason}
+            required
+            maxLength={1000}
+            error={fieldError(excuseError, "excusedReason")}
+            onChange={(e) => setExcuseReason(e.target.value)}
+          />
+          {excuseError != null && !fieldError(excuseError, "excusedReason") && (
+            <p role="alert" className="text-sm text-destructive">
+              {describeError(excuseError)}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" onClick={() => setExcuseTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={setAssignmentStatus.isPending || !excuseReason.trim()}
+            >
+              Mark excused
             </Button>
           </div>
         </form>

@@ -15,8 +15,8 @@ from app.audit.recorder import AuditChange, record_changes
 from app.auth import people
 from app.auth.models import Role, RolePermission, User, UserRole
 from app.core.permissions import Permission
+from app.documents import assignment_service, register_service
 from app.documents import notifications as document_notifications
-from app.documents import register_service
 from app.documents.models import ControlledDocument, DocumentReview, DocumentReviewAction
 from app.documents.reference import (
     DUE_SOON_DAYS,
@@ -55,6 +55,9 @@ from app.documents.schemas import (
     EligibleReviewerOut,
     NextStepOut,
     NextStepPrimaryActionOut,
+    ReviewAssignmentSummaryOut,
+    ReviewEmployeeAssignmentOut,
+    ReviewGroupAssignmentOut,
     ReviewTrackerItemOut,
     ReviewTrackerOut,
 )
@@ -380,19 +383,13 @@ def _days_until_due(due_next: dt.date | None, *, today: dt.date) -> tuple[int | 
     return delta, 0
 
 
-def _load_review(
-    db: Session, review_id: int, *, for_update: bool = False
-) -> DocumentReview | None:
+def _load_review(db: Session, review_id: int, *, for_update: bool = False) -> DocumentReview | None:
     options = (
         joinedload(DocumentReview.document).joinedload(ControlledDocument.department),
         joinedload(DocumentReview.actions),
     )
     if for_update:
-        statement = (
-            select(DocumentReview)
-            .where(DocumentReview.id == review_id)
-            .with_for_update()
-        )
+        statement = select(DocumentReview).where(DocumentReview.id == review_id).with_for_update()
         review = db.scalars(statement).unique().one_or_none()
         if review is None:
             return None
@@ -401,22 +398,24 @@ def _load_review(
     return db.get(DocumentReview, review_id, options=options)
 
 
-def _out(review: DocumentReview, *, names: dict[str, str], today: dt.date) -> DocumentReviewOut:
+def _out(
+    review: DocumentReview,
+    *,
+    names: dict[str, str],
+    today: dt.date,
+    group_assignments: list[ReviewGroupAssignmentOut] | None = None,
+    employee_assignments: list[ReviewEmployeeAssignmentOut] | None = None,
+    assignment_summary: ReviewAssignmentSummaryOut | None = None,
+) -> DocumentReviewOut:
     open_action_count, action_count = _action_counts(review)
     document = review.document
     department = document.department
     assigned_name = people.actor_label(review.assigned_reviewer_user_id, names)
-    signed_name = (
-        people.actor_label(review.signed_off_by, names) if review.signed_off_by else None
-    )
+    signed_name = people.actor_label(review.signed_off_by, names) if review.signed_off_by else None
     secondary_name = (
-        people.actor_label(review.secondary_approver, names)
-        if review.secondary_approver
-        else None
+        people.actor_label(review.secondary_approver, names) if review.secondary_approver else None
     )
-    outcome_label = (
-        REVIEW_OUTCOMES[review.outcome] if review.outcome is not None else None
-    )
+    outcome_label = REVIEW_OUTCOMES[review.outcome] if review.outcome is not None else None
     actions = [
         DocumentReviewActionOut(
             id=action.id,
@@ -475,10 +474,28 @@ def _out(review: DocumentReview, *, names: dict[str, str], today: dt.date) -> Do
         open_action_count=open_action_count,
         action_count=action_count,
         actions=actions,
+        group_assignments=group_assignments or [],
+        employee_assignments=employee_assignments or [],
+        assignment_summary=assignment_summary or ReviewAssignmentSummaryOut(),
         next_step=next_step(review),
         version=review.version,
         created_at=review.created_at,
         updated_at=review.updated_at,
+    )
+
+
+def _review_out_with_assignments(
+    db: Session, review: DocumentReview, *, today: dt.date
+) -> DocumentReviewOut:
+    names = _names_for_reviews(db, [review])
+    groups, employees, summary = assignment_service.load_assignments(db, review.id)
+    return _out(
+        review,
+        names=names,
+        today=today,
+        group_assignments=groups,
+        employee_assignments=employees,
+        assignment_summary=summary,
     )
 
 
@@ -509,9 +526,7 @@ def _locked_review(db: Session, review_id: int, version: int) -> DocumentReview:
         names = _names_for_reviews(db, [loaded])
         raise ReviewConflictError(_out(loaded, names=names, today=today))
     review.actions = list(
-        db.scalars(
-            select(DocumentReviewAction).where(DocumentReviewAction.review_id == review.id)
-        )
+        db.scalars(select(DocumentReviewAction).where(DocumentReviewAction.review_id == review.id))
     )
     return review
 
@@ -709,9 +724,7 @@ def list_tracker(db: Session, *, today: dt.date | None = None) -> ReviewTrackerO
         department = document.department
         compliance = review_compliance(document.due_next, today=as_of)
         days_until, days_overdue = _days_until_due(document.due_next, today=as_of)
-        open_review_row = (
-            reviews_by_id.get(open_review_id) if open_review_id is not None else None
-        )
+        open_review_row = reviews_by_id.get(open_review_id) if open_review_id is not None else None
         items.append(
             ReviewTrackerItemOut(
                 document_id=document.id,
@@ -764,9 +777,7 @@ def list_document_reviews(db: Session, document_id: int) -> DocumentReviewListOu
     )
     today = site_today(dt.datetime.now(dt.UTC))
     names = _names_for_reviews(db, reviews)
-    return DocumentReviewListOut(
-        reviews=[_out(row, names=names, today=today) for row in reviews]
-    )
+    return DocumentReviewListOut(reviews=[_out(row, names=names, today=today) for row in reviews])
 
 
 def get_review(db: Session, review_id: int) -> DocumentReviewOut:
@@ -774,8 +785,16 @@ def get_review(db: Session, review_id: int) -> DocumentReviewOut:
     if review is None:
         raise ReviewNotFoundError(review_id)
     today = site_today(dt.datetime.now(dt.UTC))
-    names = _names_for_reviews(db, [review])
-    return _out(review, names=names, today=today)
+    return _review_out_with_assignments(db, review, today=today)
+
+
+def lock_review_for_assignment(
+    db: Session, review_id: int, version: int, actor: Actor
+) -> DocumentReview:
+    """Lock and touch a review for DOCCTRL-086 assignment mutations."""
+    review = _locked_review(db, review_id, version)
+    _touch_review(review, actor)
+    return review
 
 
 def create_review(
@@ -870,9 +889,7 @@ def update_feedback(
         )
 
     old = _snapshot(review)
-    review.general_findings = _optional_notes(
-        body.general_findings, field="generalFindings"
-    )
+    review.general_findings = _optional_notes(body.general_findings, field="generalFindings")
     review.operator_feedback_summary = _optional_notes(
         body.operator_feedback_summary, field="operatorFeedbackSummary"
     )
@@ -919,13 +936,9 @@ def add_action(
     action = DocumentReviewAction(
         review_id=review.id,
         description=_required_action_text(body.description, field="description"),
-        existing_wording=_optional_action_text(
-            body.existing_wording, field="existingWording"
-        ),
+        existing_wording=_optional_action_text(body.existing_wording, field="existingWording"),
         proposed_change=_optional_action_text(body.proposed_change, field="proposedChange"),
-        reason_for_change=_optional_action_text(
-            body.reason_for_change, field="reasonForChange"
-        ),
+        reason_for_change=_optional_action_text(body.reason_for_change, field="reasonForChange"),
         status="open",
         created_at=actor.now,
         created_by=actor.actor_id,
@@ -946,10 +959,7 @@ def add_action(
         old_value=old,
         new_value=_snapshot(review),
     )
-    if (
-        previous_status != "changes_required"
-        and review.status == "changes_required"
-    ):
+    if previous_status != "changes_required" and review.status == "changes_required":
         document_notifications.notify_changes_required(db, review=review, actor=actor)
     db.flush()
     loaded = _load_review(db, review_id)

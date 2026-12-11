@@ -23,6 +23,7 @@ from app.documents.reference import (
     MAX_EMPLOYEE_FULL_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_EMPLOYEE_ORGANIZATION,
+    MAX_EXCUSED_REASON,
     MAX_EXTERNAL_SOURCE_ID,
     MAX_FUNCTIONAL_AREA,
     MAX_REVIEW_GROUP_DESCRIPTION,
@@ -30,6 +31,7 @@ from app.documents.reference import (
     MAX_SCHEDULE_CHANGE_REASON,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
+    ReviewAssignmentStatus,
     ReviewFrequencyUnit,
 )
 
@@ -233,6 +235,51 @@ class DocumentReviewActionOut(CamelModel):
     updated_at: dt.datetime
 
 
+class ReviewGroupAssignmentOut(CamelModel):
+    id: int
+    review_id: int
+    group_id: int
+    group_code: str
+    group_name: str
+    shift: str
+    shift_label: str
+    function: str
+    function_label: str
+    active: bool
+    assigned_at: dt.datetime
+    removed_at: dt.datetime | None = None
+    expanded_member_count: int = 0
+
+
+class ReviewEmployeeAssignmentOut(CamelModel):
+    id: int
+    review_id: int
+    group_assignment_id: int | None = None
+    source_group_id: int | None = None
+    employee_id: int
+    employee_public_id: uuid.UUID
+    employee_number: str | None = None
+    full_name: str
+    employment_organization: str | None = None
+    source_system: str
+    shift: str | None = None
+    functional_area: str | None = None
+    group_code: str | None = None
+    group_name: str | None = None
+    status: ReviewAssignmentStatus
+    status_label: str
+    excused_reason: str | None = None
+    completed_at: dt.datetime | None = None
+    status_changed_at: dt.datetime
+
+
+class ReviewAssignmentSummaryOut(CamelModel):
+    pending: int = 0
+    completed: int = 0
+    excused: int = 0
+    total: int = 0
+
+
 class DocumentReviewOut(CamelModel):
     id: int
     document_id: int
@@ -271,10 +318,26 @@ class DocumentReviewOut(CamelModel):
     open_action_count: int
     action_count: int
     actions: list[DocumentReviewActionOut] = Field(default_factory=list)
+    group_assignments: list[ReviewGroupAssignmentOut] = Field(default_factory=list)
+    employee_assignments: list[ReviewEmployeeAssignmentOut] = Field(default_factory=list)
+    assignment_summary: ReviewAssignmentSummaryOut = Field(
+        default_factory=ReviewAssignmentSummaryOut
+    )
     next_step: NextStepOut
     version: int
     created_at: dt.datetime
     updated_at: dt.datetime
+
+
+class ReviewGroupAssignIn(CamelModel):
+    version: int = Field(ge=1)
+    group_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+class ReviewEmployeeAssignmentUpdate(CamelModel):
+    version: int = Field(ge=1)
+    status: ReviewAssignmentStatus
+    excused_reason: str | None = Field(default=None, max_length=MAX_EXCUSED_REASON)
 
 
 class DocumentReviewListOut(CamelModel):

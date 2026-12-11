@@ -291,3 +291,15 @@ MAX_EXTERNAL_SOURCE_ID = 200
 MAX_FUNCTIONAL_AREA = 64
 MAX_REVIEW_GROUP_NAME = 200
 MAX_REVIEW_GROUP_DESCRIPTION = 1000
+
+# --- Review group / employee assignments (DOCCTRL-086) ---
+
+ReviewAssignmentStatus = Literal["pending", "completed", "excused"]
+
+REVIEW_ASSIGNMENT_STATUSES: dict[str, str] = {
+    "pending": "Pending",
+    "completed": "Completed",
+    "excused": "Excused",
+}
+
+MAX_EXCUSED_REASON = 1000
