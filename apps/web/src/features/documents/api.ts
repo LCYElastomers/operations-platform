@@ -1265,6 +1265,122 @@ export async function downloadImportReviewExport(body: ImportUploadInput): Promi
   URL.revokeObjectURL(url);
 }
 
+export type OperatorHubRowResolution = {
+  title?: string | null;
+  reviewFrequencyDays?: number | null;
+  confirmFrequency?: boolean;
+  dueNext?: string | null;
+  confirmSchedule?: boolean;
+  sharepointUrl?: string | null;
+  status?: string | null;
+  acknowledgeUnusualNumber?: boolean;
+  acknowledgeNumberConflict?: boolean;
+  reason?: string | null;
+};
+
+export type OperatorHubPreviewRow = {
+  excelRow: number;
+  sourceId: string;
+  sopUuid: string;
+  disposition: ImportDisposition;
+  documentNumber: string | null;
+  title: string | null;
+  revision: string | null;
+  documentType: string | null;
+  departmentId: number | null;
+  departmentCode: string | null;
+  departmentName: string | null;
+  reviewFrequencyDays: number | null;
+  reviewFrequencyUnit: string | null;
+  dueNext: string | null;
+  sharepointUrl: string | null;
+  status: string | null;
+  notes: string | null;
+  plantAreaCodes: string[];
+  matchedDocumentId: number | null;
+  matchVia: string | null;
+  matchesRegister: boolean;
+  warnings: ImportWarning[];
+  exceptionTypes: string[];
+  resolutionStatus: ImportResolutionStatus;
+  importReady: boolean;
+  resolutionReason: string | null;
+};
+
+export type OperatorHubPreview = {
+  sourceDatabase: string;
+  sourceWorksheet: string;
+  sourceSha256: string;
+  extractedCount: number;
+  destinationDatabase: string;
+  destinationHost: string | null;
+  destinationUser: string | null;
+  departmentCode: string;
+  departmentId: number;
+  departmentName: string;
+  notices: ImportWarning[];
+  summary: {
+    totalRows: number;
+    importReadyRecords: number;
+    attentionRecords: number;
+    newDocuments: number;
+    potentialUpdates: number;
+    manualReview: number;
+    missingRevision: number;
+    missingTitle: number;
+    missingDueNext: number;
+    missingSharepointUrl: number;
+    unusualDocumentNumbers: number;
+    duplicateConflicts: number;
+  };
+  rows: OperatorHubPreviewRow[];
+  persisted: boolean;
+};
+
+export type OperatorHubPreviewInput = {
+  rowResolutions?: Record<string, OperatorHubRowResolution>;
+};
+
+export type OperatorHubApprovalInput = OperatorHubPreviewInput & {
+  approvedSourceIds: string[];
+};
+
+export type OperatorHubExecuteInput = OperatorHubPreviewInput & {
+  approvedSourceIds: string[];
+  confirm: boolean;
+};
+
+export function previewOperatorHubImport(
+  body: OperatorHubPreviewInput = {},
+): Promise<OperatorHubPreview> {
+  return apiSend<OperatorHubPreview>("POST", "/api/v1/documents/imports/operatorhub/preview", body);
+}
+
+export function createOperatorHubImportApproval(
+  body: OperatorHubApprovalInput,
+): Promise<ImportApproval> {
+  return apiSend<ImportApproval>("POST", "/api/v1/documents/imports/operatorhub/approvals", body);
+}
+
+export function executeOperatorHubImport(
+  approvalId: string,
+  body: OperatorHubExecuteInput,
+): Promise<ImportRunDetail> {
+  return apiSend<ImportRunDetail>(
+    "POST",
+    `/api/v1/documents/imports/operatorhub/approvals/${approvalId}/execute`,
+    body,
+  );
+}
+
+export function listOperatorHubImportRuns(): Promise<ImportRunList> {
+  return apiGet<ImportRunList>("/api/v1/documents/imports/operatorhub/runs");
+}
+
+export function getOperatorHubImportRun(runId: string): Promise<ImportRunDetail> {
+  return apiGet<ImportRunDetail>(`/api/v1/documents/imports/operatorhub/runs/${runId}`);
+}
+
 export function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

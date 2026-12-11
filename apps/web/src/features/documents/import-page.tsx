@@ -30,7 +30,9 @@ import {
   type ImportRunDetail,
   type ImportUploadInput,
 } from "./api";
+import { OperatorHubImportPanel } from "./operatorhub-import-panel";
 
+type ImportSourceMode = "excel" | "operatorhub";
 type WorkflowStage = "preview" | "approval" | "results";
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -150,6 +152,7 @@ export function DocumentsImportPage({
   description?: string;
 }) {
   const queryClient = useQueryClient();
+  const [sourceMode, setSourceMode] = useState<ImportSourceMode>("excel");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [mapping, setMapping] = useState<ImportColumnMapping | null>(null);
@@ -532,6 +535,34 @@ export function DocumentsImportPage({
     <div className="space-y-5">
       <PageHeader eyebrow="Document Control" title={title} description={description} />
 
+      <section className={cn(panelClassName, "space-y-3 p-4")}>
+        <h2 className="text-sm font-semibold">Import source</h2>
+        <p className="text-sm text-muted-foreground">
+          Choose Excel workbook import or OperatorHub SOP extract. Both require{" "}
+          <span className="font-medium">documentControl.import</span>. Nothing imports automatically.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant={sourceMode === "excel" ? "default" : "outline"}
+            onClick={() => setSourceMode("excel")}
+          >
+            Excel workbook
+          </Button>
+          <Button
+            type="button"
+            variant={sourceMode === "operatorhub" ? "default" : "outline"}
+            onClick={() => setSourceMode("operatorhub")}
+          >
+            Import from OperatorHub
+          </Button>
+        </div>
+      </section>
+
+      {sourceMode === "operatorhub" ? <OperatorHubImportPanel /> : null}
+
+      {sourceMode === "excel" ? (
+        <>
       <section className={cn(panelClassName, "space-y-4 p-4")}>
         <p className="text-sm text-muted-foreground">
           Upload → Preview → Resolve Exceptions → Review Changes → Approve Import → Import Results.
@@ -989,6 +1020,8 @@ export function DocumentsImportPage({
           </div>
         ) : null}
       </section>
+        </>
+      ) : null}
     </div>
   );
 }

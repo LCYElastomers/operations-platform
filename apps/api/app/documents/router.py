@@ -1167,6 +1167,16 @@ def get_document_import_run(_importer: Importer, db: Db, run_id: uuid.UUID) -> I
         raise _database_unavailable() from None
 
 
+def _operatorhub_rule_error(error: register_service.DocumentRuleError) -> HTTPException:
+    """Map escaped DocumentRuleError to a structured 400 (no traceback to clients)."""
+    return _error(
+        status.HTTP_400_BAD_REQUEST,
+        error.error,
+        error.message,
+        field=error.field,
+    )
+
+
 @router.post("/imports/operatorhub/preview", response_model=OperatorHubPreviewOut)
 def preview_operatorhub_import(
     _importer: Importer, db: Db, body: OperatorHubPreviewIn
@@ -1185,9 +1195,20 @@ def preview_operatorhub_import(
     except operatorhub_import.OperatorHubImportError as error:
         db.rollback()
         raise _error(error.status_code, error.error, error.message) from None
+    except register_service.DocumentRuleError as error:
+        db.rollback()
+        raise _operatorhub_rule_error(error) from None
     except SQLAlchemyError:
         db.rollback()
         raise _database_unavailable() from None
+    except Exception:
+        logger.exception("operatorhub import preview failed")
+        db.rollback()
+        raise _error(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "operatorhub_preview_failed",
+            "OperatorHub import preview failed.",
+        ) from None
     db.rollback()
     return result
 
@@ -1211,6 +1232,9 @@ def create_operatorhub_import_approval(
     except operatorhub_import.OperatorHubImportError as error:
         db.rollback()
         raise _error(error.status_code, error.error, error.message) from None
+    except register_service.DocumentRuleError as error:
+        db.rollback()
+        raise _operatorhub_rule_error(error) from None
     except SQLAlchemyError:
         db.rollback()
         raise _database_unavailable() from None
@@ -1256,6 +1280,9 @@ def execute_operatorhub_import(
         else:
             db.rollback()
         raise _error(error.status_code, error.error, error.message) from None
+    except register_service.DocumentRuleError as error:
+        db.rollback()
+        raise _operatorhub_rule_error(error) from None
     except SQLAlchemyError:
         logger.exception("operatorhub import execute failed")
         db.rollback()

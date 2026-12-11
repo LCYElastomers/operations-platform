@@ -779,6 +779,9 @@ class OperatorHubPreviewOut(CamelModel):
     source_worksheet: str
     source_sha256: str
     extracted_count: int
+    destination_database: str
+    destination_host: str | None = None
+    destination_user: str | None = None
     department_code: str
     department_id: int
     department_name: str

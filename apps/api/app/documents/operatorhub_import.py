@@ -15,9 +15,11 @@ import uuid
 from typing import Any
 
 from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import get_settings
 from app.documents.models import (
     ControlledDocument,
     Department,
@@ -32,6 +34,7 @@ from app.documents.operatorhub_source import (
     sharepoint_url_is_https,
     source_id_for_uuid,
 )
+from app.documents.reference import MAX_DOCUMENT_NUMBER, MAX_SHAREPOINT_URL
 from app.documents.register_service import (
     DocumentConflictError,
     DocumentNotFoundError,
@@ -95,23 +98,38 @@ def preview_operatorhub(
 
     rows: list[OperatorHubPreviewRowOut] = []
     for index, sop in enumerate(sops, start=1):
-        rows.append(
-            _preview_row(
-                sop,
-                excel_row=index,
-                prod=prod,
-                register=register,
-                by_source=by_source,
-                resolution=resolved.get(sop.id),
+        try:
+            rows.append(
+                _preview_row(
+                    sop,
+                    excel_row=index,
+                    prod=prod,
+                    register=register,
+                    by_source=by_source,
+                    resolution=resolved.get(sop.id),
+                )
             )
-        )
+        except DocumentRuleError as error:
+            # Row-level register rules must never abort the whole preview.
+            rows.append(
+                _preview_row_rule_failure(
+                    sop,
+                    excel_row=index,
+                    prod=prod,
+                    error=error,
+                )
+            )
 
     summary = _summary(rows)
+    destination = _destination_identity(db)
     return OperatorHubPreviewOut(
         source_database="operator_exam",
         source_worksheet=SOURCE_WORKSHEET,
         source_sha256=digest,
         extracted_count=len(sops),
+        destination_database=destination["database"],
+        destination_host=destination["host"],
+        destination_user=destination["user"],
         department_code=prod.code,
         department_id=prod.id,
         department_name=prod.name,
@@ -123,6 +141,14 @@ def preview_operatorhub(
             ImportWarningOut(
                 code="revision_policy",
                 message="Missing revisions stay blank (Not Verified). Revisions are never invented.",
+            ),
+            ImportWarningOut(
+                code="destination_identity",
+                message=(
+                    f"Destination is {destination['database']} "
+                    f"@ {destination['host'] or 'unknown-host'} "
+                    f"(user {destination['user'] or 'unknown'})."
+                ),
             ),
         ],
         summary=summary,
@@ -447,6 +473,49 @@ def list_operatorhub_runs(db: Session, *, limit: int = 50) -> ImportRunListOut:
     )
 
 
+def _destination_identity(db: Session) -> dict[str, str | None]:
+    """Expose verified destination identity from the live session. Refuse production."""
+    who = db.execute(text("SELECT current_database(), current_user")).one()
+    database_name = str(who[0])
+    current_user = str(who[1])
+    if database_name == "operations_platform":
+        raise OperatorHubImportError(
+            "destination_refused",
+            "OperatorHub import refuses live operations_platform. Use operations_platform_dev.",
+            status_code=503,
+        )
+
+    host: str | None = None
+    user: str | None = current_user
+    settings = get_settings()
+    if settings.database_url is not None:
+        parsed = make_url(settings.database_url.get_secret_value())
+        host = parsed.host
+        if parsed.username:
+            user = parsed.username
+        if parsed.database == "operations_platform":
+            raise OperatorHubImportError(
+                "destination_refused",
+                "OperatorHub import refuses live operations_platform. Use operations_platform_dev.",
+                status_code=503,
+            )
+    else:
+        bind = db.get_bind()
+        try:
+            parsed = make_url(str(bind.url.render_as_string(hide_password=False)))  # type: ignore[attr-defined]
+            host = parsed.host
+            if parsed.username:
+                user = parsed.username
+        except Exception:  # noqa: BLE001 - host is optional display metadata
+            host = None
+
+    return {
+        "database": database_name,
+        "host": host,
+        "user": user,
+    }
+
+
 def _prod_department(db: Session) -> Department:
     prod = db.scalar(select(Department).where(Department.code == PROD_CODE))
     if prod is None or not prod.active:
@@ -483,6 +552,84 @@ def _source_index(db: Session) -> dict[str, ControlledDocument]:
     return out
 
 
+def _preview_number_key(number: str) -> tuple[str, list[ImportWarningOut], list[str]]:
+    """Map source document number for matching without raising on malformed values.
+
+    Preserves the original source string for the caller. Never truncates or rewrites
+    the number. Oversized / missing values become row exceptions, not hard failures.
+    """
+    warnings: list[ImportWarningOut] = []
+    exception_types: list[str] = []
+    if not number:
+        warnings.append(
+            ImportWarningOut(
+                code="missing_document_number",
+                message="Document number is missing.",
+            )
+        )
+        exception_types.append("missing_document_number")
+        return "", warnings, exception_types
+
+    if len(number) > MAX_DOCUMENT_NUMBER:
+        warnings.append(
+            ImportWarningOut(
+                code="document_number_too_long",
+                message=(
+                    f"Document number exceeds {MAX_DOCUMENT_NUMBER} characters "
+                    "and cannot be imported as-is."
+                ),
+            )
+        )
+        exception_types.append("document_number_too_long")
+        return "", warnings, exception_types
+
+    try:
+        return normalize_document_number_key(number), warnings, exception_types
+    except DocumentRuleError as error:
+        warnings.append(ImportWarningOut(code=error.error, message=error.message))
+        exception_types.append(error.error)
+        return "", warnings, exception_types
+
+
+def _preview_row_rule_failure(
+    sop: OperatorHubSopRow,
+    *,
+    excel_row: int,
+    prod: Department,
+    error: DocumentRuleError,
+) -> OperatorHubPreviewRowOut:
+    """Convert an unexpected DocumentRuleError into a manual-review preview row."""
+    number = (sop.number or "").strip() or None
+    return OperatorHubPreviewRowOut(
+        excel_row=excel_row,
+        source_id=sop.source_id,
+        sop_uuid=sop.id,
+        disposition="manual_review",
+        document_number=number,
+        title=sop.title,
+        revision=sop.revision,
+        document_type=DOCUMENT_TYPE,
+        department_id=prod.id,
+        department_code=prod.code,
+        department_name=prod.name,
+        review_frequency_days=sop.review_frequency_days,
+        review_frequency_unit="days",
+        due_next=sop.due_next,
+        sharepoint_url=sop.sharepoint_url,
+        status=_map_status(sop),
+        notes=_plant_area_notes(sop),
+        plant_area_codes=list(sop.plant_area_codes),
+        matched_document_id=None,
+        match_via=None,
+        matches_register=False,
+        warnings=[ImportWarningOut(code=error.error, message=error.message)],
+        exception_types=[error.error],
+        resolution_status="unresolved",
+        import_ready=False,
+        resolution_reason=None,
+    )
+
+
 def _preview_row(
     sop: OperatorHubSopRow,
     *,
@@ -494,8 +641,12 @@ def _preview_row(
 ) -> OperatorHubPreviewRowOut:
     warnings: list[ImportWarningOut] = []
     exception_types: list[str] = []
+    # Preserve the original OperatorHub number exactly; never truncate or rewrite.
     number = sop.number.strip()
-    number_key = normalize_document_number_key(number) if number else ""
+    number_key, number_warnings, number_exceptions = _preview_number_key(number)
+    warnings.extend(number_warnings)
+    exception_types.extend(number_exceptions)
+
     title = sop.title
     if resolution and resolution.title and resolution.title.strip():
         title = resolution.title.strip()
@@ -549,6 +700,17 @@ def _preview_row(
             )
         )
         exception_types.append("missing_sharepoint_url")
+    elif len(sharepoint) > MAX_SHAREPOINT_URL:
+        warnings.append(
+            ImportWarningOut(
+                code="sharepoint_url_too_long",
+                message=(
+                    f"SharePoint link exceeds {MAX_SHAREPOINT_URL} characters "
+                    "and cannot be imported as-is."
+                ),
+            )
+        )
+        exception_types.append("sharepoint_url_too_long")
     elif not sharepoint_url_is_https(sharepoint):
         warnings.append(
             ImportWarningOut(
@@ -557,7 +719,9 @@ def _preview_row(
             )
         )
         exception_types.append("sharepoint_url_not_https")
-    if NUMBER_ANOMALY_RE.search(number) or len(number) > 80:
+    if number and (
+        NUMBER_ANOMALY_RE.search(number) or len(number) > 80
+    ):
         warnings.append(
             ImportWarningOut(
                 code="unusual_document_number",
@@ -597,10 +761,15 @@ def _preview_row(
                 )
                 exception_types.append("document_number_conflict")
 
+    # Hard blocks that keep the row out of execute until fixed (or acknowledged where allowed).
+    # document_number_too_long / missing_document_number are never acknowledgeable: create would fail.
     blocking = {
         "missing_title",
+        "missing_document_number",
+        "document_number_too_long",
         "missing_review_frequency",
         "sharepoint_url_not_https",
+        "sharepoint_url_too_long",
         "unusual_document_number",
         "document_number_conflict",
     }
@@ -618,6 +787,7 @@ def _preview_row(
                 c for c in unresolved_blocking if c != "missing_review_frequency"
             ]
         if resolution.acknowledge_unusual_number:
+            # Unusual (URL/filename) may be acknowledged; oversized (>100) stays blocked.
             unresolved_blocking = [
                 c for c in unresolved_blocking if c != "unusual_document_number"
             ]
@@ -709,7 +879,10 @@ def _summary(rows: list[OperatorHubPreviewRowOut]) -> OperatorHubPreviewSummaryO
             1 for row in rows if "missing_sharepoint_url" in row.exception_types
         ),
         unusual_document_numbers=sum(
-            1 for row in rows if "unusual_document_number" in row.exception_types
+            1
+            for row in rows
+            if "unusual_document_number" in row.exception_types
+            or "document_number_too_long" in row.exception_types
         ),
         duplicate_conflicts=sum(
             1 for row in rows if "document_number_conflict" in row.exception_types

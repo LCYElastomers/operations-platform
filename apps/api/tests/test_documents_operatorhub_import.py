@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,13 +11,13 @@ from unittest.mock import MagicMock
 
 import pytest
 from postgres_support import requires_postgres
-from sqlalchemy import Engine, insert, select, text
+from sqlalchemy import Engine, func, insert, select, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.engine import Connection
 
 from app.auth.models import User, UserRole
 from app.documents import operatorhub_import, register_service
-from app.documents.models import ControlledDocument, Department
+from app.documents.models import ControlledDocument, Department, DocumentImportRun
 from app.documents.operatorhub_source import (
     OperatorHubSopRow,
     OperatorHubSourceError,
@@ -435,3 +436,281 @@ def test_unusual_number_resolution(
         },
     )
     assert preview2.rows[0].import_ready is True
+
+
+# Mirrors the live OperatorHub defect: SharePoint URL stored as Sop.number (259 chars).
+_OVERSIZED_PREFIX = (
+    "SOP https://lcyelastomers0.sharepoint.com/sites/Procedures/procedure/"
+    "Documents/Production/SBS%20and%20SIS%20Operations%20Manual/Forms/AllItems.aspx?"
+)
+OVERSIZED_DOCUMENT_NUMBER = (
+    _OVERSIZED_PREFIX + ("n" * (259 - len(_OVERSIZED_PREFIX)))
+)
+assert len(OVERSIZED_DOCUMENT_NUMBER) == 259
+assert "https://" in OVERSIZED_DOCUMENT_NUMBER
+
+
+@requires_postgres
+def test_preview_oversized_document_number_is_row_exception(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """259-char document number must not crash preview."""
+    long_id = str(uuid.uuid4())
+    valid_id = str(uuid.uuid4())
+    valid_number = f"SOP OH-OK-{uuid.uuid4().hex[:6]}"
+    monkeypatch.setattr(
+        operatorhub_import,
+        "extract_sops",
+        lambda url=None: [
+            _sop(
+                sop_id=long_id,
+                number=OVERSIZED_DOCUMENT_NUMBER,
+                title="Oversized number SOP",
+                revision=None,
+            ),
+            _sop(
+                sop_id=valid_id,
+                number=valid_number,
+                title="Valid SOP",
+                revision=None,
+            ),
+        ],
+    )
+    before = db_session.scalar(select(func.count()).select_from(ControlledDocument))
+    preview = operatorhub_import.preview_operatorhub(db_session)
+    after = db_session.scalar(select(func.count()).select_from(ControlledDocument))
+
+    assert preview.extracted_count == 2
+    assert before == after
+    assert preview.persisted is False
+
+    bad = next(row for row in preview.rows if row.sop_uuid == long_id)
+    good = next(row for row in preview.rows if row.sop_uuid == valid_id)
+
+    assert bad.document_number == OVERSIZED_DOCUMENT_NUMBER
+    assert len(bad.document_number or "") == 259
+    assert "document_number_too_long" in bad.exception_types
+    assert "unusual_document_number" in bad.exception_types
+    assert bad.import_ready is False
+    assert bad.disposition == "manual_review"
+
+    assert good.document_number == valid_number
+    assert good.import_ready is True
+    assert "document_number_too_long" not in good.exception_types
+
+
+@requires_postgres
+def test_preview_sharepoint_url_as_document_number(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sop_id = str(uuid.uuid4())
+    url_number = (
+        "SOP https://lcyelastomers0.sharepoint.com/sites/Procedures/procedure/"
+        "Documents/Production/Forms/AllItems.aspx"
+    )
+    monkeypatch.setattr(
+        operatorhub_import,
+        "extract_sops",
+        lambda url=None: [
+            _sop(
+                sop_id=sop_id,
+                number=url_number,
+                title="URL-as-number SOP",
+                revision=None,
+            )
+        ],
+    )
+    preview = operatorhub_import.preview_operatorhub(db_session)
+    row = preview.rows[0]
+    assert row.document_number == url_number
+    assert "https://" in (row.document_number or "")
+    assert "unusual_document_number" in row.exception_types
+    if len(url_number) > 100:
+        assert "document_number_too_long" in row.exception_types
+        assert row.import_ready is False
+    else:
+        assert "document_number_too_long" not in row.exception_types
+        assert row.import_ready is False
+
+
+@requires_postgres
+def test_preview_missing_document_number_and_title(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        operatorhub_import,
+        "extract_sops",
+        lambda url=None: [
+            _sop(number="   ", title="", revision=None),
+            _sop(
+                number=f"SOP OH-MISS-{uuid.uuid4().hex[:6]}",
+                title="Has title",
+                revision=None,
+            ),
+        ],
+    )
+    preview = operatorhub_import.preview_operatorhub(db_session)
+    assert preview.extracted_count == 2
+    missing = next(row for row in preview.rows if not row.document_number)
+    ready = next(row for row in preview.rows if row.import_ready)
+    assert "missing_document_number" in missing.exception_types
+    assert "missing_title" in missing.exception_types
+    assert missing.import_ready is False
+    assert missing.disposition == "manual_review"
+    assert ready.import_ready is True
+
+
+@requires_postgres
+def test_preview_continues_after_multiple_malformed_rows(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    valid_a = f"SOP OH-A-{uuid.uuid4().hex[:6]}"
+    valid_b = f"SOP OH-B-{uuid.uuid4().hex[:6]}"
+    monkeypatch.setattr(
+        operatorhub_import,
+        "extract_sops",
+        lambda url=None: [
+            _sop(number=OVERSIZED_DOCUMENT_NUMBER, title="Long", revision=None),
+            _sop(number="", title="", revision=None),
+            _sop(number="SOP AllItems.aspx", title="Odd", revision=None),
+            _sop(number=valid_a, title="Ready A", revision=None),
+            _sop(number=valid_b, title="Ready B", revision=None),
+        ],
+    )
+    preview = operatorhub_import.preview_operatorhub(db_session)
+    assert preview.extracted_count == 5
+    assert preview.summary.total_rows == 5
+    assert preview.summary.import_ready_records == 2
+    assert preview.summary.attention_records == 3
+    assert all(row.disposition for row in preview.rows)
+    ready_numbers = {row.document_number for row in preview.rows if row.import_ready}
+    assert ready_numbers == {valid_a, valid_b}
+
+
+@requires_postgres
+def test_oversized_number_stays_excluded_from_execution(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        operatorhub_import,
+        "extract_sops",
+        lambda url=None: [
+            _sop(
+                sop_id=long_id,
+                number=OVERSIZED_DOCUMENT_NUMBER,
+                title="Cannot execute",
+                revision=None,
+            )
+        ],
+    )
+    preview = operatorhub_import.preview_operatorhub(db_session)
+    source_id = preview.rows[0].source_id
+    assert preview.rows[0].import_ready is False
+
+    # Acknowledging "unusual" must not clear document_number_too_long.
+    preview2 = operatorhub_import.preview_operatorhub(
+        db_session,
+        resolutions={
+            long_id: OperatorHubRowResolution(
+                acknowledge_unusual_number=True,
+                reason="Cannot fix length via acknowledgment.",
+            )
+        },
+    )
+    assert preview2.rows[0].import_ready is False
+    assert "document_number_too_long" in preview2.rows[0].exception_types
+
+    with pytest.raises(operatorhub_import.OperatorHubImportError) as err:
+        operatorhub_import.create_approval(
+            db_session,
+            approved_source_ids=[source_id],
+            resolutions={
+                long_id: OperatorHubRowResolution(
+                    acknowledge_unusual_number=True,
+                    reason="Still blocked by length.",
+                )
+            },
+            actor=_actor(),
+        )
+    assert err.value.error == "rows_not_importable"
+
+
+@requires_postgres
+def test_preview_does_not_write_documents(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        operatorhub_import,
+        "extract_sops",
+        lambda url=None: [
+            _sop(number=OVERSIZED_DOCUMENT_NUMBER, title="Long", revision=None),
+            _sop(
+                number=f"SOP OH-NW-{uuid.uuid4().hex[:6]}",
+                title="Valid",
+                revision=None,
+            ),
+        ],
+    )
+    before_docs = db_session.scalar(select(func.count()).select_from(ControlledDocument))
+    before_runs = db_session.scalar(select(func.count()).select_from(DocumentImportRun))
+    preview = operatorhub_import.preview_operatorhub(db_session)
+    after_docs = db_session.scalar(select(func.count()).select_from(ControlledDocument))
+    after_runs = db_session.scalar(select(func.count()).select_from(DocumentImportRun))
+    assert preview.persisted is False
+    assert before_docs == after_docs
+    assert before_runs == after_runs
+
+
+def test_excel_import_preview_still_handles_missing_number() -> None:
+    """OperatorHub fix must not alter Excel workbook preview behavior."""
+    from openpyxl import Workbook
+
+    from app.documents.import_preview import (
+        CatalogClassification,
+        CatalogDepartment,
+        preview_workbook,
+    )
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(
+        [
+            "Department",
+            "Document Number",
+            "Document Name",
+            "Revision",
+            "Document Type",
+            "Owner",
+            "Frequency",
+            "Next Review Date",
+            "Document Status",
+        ]
+    )
+    sheet.append(
+        [
+            "Production",
+            "",
+            "Excel Missing Number",
+            "A",
+            "SOP",
+            "Production",
+            "Annual",
+            "2027-01-01",
+            "Active",
+        ]
+    )
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    preview = preview_workbook(
+        buffer.getvalue(),
+        departments=[CatalogDepartment(1, "PROD", "Production", True)],
+        classifications=[CatalogClassification(1, "CTRL", "Controlled", True)],
+        register=[],
+    )
+    assert preview.summary.total_rows == 1
+    warning_codes = {item.code for item in preview.rows[0].warnings}
+    assert "missing_document_number" in warning_codes
+    assert "Missing required" in preview.rows[0].exception_types
+    assert preview.rows[0].import_ready is False
+    assert preview.persisted is False
