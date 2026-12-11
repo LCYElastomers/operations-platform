@@ -122,6 +122,40 @@ Use this **in addition to** the standard steps above.
 
 ---
 
+## Repair: rebuild monthly cells from incident records
+
+Use when active Incident / Near Miss records exist for a month but
+classification / area / LOPC / cause cells are blank or stuck at zero
+(for example after a period when only totals were auto-synced).
+
+**Read-only first** (writes nothing):
+
+```bash
+docker compose exec api python -m app.safety.records.compare_derived --year 2026 --month 11
+docker compose exec api python -m app.safety.records.rebuild_derived --year 2026 --month 11
+```
+
+Review stored vs derived vs supporting record numbers. Do **not** invent
+synthetic counts.
+
+**Apply only with explicit approval** (idempotent; preserves incident records;
+rewrites only rebuilt Incident & Near Miss sections for that month):
+
+```bash
+docker compose exec api python -m app.safety.records.rebuild_derived --year 2026 --month 11 --apply
+docker compose exec api python -m app.safety.records.compare_derived --year 2026 --month 11
+```
+
+Expect `OK: stored derived values match active records…` after apply.
+
+Going forward, create/edit/void/reclassify rebuilds those sections
+automatically. Totals always follow active records. Other rebuilt cells follow
+records unless an authorized manual edit diverged from the prior derived count
+(that override is kept until corrected or until `--apply`). `--apply` replaces
+all rebuilt cells for the selected months, including overrides.
+
+---
+
 ## Useful commands
 
 ```bash

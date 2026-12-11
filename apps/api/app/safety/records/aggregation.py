@@ -1,10 +1,13 @@
 """Record-derived monthly Incident & Near Miss values.
 
-After a record is created, edited, voided or reclassified, the top Incident &
-Near Miss Totals (``DERIVED_SECTIONS``) are rebuilt from *active* records only:
-voided and superseded (reclassified) originals are never counted. Downstream
-monthly tables remain manually editable; ``RECORD_EXPECTED_SECTIONS`` supports
-reconciliation of stored values against what active records would produce.
+After a record is created, edited, voided or reclassified, every section in
+``REBUILT_SECTIONS`` is rebuilt from *active* records only: voided and
+superseded (reclassified) originals are never counted.
+
+``DERIVED_SECTIONS`` (Incident & Near Miss Totals) stay non-editable in the
+grid. Other rebuilt sections remain manually editable for authorized
+corrections; a later record change for that month rewrites them from active
+records again. ``compare_derived`` reports stored vs record-derived drift.
 
 Counting rules, per active record dated in the month:
 
@@ -22,14 +25,14 @@ Counting rules, per active record dated in the month:
 - PIT Accident adds 1 to PIT;
 - a serious-risk detail with ``is_psif`` adds 1 to PSIF.
 
-A rebuilt month is *reported*: every derived category of the month is written,
+A rebuilt month is *reported*: every rebuilt category of the month is written,
 0 where nothing counted. Behavior counts are a separate table and Near-Miss
 Potential has no source on a record, so neither is touched.
 """
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import CompoundSelect, Select, delete, func, insert, select, text, union
@@ -61,17 +64,18 @@ LOPC_CONTRIBUTING_FACTOR = "lopc_contributing_factor"
 INJURY_CAUSE = "injury_cause"
 BODY_PART = "body_part"
 
-# Only the top Incident & Near Miss Totals stay record-derived and non-editable.
-# Downstream monthly tables are again manually editable for authorized corrections;
-# ``compare_derived`` reports expected record-derived counts for reconciliation.
-# Near-Miss Potential is not derived (nothing on a record feeds it). Behavior is a
-# separate table. TRIR uses distinct qualifying records (``trir_eligibility``), not
-# these monthly classification cells.
+# Grid lock: only Incident & Near Miss Totals cannot be manually PATCHed.
+# Near-Miss Potential is not rebuilt (nothing on a record feeds it). Behavior is
+# a separate table. TRIR uses distinct qualifying records (``trir_eligibility``),
+# not these monthly classification cells.
 DERIVED_SECTIONS = (TOTALS,)
 
-# Sections whose expected monthly values can be recomputed from active records
-# (for cutover / discrepancy reports). Broader than ``DERIVED_SECTIONS``.
-RECORD_EXPECTED_SECTIONS = (
+# Sections that record create/edit/void/reclassify sync into
+# ``monthly_metric_values``. Totals always follow records. Other sections
+# follow records unless a stored cell diverges from the prior derived count
+# (authorized manual override); ``rebuild_derived --apply`` replaces all.
+# ``compare_derived`` reports stored-vs-expected drift. Same set for expected.
+REBUILT_SECTIONS = (
     TOTALS,
     CLASSIFICATION,
     LOPC,
@@ -85,6 +89,7 @@ RECORD_EXPECTED_SECTIONS = (
     INJURY_CAUSE,
     BODY_PART,
 )
+RECORD_EXPECTED_SECTIONS = REBUILT_SECTIONS
 
 FIRST_AID = "first_aid"
 SPILL_RELEASE = "spill_release"
@@ -126,7 +131,7 @@ class _Categories:
 
 
 def _load_categories(
-    session: Session, sections: Sequence[str] = DERIVED_SECTIONS
+    session: Session, sections: Sequence[str] = REBUILT_SECTIONS
 ) -> _Categories:
     c, s = MetricCategory, MetricSection
     rows = session.execute(
@@ -280,24 +285,97 @@ def _lock_year(session: Session, year: int) -> None:
     )
 
 
+def _stored_values(
+    session: Session, year: int, month: int, category_ids: Sequence[int]
+) -> dict[int, int]:
+    if not category_ids:
+        return {}
+    v = MonthlyMetricValue
+    return {
+        category_id: value
+        for category_id, value in session.execute(
+            select(v.category_id, v.value).where(
+                v.reporting_year == year,
+                v.reporting_month == month,
+                v.category_id.in_(list(category_ids)),
+            )
+        )
+    }
+
+
+def _final_month_values(
+    categories: _Categories,
+    *,
+    new_counts: Counter[int],
+    stored: dict[int, int],
+    previous: dict[int, int],
+    replace_all: bool,
+) -> dict[int, int]:
+    """Choose stored monthly values after a rebuild.
+
+    Totals always track records. Other rebuilt sections track records when the
+    cell is unreported or still equals the pre-change derived count; a cell that
+    diverges is treated as an authorized manual override and kept. ``replace_all``
+    (repair CLI) rewrites every rebuilt section from records.
+    """
+    final: dict[int, int] = {}
+    for category in categories.all:
+        new = new_counts.get(category.id, 0)
+        if category.section in DERIVED_SECTIONS or replace_all:
+            if category.active or new:
+                final[category.id] = new
+            continue
+        if category.id not in stored:
+            if category.active or new:
+                final[category.id] = new
+            continue
+        current = stored[category.id]
+        if current == previous.get(category.id, 0):
+            if category.active or new:
+                final[category.id] = new
+        else:
+            final[category.id] = current
+    return final
+
+
 def rebuild_months(
-    session: Session, months: Iterable[Month], *, actor_id: str, at: dt.datetime
+    session: Session,
+    months: Iterable[Month],
+    *,
+    actor_id: str,
+    at: dt.datetime,
+    replace_all: bool = False,
+    previous_counts: Mapping[Month, Mapping[int, int]] | None = None,
 ) -> None:
-    """Rebuild the derived monthly values of each (year, month) from its active records.
+    """Rebuild ``REBUILT_SECTIONS`` monthly values for each (year, month) from active records.
 
     Runs in the caller's transaction and commits nothing: a record change and its
-    totals succeed or fail together.
+    rebuilt cells succeed or fail together. Idempotent for the same active set
+    when ``replace_all`` or when no manual overrides exist.
+
+    ``previous_counts`` is the derived map from *before* the record mutation
+    (category_id -> count). Required for override preservation when
+    ``replace_all`` is False; omitted counts are treated as 0.
     """
     wanted = sorted(set(months))
     if not wanted:
         return
     for year in sorted({year for year, _ in wanted}):
         _lock_year(session, year)
-    categories = _load_categories(session)
+    categories = _load_categories(session, REBUILT_SECTIONS)
     v = MonthlyMetricValue
     derived_ids = [c.id for c in categories.all]
+    prior = previous_counts or {}
     for year, month in wanted:
         counts = month_counts(session, categories, year, month)
+        stored = _stored_values(session, year, month, derived_ids)
+        final = _final_month_values(
+            categories,
+            new_counts=counts,
+            stored=stored,
+            previous=prior.get((year, month), {}),
+            replace_all=replace_all,
+        )
         session.execute(
             delete(v).where(
                 v.reporting_year == year,
@@ -307,17 +385,16 @@ def rebuild_months(
         )
         rows = [
             {
-                "category_id": category.id,
+                "category_id": category_id,
                 "reporting_year": year,
                 "reporting_month": month,
-                "value": counts.get(category.id, 0),
+                "value": value,
                 "created_at": at,
                 "created_by": actor_id,
                 "updated_at": at,
                 "updated_by": actor_id,
             }
-            for category in categories.all
-            if category.active or counts.get(category.id)
+            for category_id, value in final.items()
         ]
         if rows:
             session.execute(insert(v), rows)

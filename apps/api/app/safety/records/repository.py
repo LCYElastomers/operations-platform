@@ -466,13 +466,33 @@ class RecordRepository:
                 ],
             )
 
+    def derived_month_counts(self, year: int, month: int) -> dict[int, int]:
+        """Record-derived category counts for a month (active records only)."""
+        categories = aggregation._load_categories(
+            self._session, aggregation.REBUILT_SECTIONS
+        )
+        return dict(aggregation.month_counts(self._session, categories, year, month))
+
     def rebuild_derived(
-        self, months: Iterable[tuple[int, int]], *, actor_id: str, at: dt.datetime
+        self,
+        months: Iterable[tuple[int, int]],
+        *,
+        actor_id: str,
+        at: dt.datetime,
+        replace_all: bool = False,
+        previous_counts: dict[tuple[int, int], dict[int, int]] | None = None,
     ) -> None:
         """Rebuild the derived monthly values of the months from their active records,
         in the current transaction (see ``aggregation``)."""
         self._session.flush()
-        aggregation.rebuild_months(self._session, months, actor_id=actor_id, at=at)
+        aggregation.rebuild_months(
+            self._session,
+            months,
+            actor_id=actor_id,
+            at=at,
+            replace_all=replace_all,
+            previous_counts=previous_counts,
+        )
 
     def detail(self, spec: DetailSpec, record_id: int) -> dict[str, Any] | None:
         row = self._session.scalar(

@@ -1,15 +1,21 @@
 """Safety Performance numerators and TRIR source boundaries."""
 
 from app.safety.performance.calculations import INCIDENT_CATEGORIES
-from app.safety.records.aggregation import DERIVED_SECTIONS, RECORD_EXPECTED_SECTIONS
+from app.safety.records.aggregation import (
+    DERIVED_SECTIONS,
+    REBUILT_SECTIONS,
+    RECORD_EXPECTED_SECTIONS,
+)
 from app.safety.trir_eligibility import TRIR_CASES_KEY
 
 
-def test_only_totals_remain_auto_derived_monthly_sections() -> None:
-    """Downstream classification / LOPC cells are manually editable again."""
+def test_totals_stay_locked_while_all_event_sections_rebuild() -> None:
+    """Totals are non-editable; classification/LOPC/etc. still sync from records."""
     assert DERIVED_SECTIONS == ("incident_near_miss_totals",)
-    assert "incident_classification" in RECORD_EXPECTED_SECTIONS
-    assert "lopc" in RECORD_EXPECTED_SECTIONS
+    assert REBUILT_SECTIONS == RECORD_EXPECTED_SECTIONS
+    assert "incident_classification" in REBUILT_SECTIONS
+    assert "lopc" in REBUILT_SECTIONS
+    assert "incident_near_miss_totals" in REBUILT_SECTIONS
 
 
 def test_incident_category_keys_still_map_to_incident_sections() -> None:

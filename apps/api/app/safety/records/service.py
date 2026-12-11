@@ -5,14 +5,16 @@ Every change is audited as ``safety.incident_record`` with key
 change. ``version`` guards each change: a request carrying a stale version is
 refused with the current record, and nothing is written.
 
-Individual records are the source of truth for the top Incident & Near Miss
-Totals. After every create, edit, void or reclassification, those derived
-``monthly_metric_values`` are rebuilt from the active records only
-(``aggregation``), in the same transaction as the record change. Downstream
-monthly tables (classification, area, LOPC, …) remain manually editable for
-authorized corrections; expected record-derived counts support reconciliation.
-TRIR uses distinct qualifying records (``trir_eligibility``), not classification
-cell sums.
+Individual records drive the rebuilt monthly Incident & Near Miss cells
+(``aggregation.REBUILT_SECTIONS``: totals, classification, area, causes, LOPC,
+PSIF, …). After every create, edit, void or reclassification, those
+``monthly_metric_values`` are rebuilt from active records only, in the same
+transaction. Incident & Near Miss Totals always follow records and stay
+non-editable. Other rebuilt sections follow records unless a cell was changed
+away from the prior derived count (authorized manual override); those cells are
+kept until ``rebuild_derived --apply`` or a matching manual correction.
+``compare_derived`` reports drift. TRIR uses distinct qualifying records
+(``trir_eligibility``), not classification cell sums.
 
 A record's further classifications, tags (injury causes, body parts, event
 causes) and details (``details``) are written in the record's transaction and
@@ -554,12 +556,28 @@ def _month(day: dt.date) -> tuple[int, int]:
     return (day.year, day.month)
 
 
+def _snapshot_derived(
+    repository: RecordRepository, months: list[tuple[int, int]]
+) -> dict[tuple[int, int], dict[int, int]]:
+    """Derived counts before a record mutation (for manual-override preservation)."""
+    return {
+        month: repository.derived_month_counts(month[0], month[1]) for month in sorted(set(months))
+    }
+
+
 def _rebuild(
-    repository: RecordRepository, months: list[tuple[int, int]], actor: Actor
+    repository: RecordRepository,
+    months: list[tuple[int, int]],
+    actor: Actor,
+    previous_counts: dict[tuple[int, int], dict[int, int]],
 ) -> None:
-    """Rebuild the derived monthly values of the months from the active records, in the
-    record's transaction."""
-    repository.rebuild_derived(months, actor_id=actor.actor_id, at=actor.now)
+    """Rebuild monthly values after a record mutation, preserving manual overrides."""
+    repository.rebuild_derived(
+        months,
+        actor_id=actor.actor_id,
+        at=actor.now,
+        previous_counts=previous_counts,
+    )
 
 
 def _audited_insert(
@@ -614,6 +632,8 @@ def create(
             "status": status,
             "status_reason": status_reason,
         }
+        month = _month(values["incident_date"])
+        previous = _snapshot_derived(repository, [month])
         record_id = _audited_insert(repository, values, actor, change_set)
         if not plan.empty:
             repository.record_audit(
@@ -622,7 +642,7 @@ def create(
                 at=actor.now,
                 changes=_write_details(repository, record_id, plan, actor),
             )
-        _rebuild(repository, [_month(values["incident_date"])], actor)
+        _rebuild(repository, [month], actor, previous)
         repository.commit()
     except Exception:
         repository.rollback()
@@ -665,6 +685,8 @@ def update(
             row = repository.get(record_id)
             assert row is not None  # noqa: S101 - exists
             return row
+        months = [old_month, _month(values["incident_date"])]
+        previous = _snapshot_derived(repository, months)
         before = audit_value(record)
         try:
             repository.update(
@@ -681,7 +703,7 @@ def update(
             at=actor.now,
             changes=[_change("update", record_id, before, audit_value(after)), *detail_changes],
         )
-        _rebuild(repository, [old_month, _month(values["incident_date"])], actor)
+        _rebuild(repository, months, actor, previous)
         repository.commit()
     except Exception:
         repository.rollback()
@@ -704,6 +726,7 @@ def void(
     try:
         record = _locked_active(repository, record_id, request.version)
         month = _month(record.incident_date)
+        previous = _snapshot_derived(repository, [month])
         before = audit_value(record)
         repository.update(
             record_id,
@@ -720,7 +743,7 @@ def void(
             at=actor.now,
             changes=[_change("update", record_id, before, audit_value(after))],
         )
-        _rebuild(repository, [month], actor)
+        _rebuild(repository, [month], actor, previous)
         repository.commit()
     except Exception:
         repository.rollback()
@@ -763,6 +786,8 @@ def reclassify(
                 "status": "active",
                 "status_reason": None,
             }
+            months = [original_month, _month(values["incident_date"])]
+            previous = _snapshot_derived(repository, months)
             replacement_id = _audited_insert(repository, values, actor, change_set)
         else:
             assert request.replacement_id is not None  # noqa: S101 - validated by the schema
@@ -779,6 +804,8 @@ def reclassify(
                     field="replacementId",
                 )
             replacement_id = replacement.id
+            months = [original_month, _month(replacement.incident_date)]
+            previous = _snapshot_derived(repository, months)
         before = audit_value(record)
         repository.update(
             record_id,
@@ -801,7 +828,7 @@ def reclassify(
         )
         created = repository.lock(replacement_id)
         assert created is not None  # noqa: S101 - inserted or locked above
-        _rebuild(repository, [original_month, _month(created.incident_date)], actor)
+        _rebuild(repository, months, actor, previous)
         repository.commit()
     except Exception:
         repository.rollback()

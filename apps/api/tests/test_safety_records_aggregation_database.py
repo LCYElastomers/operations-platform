@@ -97,8 +97,8 @@ def edit(
     return service.update(repository, record_id, RecordUpdate.model_validate(body), actor)
 
 
-def stored_totals(session: Session, year: int, month: int) -> dict[tuple[str, str], int]:
-    """(section, category) -> values written by rebuild (totals only)."""
+def stored_rebuilt(session: Session, year: int, month: int) -> dict[tuple[str, str], int]:
+    """(section, category) -> values written by rebuild (``REBUILT_SECTIONS``)."""
     s, c, v = MetricSection, MetricCategory, MonthlyMetricValue
     rows = session.execute(
         select(s.code, c.code, v.value)
@@ -106,12 +106,21 @@ def stored_totals(session: Session, year: int, month: int) -> dict[tuple[str, st
         .join(v, v.category_id == c.id)
         .where(
             s.metric_set == aggregation.INCIDENTS_METRIC_SET,
-            s.code.in_(aggregation.DERIVED_SECTIONS),
+            s.code.in_(aggregation.REBUILT_SECTIONS),
             v.reporting_year == year,
             v.reporting_month == month,
         )
     ).all()
     return {(section, category): value for section, category, value in rows}
+
+
+def stored_totals(session: Session, year: int, month: int) -> dict[tuple[str, str], int]:
+    """Alias kept for totals-focused assertions."""
+    return {
+        key: value
+        for key, value in stored_rebuilt(session, year, month).items()
+        if key[0] == aggregation.TOTALS
+    }
 
 
 def expected(session: Session, year: int, month: int) -> dict[tuple[str, str], int]:
@@ -160,6 +169,28 @@ def test_each_counting_rule_feeds_its_derived_category(
     totals = stored_totals(session, 2003, 1)
     assert totals[("incident_near_miss_totals", "incident")] == 2
     assert totals[("incident_near_miss_totals", "near_miss")] == 1
+
+    # Downstream breakdowns are written into monthly_metric_values on save
+    # (not left at zero / unreported while records exist).
+    stored = stored_rebuilt(session, 2003, 1)
+    assert stored[("incidents_by_area", "300")] == 2
+    assert stored[("near_misses_by_area", "100")] == 1
+    assert stored[("incident_classification", "first_aid")] == 1
+    assert stored[("incident_classification", "spill_release")] == 1
+    assert stored[("incident_classification", "property_damage")] == 1
+    assert stored[("incident_classification", "equipment_damage_failure")] == 1
+    assert stored[("incident_classification", "pit_accident")] == 1
+    assert stored.get(("incident_classification", "fire"), 0) == 0
+    assert stored[("injury_cause", "caught_between")] == 1
+    assert stored[("injury_cause", "struck_by")] == 1
+    assert stored[("body_part", "hand")] == 1
+    assert stored[("near_miss_cause", "human_performance")] == 2
+    assert stored[("near_miss_cause", "procedures")] == 1
+    assert stored[("lopc", "lopc")] == 1
+    assert stored[("lopc_contributing_factor", "mechanical_integrity")] == 1
+    assert stored[("property_equipment_damage", "property_equipment_damage")] == 1
+    assert stored[("pit", "pit")] == 1
+    assert stored[("psif", "psif")] == 1
 
     values = expected(session, 2003, 1)
     assert values[("incidents_by_area", "300")] == 2
@@ -413,6 +444,128 @@ def test_create_rejects_recordable_plus_lost_time(
     assert raised.value.error == "injury_outcome_conflict"
 
 
+def test_november_style_record_populates_downstream_stored_cells(
+    session: Session, repository: RecordRepository
+) -> None:
+    """Regression: a month's saved records must write classification/area cells, not only totals."""
+    classes, areas = class_ids(repository), area_ids(repository)
+    create(
+        repository,
+        incidentDate="2003-11-05",
+        eventType="incident",
+        areaId=areas["300"],
+        classificationCategoryId=classes["lost_time_injury"],
+        eventCauseCategoryIds=tag_ids(repository, EVENT_CAUSES, "human_performance"),
+    )
+    create(
+        repository,
+        incidentDate="2003-11-12",
+        eventType="near_miss",
+        areaId=areas["100"],
+        classificationCategoryId=classes["fire"],
+        eventCauseCategoryIds=tag_ids(repository, EVENT_CAUSES, "procedures"),
+    )
+    create(
+        repository,
+        incidentDate="2003-11-20",
+        eventType="incident",
+        areaId=areas["300"],
+        classificationCategoryId=classes["spill_release"],
+        lopcDetails={"contributingFactorCode": "mechanical_integrity"},
+        eventCauseCategoryIds=tag_ids(repository, EVENT_CAUSES, "procedures"),
+    )
+
+    stored = stored_rebuilt(session, 2003, 11)
+    assert stored[("incident_near_miss_totals", "incident")] == 2
+    assert stored[("incident_near_miss_totals", "near_miss")] == 1
+    assert stored[("incident_classification", "lost_time_injury")] == 1
+    assert stored[("incident_classification", "fire")] == 1
+    assert stored[("incident_classification", "spill_release")] == 1
+    assert stored.get(("incident_classification", "recordable_injury"), 0) == 0
+    assert stored[("incidents_by_area", "300")] == 2
+    assert stored[("near_misses_by_area", "100")] == 1
+    assert stored[("near_miss_cause", "human_performance")] == 1
+    assert stored[("near_miss_cause", "procedures")] == 2
+    assert stored[("lopc", "lopc")] == 1
+    assert stored[("lopc_contributing_factor", "mechanical_integrity")] == 1
+
+    # October remains untouched when only November records are written.
+    assert stored_rebuilt(session, 2003, 10) == {}
+
+
+def test_repeated_save_does_not_inflate_rebuilt_counts(
+    session: Session, repository: RecordRepository
+) -> None:
+    classes = class_ids(repository)
+    record_id = create(
+        repository,
+        incidentDate="2003-12-01",
+        classificationCategoryId=classes["fire"],
+    )
+    first = stored_rebuilt(session, 2003, 12)
+    edit(repository, record_id, description="ZZ still one fire.")
+    second = stored_rebuilt(session, 2003, 12)
+    assert first[("incident_classification", "fire")] == 1
+    assert second == first
+
+
+def test_manual_classification_override_survives_later_record_edit(
+    session: Session, repository: RecordRepository
+) -> None:
+    """Authorized manual cell edits are kept when they diverge from derived counts."""
+    classes = class_ids(repository)
+    create(
+        repository,
+        incidentDate="2003-11-08",
+        classificationCategoryId=classes["fire"],
+    )
+    fire_id = session.scalar(
+        select(MetricCategory.id)
+        .join(MetricSection, MetricSection.id == MetricCategory.section_id)
+        .where(
+            MetricSection.metric_set == "incidents",
+            MetricSection.code == "incident_classification",
+            MetricCategory.code == "fire",
+        )
+    )
+    assert fire_id is not None
+    row = session.scalar(
+        select(MonthlyMetricValue).where(
+            MonthlyMetricValue.category_id == fire_id,
+            MonthlyMetricValue.reporting_year == 2003,
+            MonthlyMetricValue.reporting_month == 11,
+        )
+    )
+    assert row is not None
+    row.value = 9
+    session.flush()
+    assert stored_rebuilt(session, 2003, 11)[("incident_classification", "fire")] == 9
+
+    create(
+        repository,
+        incidentDate="2003-11-09",
+        classificationCategoryId=classes["fire"],
+    )
+    # Totals follow records (2); overridden Fire cell stays 9; compare would flag drift.
+    stored = stored_rebuilt(session, 2003, 11)
+    assert stored[("incident_near_miss_totals", "incident")] == 2
+    assert stored[("incident_classification", "fire")] == 9
+
+
+def test_january_year_rollover_rebuilds_new_year_month(
+    session: Session, repository: RecordRepository
+) -> None:
+    classes = class_ids(repository)
+    create(
+        repository,
+        incidentDate="2004-01-03",
+        classificationCategoryId=classes["fire"],
+    )
+    stored = stored_rebuilt(session, 2004, 1)
+    assert stored[("incident_near_miss_totals", "incident")] == 1
+    assert stored[("incident_classification", "fire")] == 1
+
+
 def test_overlapping_historical_tags_count_once_for_trir(
     session: Session, repository: RecordRepository
 ) -> None:
@@ -433,6 +586,7 @@ def test_overlapping_historical_tags_count_once_for_trir(
         IncidentRecordClassification(
             incident_record_id=record_id,
             classification_category_id=classes["recordable_injury"],
+            created_by=ACTOR.actor_id,
         )
     )
     session.flush()
