@@ -37,6 +37,10 @@ GRANT SELECT ON TABLE "Sop" TO operations_platform_oh_readonly;
 GRANT SELECT ON TABLE "SopPlantArea" TO operations_platform_oh_readonly;
 GRANT SELECT ON TABLE "PlantArea" TO operations_platform_oh_readonly;
 
+-- DOCCTRL-090C: Document Control employee roster import (minimum SELECT set).
+-- Do not auto-apply in application code; a DBA must run this on operator_exam.
+GRANT SELECT ON TABLE "Employee" TO operations_platform_oh_readonly;
+
 -- Future tables must be granted explicitly; do not enable default privileges for this role.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   REVOKE ALL ON TABLES FROM operations_platform_oh_readonly;
@@ -47,5 +51,7 @@ COMMIT;
 -- SET ROLE operations_platform_oh_readonly;
 -- SELECT has_table_privilege('operations_platform_oh_readonly', '"Sop"', 'SELECT');
 -- SELECT has_table_privilege('operations_platform_oh_readonly', '"Sop"', 'INSERT');
--- SELECT has_table_privilege('operations_platform_oh_readonly', '"Sop"', 'UPDATE');
--- SELECT has_table_privilege('operations_platform_oh_readonly', '"Sop"', 'DELETE');
+-- SELECT has_table_privilege('operations_platform_oh_readonly', '"Employee"', 'SELECT');
+-- SELECT has_table_privilege('operations_platform_oh_readonly', '"Employee"', 'INSERT');
+-- SELECT has_table_privilege('operations_platform_oh_readonly', '"Employee"', 'UPDATE');
+-- SELECT has_table_privilege('operations_platform_oh_readonly', '"Employee"', 'DELETE');

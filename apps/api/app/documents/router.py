@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.authorization import (
     UserPrincipal,
     ensure,
+    require_all_permissions,
     require_any_permission,
     require_permission,
 )
@@ -34,8 +35,10 @@ from app.documents import (
     import_preview,
     import_service,
     operatorhub_import,
+    operatorhub_roster_import,
     register_service,
     review_export,
+    review_round_service,
     review_service,
     roster_service,
     service,
@@ -84,6 +87,10 @@ from app.documents.schemas import (
     OperatorHubExecuteIn,
     OperatorHubPreviewIn,
     OperatorHubPreviewOut,
+    OperatorHubRosterApprovalCreateIn,
+    OperatorHubRosterExecuteIn,
+    OperatorHubRosterPreviewIn,
+    OperatorHubRosterPreviewOut,
     ReviewComplianceFilter,
     ReviewEmployeeAssignmentUpdate,
     ReviewEmployeeCreate,
@@ -98,6 +105,9 @@ from app.documents.schemas import (
     ReviewGroupMemberOut,
     ReviewGroupOut,
     ReviewGroupUpdate,
+    ReviewRoundAssignees,
+    ReviewRoundCreate,
+    ReviewRoundFollowUp,
     ReviewTrackerOut,
     SetupOut,
 )
@@ -127,6 +137,15 @@ RosterManager = Annotated[
 ]
 GroupManager = Annotated[
     UserPrincipal, Depends(require_permission(Permission.DOCUMENT_CONTROL_MANAGE_GROUPS))
+]
+RosterImporter = Annotated[
+    UserPrincipal,
+    Depends(
+        require_all_permissions(
+            Permission.DOCUMENT_CONTROL_MANAGE_ROSTER,
+            Permission.DOCUMENT_CONTROL_MANAGE_GROUPS,
+        )
+    ),
 ]
 
 
@@ -164,6 +183,12 @@ def _write_error(error: Exception) -> HTTPException:
             status.HTTP_404_NOT_FOUND,
             "assignment_not_found",
             "No such review assignment.",
+        )
+    if isinstance(error, assignment_service.RoundNotFoundError):
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "round_not_found",
+            "No such review round.",
         )
     if isinstance(error, classification_service.ClassificationNotFoundError):
         return _error(
@@ -368,6 +393,7 @@ def get_review_employee_reference(
             require_any_permission(
                 Permission.DOCUMENT_CONTROL_MANAGE_GROUPS,
                 Permission.DOCUMENT_CONTROL_MANAGE_ROSTER,
+                Permission.DOCUMENT_CONTROL_MANAGE_REVIEWS,
             )
         ),
     ],
@@ -878,8 +904,14 @@ def download_review_pdf(
     sessions: ReviewExportSessions,
     review_id: int,
     type: Annotated[str, Query(alias="type")] = "review-sheet",
+    round_id: Annotated[int | None, Query(alias="roundId")] = None,
 ) -> Response:
-    """Review sheet, change form, or complete packet PDF for one review cycle."""
+    """Review sheet, change form, or complete packet PDF for one review cycle.
+
+    ``roundId`` selects the employee review round printed in the packet.
+    The response is a file the user prints from the browser. SharePoint
+    documents are not modified.
+    """
     ensure(exporter, Permission.DOCUMENT_CONTROL_VIEW, Permission.DOCUMENT_CONTROL_EXPORT)
     pdf_type = type.strip().lower()
     if pdf_type not in REVIEW_PDF_TYPES:
@@ -890,7 +922,13 @@ def download_review_pdf(
         )
     try:
         # Render first; audit in a dedicated session so a failed audit cannot imply success.
-        result = review_export.render_review_pdf_export(db, review_id, pdf_type, exporter)  # type: ignore[arg-type]
+        result = review_export.render_review_pdf_export(
+            db,
+            review_id,
+            pdf_type,
+            exporter,  # type: ignore[arg-type]
+            round_id=round_id,
+        )
         with sessions() as audit_db:
             review_export.audit_review_pdf_export(
                 audit_db,
@@ -898,6 +936,7 @@ def download_review_pdf(
                 pdf_type=pdf_type,  # type: ignore[arg-type]
                 principal=exporter,
                 result=result,
+                round_id=round_id,
             )
             audit_db.commit()
         logger.info(
@@ -907,6 +946,8 @@ def download_review_pdf(
             review_id,
         )
     except review_service.ReviewNotFoundError as error:
+        raise _write_error(error) from error
+    except assignment_service.RoundNotFoundError as error:
         raise _write_error(error) from error
     except SQLAlchemyError:
         logger.exception("event=report_export result=error report=document-review-%s", pdf_type)
@@ -1337,6 +1378,148 @@ def get_operatorhub_import_run(
         raise _database_unavailable() from None
 
 
+@router.post(
+    "/imports/operatorhub-roster/preview",
+    response_model=OperatorHubRosterPreviewOut,
+)
+def preview_operatorhub_roster_import(
+    _importer: RosterImporter, db: Db, body: OperatorHubRosterPreviewIn
+) -> OperatorHubRosterPreviewOut:
+    """Extract OperatorHub employees (SELECT-only) and preview roster import readiness.
+
+    Does not create or update Document Control roster records.
+    """
+    try:
+        result = operatorhub_roster_import.preview_roster(
+            db, resolutions=body.row_resolutions
+        )
+    except OperatorHubSourceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except operatorhub_roster_import.OperatorHubRosterImportError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+    except Exception:
+        logger.exception("operatorhub roster import preview failed")
+        db.rollback()
+        raise _error(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "operatorhub_roster_preview_failed",
+            "OperatorHub roster import preview failed.",
+        ) from None
+    db.rollback()
+    return result
+
+
+@router.post(
+    "/imports/operatorhub-roster/approvals",
+    response_model=ImportApprovalOut,
+)
+def create_operatorhub_roster_import_approval(
+    importer: RosterImporter, db: Db, body: OperatorHubRosterApprovalCreateIn
+) -> ImportApprovalOut:
+    """Bind approval to the current OperatorHub employee extract fingerprint."""
+    try:
+        result = operatorhub_roster_import.create_approval(
+            db,
+            approved_source_ids=body.approved_source_ids,
+            resolutions=body.row_resolutions,
+            actor=_actor(importer),
+        )
+        return _commit(db, result)
+    except OperatorHubSourceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except operatorhub_roster_import.OperatorHubRosterImportError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.post(
+    "/imports/operatorhub-roster/approvals/{approval_id}/execute",
+    response_model=ImportRunDetailOut,
+)
+def execute_operatorhub_roster_import(
+    importer: RosterImporter,
+    db: Db,
+    approval_id: uuid.UUID,
+    body: OperatorHubRosterExecuteIn,
+) -> ImportRunDetailOut:
+    """Re-extract, revalidate, and import approved employees. Requires confirm=true."""
+    if not body.confirm:
+        raise _error(
+            status.HTTP_400_BAD_REQUEST,
+            "confirmation_required",
+            "Confirm that approved OperatorHub employees should be created or updated.",
+        )
+    try:
+        result = operatorhub_roster_import.execute_import(
+            db,
+            approval_id,
+            confirm=body.confirm,
+            approved_source_ids=body.approved_source_ids,
+            resolutions=body.row_resolutions,
+            actor=_actor(importer),
+        )
+        return _commit(db, result)
+    except OperatorHubSourceError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except operatorhub_roster_import.OperatorHubRosterImportError as error:
+        if error.error == "import_failed":
+            try:
+                db.commit()
+            except SQLAlchemyError:
+                logger.exception(
+                    "operatorhub roster import failed-run history commit failed"
+                )
+                db.rollback()
+        else:
+            db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        logger.exception("operatorhub roster import execute failed")
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.get(
+    "/imports/operatorhub-roster/runs",
+    response_model=ImportRunListOut,
+)
+def list_operatorhub_roster_import_runs(
+    _importer: RosterImporter, db: Db
+) -> ImportRunListOut:
+    try:
+        return operatorhub_roster_import.list_roster_runs(db)
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
+@router.get(
+    "/imports/operatorhub-roster/runs/{run_id}",
+    response_model=ImportRunDetailOut,
+)
+def get_operatorhub_roster_import_run(
+    _importer: RosterImporter, db: Db, run_id: uuid.UUID
+) -> ImportRunDetailOut:
+    try:
+        return operatorhub_roster_import.verify_import_run(db, run_id)
+    except operatorhub_roster_import.OperatorHubRosterImportError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _database_unavailable() from None
+
+
 @router.post("/reviews/{review_id}/reassign", response_model=DocumentReviewOut)
 def reassign_document_review(
     manager: ReviewManager, db: Db, review_id: int, body: DocumentReviewReassign
@@ -1368,6 +1551,77 @@ def assign_review_groups(
         *_review_write_errors(),
         assignment_service.AssignmentRuleError,
         assignment_service.AssignmentNotFoundError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+def _commit_round(db: Session, review_id: int) -> DocumentReviewOut:
+    db.flush()
+    return _commit(db, review_service.get_review(db, review_id))
+
+
+@router.post("/reviews/{review_id}/rounds", response_model=DocumentReviewOut)
+def create_review_round(
+    manager: ReviewManager, db: Db, review_id: int, body: ReviewRoundCreate
+) -> DocumentReviewOut:
+    """Open the first employee review round for selected people, groups, or both."""
+    try:
+        review_round_service.create_round(
+            db,
+            review_id,
+            body,
+            _actor(manager),
+            lock_review=review_service.lock_review_for_assignment,
+        )
+        return _commit_round(db, review_id)
+    except (
+        *_review_write_errors(),
+        assignment_service.AssignmentRuleError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/rounds/assignees", response_model=DocumentReviewOut)
+def add_review_round_assignees(
+    manager: ReviewManager, db: Db, review_id: int, body: ReviewRoundAssignees
+) -> DocumentReviewOut:
+    """Add individuals, groups, or both to the open review round."""
+    try:
+        review_round_service.add_assignees(
+            db,
+            review_id,
+            body,
+            _actor(manager),
+            lock_review=review_service.lock_review_for_assignment,
+        )
+        return _commit_round(db, review_id)
+    except (
+        *_review_write_errors(),
+        assignment_service.AssignmentRuleError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/reviews/{review_id}/rounds/follow-up", response_model=DocumentReviewOut)
+def start_follow_up_review_round(
+    manager: ReviewManager, db: Db, review_id: int, body: ReviewRoundFollowUp
+) -> DocumentReviewOut:
+    """Open a follow-up round after required document changes are completed."""
+    try:
+        review_round_service.start_follow_up(
+            db,
+            review_id,
+            body,
+            _actor(manager),
+            lock_review=review_service.lock_review_for_assignment,
+        )
+        return _commit_round(db, review_id)
+    except (
+        *_review_write_errors(),
+        assignment_service.AssignmentRuleError,
     ) as error:
         db.rollback()
         raise _write_error(error) from error

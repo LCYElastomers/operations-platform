@@ -20,23 +20,28 @@ import { cn } from "@/lib/utils";
 
 import {
   addReviewAction,
+  addReviewRoundAssignees,
   approveReview,
-  assignReviewGroups,
+  createReviewRound,
   downloadReviewPdf,
   fetchDocumentReviews,
   fetchReview,
+  fetchReviewEmployeeReference,
   fetchReviewGroupReference,
   prepareSignOff,
+  printReviewRoundPacket,
   reassignReview,
   removeReviewGroupAssignment,
   resolveReviewAction,
   signOffReview,
+  startFollowUpReviewRound,
   startReview,
   updateReviewEmployeeAssignment,
   updateReviewFeedback,
   type DocumentReview,
   type DocumentReviewAction,
   type ReviewAssignmentStatus,
+  type ReviewRound,
   type ReviewStatus,
 } from "./api";
 import { ReviewerSelect } from "./reviewer-select";
@@ -114,6 +119,14 @@ function ReviewProgress({ review }: { review: DocumentReview }) {
   );
 }
 
+function todayIso(): string {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+type RoundDialog = "create" | "add" | "followup";
+
 type FeedbackDraft = {
   generalFindings: string;
   operatorFeedbackSummary: string;
@@ -164,9 +177,13 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignUserId, setReassignUserId] = useState("");
   const [reassignError, setReassignError] = useState<unknown>(null);
-  const [assignGroupsOpen, setAssignGroupsOpen] = useState(false);
+  const [roundDialog, setRoundDialog] = useState<RoundDialog | null>(null);
+  const [assignmentDate, setAssignmentDate] = useState("");
+  const [roundDueDate, setRoundDueDate] = useState("");
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
-  const [assignGroupsError, setAssignGroupsError] = useState<unknown>(null);
+  const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<number[]>([]);
+  const [reusePrevious, setReusePrevious] = useState(false);
+  const [roundError, setRoundError] = useState<unknown>(null);
   const [excuseTarget, setExcuseTarget] = useState<number | null>(null);
   const [excuseReason, setExcuseReason] = useState("");
   const [excuseError, setExcuseError] = useState<unknown>(null);
@@ -176,10 +193,16 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
     queryFn: () => fetchReview(reviewId),
   });
 
+  const pickerOpen = roundDialog !== null && !(roundDialog === "followup" && reusePrevious);
   const groupChoices = useQuery({
     queryKey: ["documents", "review-groups", "reference"],
     queryFn: () => fetchReviewGroupReference(),
-    enabled: assignGroupsOpen,
+    enabled: pickerOpen,
+  });
+  const employeeChoices = useQuery({
+    queryKey: ["documents", "review-employees", "reference"],
+    queryFn: () => fetchReviewEmployeeReference(),
+    enabled: pickerOpen,
   });
 
   const historyQuery = useQuery({
@@ -191,17 +214,24 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const review = reviewQuery.data;
   const isCompleted = review?.status === "completed";
   const showWorkflow = review && !isCompleted;
+  const rounds = review?.reviewRounds ?? [];
+  const openRound = rounds.find((row) => row.status === "open") ?? null;
   const canUpdateAssignments =
     Boolean(review) &&
     !isCompleted &&
     (canManageReviews ||
       (has("documentControl.review") &&
         session?.user.id === review?.assignedReviewerUserId));
-  const activeGroupAssignments =
-    review?.groupAssignments.filter((row) => row.active) ?? [];
-  const availableGroups = (groupChoices.data?.groups ?? []).filter(
-    (group) => !activeGroupAssignments.some((assigned) => assigned.groupId === group.id),
-  );
+
+  function openRoundDialog(mode: RoundDialog) {
+    setRoundDialog(mode);
+    setAssignmentDate(todayIso());
+    setRoundDueDate(review?.dueDate ?? todayIso());
+    setSelectedGroupIds([]);
+    setSelectedEmployeeIds([]);
+    setReusePrevious(mode === "followup");
+    setRoundError(null);
+  }
 
   useEffect(() => {
     if (review) {
@@ -330,20 +360,43 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
     onError: (error) => setReassignError(error),
   });
 
-  const assignGroups = useMutation({
-    mutationFn: () =>
-      assignReviewGroups(reviewId, {
+  const saveRound = useMutation({
+    mutationFn: () => {
+      if (roundDialog === "add") {
+        return addReviewRoundAssignees(reviewId, {
+          version: review!.version,
+          groupIds: selectedGroupIds,
+          employeeIds: selectedEmployeeIds,
+        });
+      }
+      if (roundDialog === "followup") {
+        return startFollowUpReviewRound(reviewId, {
+          version: review!.version,
+          assignmentDate,
+          dueDate: roundDueDate,
+          reusePrevious,
+          groupIds: reusePrevious ? [] : selectedGroupIds,
+          employeeIds: reusePrevious ? [] : selectedEmployeeIds,
+        });
+      }
+      return createReviewRound(reviewId, {
         version: review!.version,
+        assignmentDate,
+        dueDate: roundDueDate,
         groupIds: selectedGroupIds,
-      }),
+        employeeIds: selectedEmployeeIds,
+      });
+    },
     onSuccess: () => {
-      toast("success", "Assignment groups updated");
-      setAssignGroupsOpen(false);
-      setSelectedGroupIds([]);
-      setAssignGroupsError(null);
+      toast(
+        "success",
+        roundDialog === "followup" ? "Follow-up round opened" : "Review round assigned",
+      );
+      setRoundDialog(null);
+      setRoundError(null);
       invalidateReview();
     },
-    onError: (error) => setAssignGroupsError(error),
+    onError: (error) => setRoundError(error),
   });
 
   const removeGroup = useMutation({
@@ -638,157 +691,97 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       <Panel className="space-y-4 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold">SOP assignment groups</h2>
+            <h2 className="text-sm font-semibold">Employee review rounds</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Expand roster groups into individual Pending / Completed / Excused
-              assignments. Membership snapshots stay with this review.
+              Assign individuals, groups, or both for this pass. Each round keeps
+              its own snapshot, dates, and completion history. Printing uses your
+              browser&apos;s printer dialog and does not change the SharePoint file.
             </p>
           </div>
-          {canManageReviews && !isCompleted ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setAssignGroupsOpen(true);
-                setSelectedGroupIds([]);
-                setAssignGroupsError(null);
-              }}
-            >
-              Assign groups
-            </Button>
-          ) : null}
+          <span className="flex flex-wrap gap-2">
+            {canManageReviews && !isCompleted && rounds.length === 0 ? (
+              <Button variant="outline" size="sm" onClick={() => openRoundDialog("create")}>
+                Assign review round
+              </Button>
+            ) : null}
+            {canManageReviews && !isCompleted && openRound && review.status !== "pending_approval" ? (
+              <Button variant="outline" size="sm" onClick={() => openRoundDialog("add")}>
+                Add reviewers
+              </Button>
+            ) : null}
+            {canManageReviews &&
+            !isCompleted &&
+            review.actionCount > 0 &&
+            review.openActionCount === 0 &&
+            rounds.length > 0 &&
+            (review.status === "in_review" || review.status === "ready_for_signoff") ? (
+              <Button variant="outline" size="sm" onClick={() => openRoundDialog("followup")}>
+                Start follow-up round
+              </Button>
+            ) : null}
+          </span>
         </div>
         <dl className="grid gap-2 text-sm sm:grid-cols-4">
           <div>
-            <dt className="text-muted-foreground">Pending</dt>
-            <dd className="font-medium">{review.assignmentSummary?.pending ?? 0}</dd>
+            <dt className="text-muted-foreground">Current pending</dt>
+            <dd className="font-medium">{openRound?.assignmentSummary.pending ?? 0}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Completed</dt>
-            <dd className="font-medium">{review.assignmentSummary?.completed ?? 0}</dd>
+            <dt className="text-muted-foreground">Current completed</dt>
+            <dd className="font-medium">{openRound?.assignmentSummary.completed ?? 0}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Excused</dt>
-            <dd className="font-medium">{review.assignmentSummary?.excused ?? 0}</dd>
+            <dt className="text-muted-foreground">Current excused</dt>
+            <dd className="font-medium">{openRound?.assignmentSummary.excused ?? 0}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Total</dt>
-            <dd className="font-medium">{review.assignmentSummary?.total ?? 0}</dd>
+            <dt className="text-muted-foreground">Rounds</dt>
+            <dd className="font-medium">{rounds.length}</dd>
           </div>
         </dl>
-        {activeGroupAssignments.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No assignment groups on this review yet.</p>
-        ) : (
-          <ul className="divide-y rounded-md border">
-            {activeGroupAssignments.map((group) => (
-              <li
-                key={group.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
-              >
-                <div>
-                  <div className="font-medium">{group.groupName}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {group.groupCode} · {group.shiftLabel} · {group.functionLabel} ·{" "}
-                    {group.expandedMemberCount} assigned
-                  </div>
-                </div>
-                {canManageReviews && !isCompleted ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={removeGroup.isPending}
-                    onClick={() => removeGroup.mutate(group.id)}
-                  >
-                    Remove
-                  </Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {(review.employeeAssignments?.length ?? 0) === 0 ? (
+        {rounds.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No employee assignments yet. Assign a group with active members to expand.
+            No employee review round yet. Assign individuals, groups, or both.
           </p>
         ) : (
-          <ul className="divide-y rounded-md border">
-            {review.employeeAssignments.map((assignment) => (
-              <li
-                key={assignment.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
-              >
-                <div>
-                  <div className="font-medium">{assignment.fullName}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {assignment.employeeNumber ?? "No employee #"}
-                    {assignment.groupName ? ` · ${assignment.groupName}` : ""}
-                    {assignment.excusedReason ? ` · ${assignment.excusedReason}` : ""}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge
-                    tone={
-                      assignment.status === "completed"
-                        ? "success"
-                        : assignment.status === "excused"
-                          ? "neutral"
-                          : "info"
-                    }
-                  >
-                    {assignment.statusLabel}
-                  </StatusBadge>
-                  {canUpdateAssignments ? (
-                    <>
-                      {assignment.status !== "completed" ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={setAssignmentStatus.isPending}
-                          onClick={() =>
-                            setAssignmentStatus.mutate({
-                              assignmentId: assignment.id,
-                              status: "completed",
-                            })
-                          }
-                        >
-                          Complete
-                        </Button>
-                      ) : null}
-                      {assignment.status !== "excused" ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={setAssignmentStatus.isPending}
-                          onClick={() => {
-                            setExcuseTarget(assignment.id);
-                            setExcuseReason("");
-                            setExcuseError(null);
-                          }}
-                        >
-                          Excuse
-                        </Button>
-                      ) : null}
-                      {assignment.status !== "pending" ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={setAssignmentStatus.isPending}
-                          onClick={() =>
-                            setAssignmentStatus.mutate({
-                              assignmentId: assignment.id,
-                              status: "pending",
-                            })
-                          }
-                        >
-                          Reset
-                        </Button>
-                      ) : null}
-                    </>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
+          rounds.map((round) => (
+            <ReviewRoundCard
+              key={round.id}
+              round={round}
+              editable={Boolean(openRound && round.id === openRound.id && canUpdateAssignments)}
+              canRemoveGroups={
+                canManageReviews && !isCompleted && Boolean(openRound && round.id === openRound.id)
+              }
+              canPrint={canExport}
+              printBusy={pdfBusy === `round-${round.id}`}
+              statusBusy={setAssignmentStatus.isPending || removeGroup.isPending}
+              onPrint={() => {
+                setPdfBusy(`round-${round.id}`);
+                void printReviewRoundPacket(reviewId, round.id)
+                  .then(() =>
+                    toast(
+                      "success",
+                      "Printer dialog opened",
+                      "Choose a printer. The SharePoint document is not changed.",
+                    ),
+                  )
+                  .catch((error) => toast("error", describeError(error)))
+                  .finally(() => setPdfBusy(null));
+              }}
+              onRemoveGroup={(groupId) => removeGroup.mutate(groupId)}
+              onComplete={(assignmentId) =>
+                setAssignmentStatus.mutate({ assignmentId, status: "completed" })
+              }
+              onExcuse={(assignmentId) => {
+                setExcuseTarget(assignmentId);
+                setExcuseReason("");
+                setExcuseError(null);
+              }}
+              onReset={(assignmentId) =>
+                setAssignmentStatus.mutate({ assignmentId, status: "pending" })
+              }
+            />
+          ))
         )}
       </Panel>
 
@@ -1000,15 +993,33 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
                   </p>
                 )}
               {canReview && review.status === "ready_for_signoff" ? (
-                <div className="flex justify-end">
-                  <Button
-                    disabled={
-                      signOff.isPending || !signOffRevision.trim() || !revisionAcknowledged
-                    }
-                    onClick={() => signOff.mutate()}
-                  >
-                    Complete sign-off
-                  </Button>
+                <div className="space-y-3">
+                  {(openRound?.assignmentSummary.pending ?? 0) > 0 ? (
+                    <p className="text-sm text-amber-700 dark:text-amber-400" role="status">
+                      {openRound?.assignmentSummary.pending} pending{" "}
+                      {openRound?.assignmentSummary.pending === 1 ? "employee" : "employees"} on
+                      the current review round must be completed or excused before sign-off.
+                    </p>
+                  ) : null}
+                  {review.openActionCount > 0 ? (
+                    <p className="text-sm text-amber-700 dark:text-amber-400" role="status">
+                      Unresolved required changes must be finished before sign-off.
+                    </p>
+                  ) : null}
+                  <div className="flex justify-end">
+                    <Button
+                      disabled={
+                        signOff.isPending ||
+                        !signOffRevision.trim() ||
+                        !revisionAcknowledged ||
+                        (openRound?.assignmentSummary.pending ?? 0) > 0 ||
+                        review.openActionCount > 0
+                      }
+                      onClick={() => signOff.mutate()}
+                    >
+                      Complete sign-off
+                    </Button>
+                  </div>
                 </div>
               ) : null}
             </section>
@@ -1196,72 +1207,151 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       </Dialog>
 
       <Dialog
-        open={assignGroupsOpen}
+        open={roundDialog !== null}
         onClose={() => {
-          setAssignGroupsOpen(false);
-          setAssignGroupsError(null);
+          setRoundDialog(null);
+          setRoundError(null);
         }}
-        title="Assign review groups"
-        description="Active group membership is snapshotted onto this review when you assign."
+        title={
+          roundDialog === "followup"
+            ? "Start follow-up round"
+            : roundDialog === "add"
+              ? "Add reviewers"
+              : "Assign review round"
+        }
+        description={
+          roundDialog === "followup"
+            ? "Reuse the previous assignment snapshot or choose new reviewers. The original round and its feedback stay on record."
+            : "Select individuals, groups, or both. Membership is snapshotted onto this round."
+        }
       >
         <form
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (selectedGroupIds.length) assignGroups.mutate();
+            const needsSelection = !(roundDialog === "followup" && reusePrevious);
+            if (needsSelection && selectedGroupIds.length + selectedEmployeeIds.length === 0) {
+              return;
+            }
+            saveRound.mutate();
           }}
         >
-          {groupChoices.isPending ? (
-            <p className="text-sm text-muted-foreground">Loading groups…</p>
-          ) : availableGroups.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No additional active groups are available to assign.
-            </p>
+          {roundDialog !== "add" ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label="Assignment date"
+                type="date"
+                required
+                value={assignmentDate}
+                error={fieldError(roundError, "assignmentDate")}
+                onChange={(e) => setAssignmentDate(e.target.value)}
+              />
+              <TextField
+                label="Due date"
+                type="date"
+                required
+                value={roundDueDate}
+                error={fieldError(roundError, "dueDate")}
+                onChange={(e) => setRoundDueDate(e.target.value)}
+              />
+            </div>
+          ) : null}
+          {roundDialog === "followup" ? (
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={reusePrevious}
+                onChange={(e) => setReusePrevious(e.target.checked)}
+              />
+              <span>Reuse the previous assignment snapshot</span>
+            </label>
+          ) : null}
+          {!(roundDialog === "followup" && reusePrevious) ? (
+            <>
+              <p className="text-sm font-medium">Groups</p>
+              {groupChoices.isPending ? (
+                <p className="text-sm text-muted-foreground">Loading groups…</p>
+              ) : (
+                <AssigneeChecklist
+                  items={(groupChoices.data?.groups ?? [])
+                    .filter(
+                      (group) =>
+                        roundDialog !== "add" ||
+                        !openRound?.groupAssignments.some(
+                          (assigned) => assigned.active && assigned.groupId === group.id,
+                        ),
+                    )
+                    .map((group) => ({
+                      id: group.id,
+                      title: group.name,
+                      detail: `${group.code} · ${group.shiftLabel} · ${group.functionLabel}`,
+                    }))}
+                  selected={selectedGroupIds}
+                  empty="No additional active groups are available."
+                  onToggle={(id, checked) =>
+                    setSelectedGroupIds((current) =>
+                      checked ? current.filter((row) => row !== id) : [...current, id],
+                    )
+                  }
+                />
+              )}
+              <p className="text-sm font-medium">Individuals</p>
+              {employeeChoices.isPending ? (
+                <p className="text-sm text-muted-foreground">Loading employees…</p>
+              ) : (
+                <AssigneeChecklist
+                  items={(employeeChoices.data?.employees ?? [])
+                    .filter(
+                      (employee) =>
+                        employee.active &&
+                        (roundDialog !== "add" ||
+                          !openRound?.employeeAssignments.some(
+                            (assigned) => assigned.employeeId === employee.id,
+                          )),
+                    )
+                    .map((employee) => ({
+                      id: employee.id,
+                      title: employee.fullName,
+                      detail: employee.employeeNumber ?? "No employee #",
+                    }))}
+                  selected={selectedEmployeeIds}
+                  empty="No additional active employees are available."
+                  onToggle={(id, checked) =>
+                    setSelectedEmployeeIds((current) =>
+                      checked ? current.filter((row) => row !== id) : [...current, id],
+                    )
+                  }
+                />
+              )}
+            </>
           ) : (
-            <ul className="max-h-64 space-y-2 overflow-y-auto rounded-md border p-3">
-              {availableGroups.map((group) => {
-                const checked = selectedGroupIds.includes(group.id);
-                return (
-                  <li key={group.id}>
-                    <label className="flex cursor-pointer items-start gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedGroupIds((current) =>
-                            checked
-                              ? current.filter((id) => id !== group.id)
-                              : [...current, group.id],
-                          )
-                        }
-                      />
-                      <span>
-                        <span className="font-medium">{group.name}</span>
-                        <span className="block text-xs text-muted-foreground">
-                          {group.code} · {group.shiftLabel} · {group.functionLabel}
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {assignGroupsError != null && (
-            <p role="alert" className="text-sm text-destructive">
-              {describeError(assignGroupsError)}
+            <p className="text-sm text-muted-foreground">
+              The follow-up round copies the previous employees and groups as Pending.
+              Live roster changes are not pulled in.
             </p>
           )}
+          {roundError != null &&
+            !fieldError(roundError, "assignmentDate") &&
+            !fieldError(roundError, "dueDate") && (
+              <p role="alert" className="text-sm text-destructive">
+                {describeError(roundError)}
+              </p>
+            )}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setAssignGroupsOpen(false)}>
+            <Button type="button" variant="ghost" onClick={() => setRoundDialog(null)}>
               Cancel
             </Button>
             <Button
               type="submit"
-              disabled={assignGroups.isPending || selectedGroupIds.length === 0}
+              disabled={
+                saveRound.isPending ||
+                (roundDialog !== "add" && (!assignmentDate || !roundDueDate)) ||
+                (!(roundDialog === "followup" && reusePrevious) &&
+                  selectedGroupIds.length + selectedEmployeeIds.length === 0)
+              }
             >
-              Assign
+              {roundDialog === "followup" ? "Start follow-up" : "Assign"}
             </Button>
           </div>
         </form>
@@ -1315,6 +1405,209 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         </form>
       </Dialog>
     </div>
+  );
+}
+
+function AssigneeChecklist({
+  items,
+  selected,
+  empty,
+  onToggle,
+}: {
+  items: { id: number; title: string; detail: string }[];
+  selected: number[];
+  empty: string;
+  onToggle: (id: number, checked: boolean) => void;
+}) {
+  if (items.length === 0) {
+    return <p className="text-sm text-muted-foreground">{empty}</p>;
+  }
+  return (
+    <ul className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-3">
+      {items.map((item) => {
+        const checked = selected.includes(item.id);
+        return (
+          <li key={item.id}>
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={checked}
+                onChange={() => onToggle(item.id, checked)}
+              />
+              <span>
+                <span className="font-medium">{item.title}</span>
+                <span className="block text-xs text-muted-foreground">{item.detail}</span>
+              </span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function ReviewRoundCard({
+  round,
+  editable,
+  canRemoveGroups,
+  canPrint,
+  printBusy,
+  statusBusy,
+  onPrint,
+  onRemoveGroup,
+  onComplete,
+  onExcuse,
+  onReset,
+}: {
+  round: ReviewRound;
+  editable: boolean;
+  canRemoveGroups: boolean;
+  canPrint: boolean;
+  printBusy: boolean;
+  statusBusy: boolean;
+  onPrint: () => void;
+  onRemoveGroup: (groupId: number) => void;
+  onComplete: (assignmentId: number) => void;
+  onExcuse: (assignmentId: number) => void;
+  onReset: (assignmentId: number) => void;
+}) {
+  const activeGroups = round.groupAssignments.filter((group) => group.active);
+  const feedback = [
+    round.generalFindings ? `General findings: ${round.generalFindings}` : null,
+    round.operatorFeedbackSummary
+      ? `Operator feedback: ${round.operatorFeedbackSummary}`
+      : null,
+    round.additionalNotes ? `Additional notes: ${round.additionalNotes}` : null,
+  ].filter(Boolean);
+  return (
+    <section className="space-y-3 rounded-md border p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">
+            Round {round.roundNumber} · {round.kindLabel}
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Assigned {round.assignmentDate} · Due {round.dueDate} · {round.statusLabel}
+            {round.reusedFromRoundId ? " · Reused previous assignment" : ""}
+          </p>
+        </div>
+        <span className="flex items-center gap-2">
+          <StatusBadge tone={round.status === "open" ? "info" : "neutral"}>
+            {round.assignmentSummary.pending} pending
+          </StatusBadge>
+          {canPrint ? (
+            <Button size="sm" variant="outline" disabled={printBusy} onClick={onPrint}>
+              {printBusy ? "Preparing…" : "Print packet"}
+            </Button>
+          ) : null}
+        </span>
+      </div>
+      {activeGroups.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No groups on this round.</p>
+      ) : (
+        <ul className="divide-y rounded-md border">
+          {activeGroups.map((group) => (
+            <li
+              key={group.id}
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+            >
+              <div>
+                <div className="font-medium">{group.groupName}</div>
+                <div className="text-xs text-muted-foreground">
+                  {group.groupCode} · {group.shiftLabel} · {group.expandedMemberCount} snapshotted
+                </div>
+              </div>
+              {canRemoveGroups ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={statusBusy}
+                  onClick={() => onRemoveGroup(group.id)}
+                >
+                  Remove
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {round.employeeAssignments.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No employees snapshotted on this round.</p>
+      ) : (
+        <ul className="divide-y rounded-md border">
+          {round.employeeAssignments.map((assignment) => (
+            <li
+              key={assignment.id}
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+            >
+              <div>
+                <div className="font-medium">{assignment.fullName}</div>
+                <div className="text-xs text-muted-foreground">
+                  {assignment.employeeNumber ?? "No employee #"}
+                  {assignment.groupName ? ` · ${assignment.groupName}` : " · Individual"}
+                  {assignment.excusedReason ? ` · ${assignment.excusedReason}` : ""}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge
+                  tone={
+                    assignment.status === "completed"
+                      ? "success"
+                      : assignment.status === "excused"
+                        ? "neutral"
+                        : "info"
+                  }
+                >
+                  {assignment.statusLabel}
+                </StatusBadge>
+                {editable ? (
+                  <>
+                    {assignment.status !== "completed" ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={statusBusy}
+                        onClick={() => onComplete(assignment.id)}
+                      >
+                        Complete
+                      </Button>
+                    ) : null}
+                    {assignment.status !== "excused" ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={statusBusy}
+                        onClick={() => onExcuse(assignment.id)}
+                      >
+                        Excuse
+                      </Button>
+                    ) : null}
+                    {assignment.status !== "pending" ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={statusBusy}
+                        onClick={() => onReset(assignment.id)}
+                      >
+                        Reset
+                      </Button>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {round.status === "closed" && feedback.length > 0 ? (
+        <div className="space-y-1 border-t pt-2 text-sm">
+          {feedback.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      ) : null}
+    </section>
   );
 }
 

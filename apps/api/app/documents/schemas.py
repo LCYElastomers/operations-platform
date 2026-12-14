@@ -252,6 +252,7 @@ class DocumentReviewActionOut(CamelModel):
 class ReviewGroupAssignmentOut(CamelModel):
     id: int
     review_id: int
+    round_id: int
     group_id: int
     group_code: str
     group_name: str
@@ -268,6 +269,7 @@ class ReviewGroupAssignmentOut(CamelModel):
 class ReviewEmployeeAssignmentOut(CamelModel):
     id: int
     review_id: int
+    round_id: int
     group_assignment_id: int | None = None
     source_group_id: int | None = None
     employee_id: int
@@ -292,6 +294,30 @@ class ReviewAssignmentSummaryOut(CamelModel):
     completed: int = 0
     excused: int = 0
     total: int = 0
+
+
+class ReviewRoundOut(CamelModel):
+    id: int
+    review_id: int
+    round_number: int
+    kind: str
+    kind_label: str
+    status: str
+    status_label: str
+    required: bool
+    assignment_date: dt.date
+    due_date: dt.date
+    reused_from_round_id: int | None = None
+    general_findings: str | None = None
+    operator_feedback_summary: str | None = None
+    additional_notes: str | None = None
+    reviewer_notes: str | None = None
+    closed_at: dt.datetime | None = None
+    group_assignments: list[ReviewGroupAssignmentOut] = Field(default_factory=list)
+    employee_assignments: list[ReviewEmployeeAssignmentOut] = Field(default_factory=list)
+    assignment_summary: ReviewAssignmentSummaryOut = Field(
+        default_factory=ReviewAssignmentSummaryOut
+    )
 
 
 class DocumentReviewOut(CamelModel):
@@ -338,6 +364,8 @@ class DocumentReviewOut(CamelModel):
     assignment_summary: ReviewAssignmentSummaryOut = Field(
         default_factory=ReviewAssignmentSummaryOut
     )
+    review_rounds: list[ReviewRoundOut] = Field(default_factory=list)
+    current_round_id: int | None = None
     next_step: NextStepOut
     version: int
     created_at: dt.datetime
@@ -347,6 +375,29 @@ class DocumentReviewOut(CamelModel):
 class ReviewGroupAssignIn(CamelModel):
     version: int = Field(ge=1)
     group_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+class ReviewRoundCreate(CamelModel):
+    version: int = Field(ge=1)
+    assignment_date: dt.date
+    due_date: dt.date
+    group_ids: list[int] = Field(default_factory=list, max_length=50)
+    employee_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class ReviewRoundAssignees(CamelModel):
+    version: int = Field(ge=1)
+    group_ids: list[int] = Field(default_factory=list, max_length=50)
+    employee_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class ReviewRoundFollowUp(CamelModel):
+    version: int = Field(ge=1)
+    assignment_date: dt.date
+    due_date: dt.date
+    reuse_previous: bool = False
+    group_ids: list[int] = Field(default_factory=list, max_length=50)
+    employee_ids: list[int] = Field(default_factory=list, max_length=200)
 
 
 class ReviewEmployeeAssignmentUpdate(CamelModel):
@@ -812,6 +863,98 @@ class OperatorHubApprovalCreateIn(OperatorHubPreviewIn):
 
 
 class OperatorHubExecuteIn(OperatorHubPreviewIn):
+    approved_source_ids: list[str] = Field(min_length=1)
+    confirm: bool = False
+
+
+# --- OperatorHub employee roster connector (DOCCTRL-090C) ---
+
+RosterImportDisposition = Literal[
+    "new_employee",
+    "potential_update",
+    "duplicate_in_extract",
+    "preserve_manual",
+    "manual_review",
+]
+
+
+class OperatorHubRosterRowResolution(CamelModel):
+    """Session-only correction for one OperatorHub employee. Nothing is persisted."""
+
+    full_name: str | None = Field(default=None, max_length=MAX_EMPLOYEE_FULL_NAME)
+    employee_number: str | None = Field(default=None, max_length=MAX_EMPLOYEE_NUMBER)
+    shift: str | None = Field(default=None, max_length=8)
+    functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
+    proposed_group_code: str | None = Field(default=None, max_length=32)
+    apply_group_membership: bool = True
+    confirm_group_change: bool = False
+    active: bool | None = None
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class OperatorHubRosterPreviewIn(CamelModel):
+    row_resolutions: dict[str, OperatorHubRosterRowResolution] = Field(default_factory=dict)
+
+
+class OperatorHubRosterPreviewRowOut(CamelModel):
+    excel_row: int
+    source_id: str
+    operatorhub_employee_uuid: str
+    disposition: RosterImportDisposition
+    employee_number: str | None = None
+    full_name: str | None = None
+    active: bool = True
+    shift: str | None = None
+    functional_area: str | None = None
+    supervisor_designation: bool = False
+    proposed_group_code: str | None = None
+    proposed_group_id: int | None = None
+    proposed_group_name: str | None = None
+    apply_group_membership: bool = False
+    current_group_codes: list[str] = Field(default_factory=list)
+    matched_employee_id: int | None = None
+    match_via: str | None = None
+    warnings: list[ImportWarningOut] = Field(default_factory=list)
+    exception_types: list[str] = Field(default_factory=list)
+    resolution_status: Literal["clear", "unresolved", "resolved"] = "clear"
+    import_ready: bool = False
+    resolution_reason: str | None = None
+
+
+class OperatorHubRosterPreviewSummaryOut(CamelModel):
+    total_rows: int
+    import_ready_records: int
+    attention_records: int
+    new_employees: int
+    potential_updates: int
+    manual_review: int
+    inactive_employees: int
+    missing_shift: int
+    missing_function: int
+    duplicate_employee_numbers: int
+    preserve_manual: int
+    group_changes_requiring_review: int
+
+
+class OperatorHubRosterPreviewOut(CamelModel):
+    source_database: str
+    source_worksheet: str
+    source_sha256: str
+    extracted_count: int
+    destination_database: str
+    destination_host: str | None = None
+    destination_user: str | None = None
+    notices: list[ImportWarningOut] = Field(default_factory=list)
+    summary: OperatorHubRosterPreviewSummaryOut
+    rows: list[OperatorHubRosterPreviewRowOut]
+    persisted: bool = False
+
+
+class OperatorHubRosterApprovalCreateIn(OperatorHubRosterPreviewIn):
+    approved_source_ids: list[str] = Field(min_length=1)
+
+
+class OperatorHubRosterExecuteIn(OperatorHubRosterPreviewIn):
     approved_source_ids: list[str] = Field(min_length=1)
     confirm: bool = False
 

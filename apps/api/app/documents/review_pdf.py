@@ -61,6 +61,23 @@ class ReviewPdfResult:
     is_draft: bool
 
 
+@dataclass(frozen=True)
+class ReviewRoundPdfContext:
+    """Frozen employee-review round printed inside a packet. Does not write SharePoint."""
+
+    round_number: int
+    kind_label: str
+    status_label: str
+    assignment_date: dt.date
+    due_date: dt.date
+    groups: tuple[str, ...]
+    employees: tuple[tuple[str, str, str], ...]
+    general_findings: str | None
+    operator_feedback_summary: str | None
+    additional_notes: str | None
+    reviewer_notes: str | None
+
+
 def sanitize_sharepoint_link(url: str | None) -> str | None:
     """Only https links become clickable; invalid schemes are shown as plain text."""
     if not url or not url.strip():
@@ -73,11 +90,16 @@ def sanitize_sharepoint_link(url: str | None) -> str | None:
 
 
 def build_review_pdf_filename(
-    document_number: str, pdf_type: ReviewPdfType, *, is_draft: bool
+    document_number: str,
+    pdf_type: ReviewPdfType,
+    *,
+    is_draft: bool,
+    round_number: int | None = None,
 ) -> str:
     safe = _UNSAFE.sub("-", document_number.strip()).strip("-") or "document"
     suffix = "-DRAFT" if is_draft else ""
-    return f"{safe}-{pdf_type}{suffix}.pdf"
+    round_suffix = f"-round-{round_number}" if round_number else ""
+    return f"{safe}-{pdf_type}{round_suffix}{suffix}.pdf"
 
 
 def _site_dt(value: dt.datetime | None) -> str:
@@ -340,12 +362,43 @@ class _PdfBuilder:
         return self.buffer.getvalue()
 
 
+def _draw_employee_round(builder: _PdfBuilder, packet: ReviewRoundPdfContext) -> None:
+    builder.section(f"Employee Review Round {packet.round_number}")
+    builder.info_card(
+        [
+            (
+                ("Round", str(packet.round_number), None),
+                ("Round Type", packet.kind_label, None),
+            ),
+            (
+                ("Assignment Date", _site_date(packet.assignment_date), None),
+                ("Round Due Date", _site_date(packet.due_date), None),
+            ),
+            (
+                ("Round Status", packet.status_label, None),
+                (
+                    "Assigned Groups",
+                    "; ".join(packet.groups) if packet.groups else "None",
+                    None,
+                ),
+            ),
+        ]
+    )
+    if not packet.employees:
+        builder.paragraph("No employees were snapshotted on this review round.")
+        return
+    builder.paragraph("Assigned employees (snapshot for this round):")
+    for name, status, source in packet.employees:
+        builder.paragraph(f"{name} — {status} — {source}")
+
+
 def _draw_document(
     builder: _PdfBuilder,
     review: DocumentReview,
     pdf_type: ReviewPdfType,
     *,
     names: dict[str, str],
+    round_packet: ReviewRoundPdfContext | None = None,
 ) -> None:
     document = review.document
     department = document.department
@@ -363,6 +416,7 @@ def _draw_document(
             type_label=type_label,
             sharepoint=sharepoint,
             sharepoint_display=sharepoint_display,
+            round_packet=round_packet,
         )
     if pdf_type in ("change-form", "packet"):
         if pdf_type == "change-form":
@@ -398,6 +452,7 @@ def _draw_review_sheet(
     type_label: str,
     sharepoint: str | None,
     sharepoint_display: str,
+    round_packet: ReviewRoundPdfContext | None = None,
 ) -> None:
     document = review.document
     builder.section("Document Information")
@@ -475,11 +530,22 @@ def _draw_review_sheet(
             ),
         ]
     )
-    builder.labeled_block("Consolidated Employee Feedback", review.operator_feedback_summary)
-    builder.labeled_block("General Findings", review.general_findings)
-    builder.labeled_block("Additional Notes", review.additional_notes)
-    if review.reviewer_notes:
-        builder.labeled_block("Reviewer Notes", review.reviewer_notes)
+    findings = review.general_findings
+    operator_feedback = review.operator_feedback_summary
+    additional = review.additional_notes
+    reviewer_notes = review.reviewer_notes
+    if round_packet is not None:
+        findings = round_packet.general_findings
+        operator_feedback = round_packet.operator_feedback_summary
+        additional = round_packet.additional_notes
+        reviewer_notes = round_packet.reviewer_notes
+    builder.labeled_block("Consolidated Employee Feedback", operator_feedback)
+    builder.labeled_block("General Findings", findings)
+    builder.labeled_block("Additional Notes", additional)
+    if reviewer_notes:
+        builder.labeled_block("Reviewer Notes", reviewer_notes)
+    if round_packet is not None:
+        _draw_employee_round(builder, round_packet)
 
     builder.section("Completion Information")
     revision_value = review.revision_at_sign_off or (
@@ -610,7 +676,12 @@ def _draw_completion_evidence(
 
 
 def render_review_pdf(
-    review: DocumentReview, pdf_type: ReviewPdfType, *, names: dict[str, str]
+    review: DocumentReview,
+    pdf_type: ReviewPdfType,
+    *,
+    names: dict[str, str],
+    round_packet: ReviewRoundPdfContext | None = None,
+    filename_round_number: int | None = None,
 ) -> ReviewPdfResult:
     document = review.document
     is_draft = review.status != "completed"
@@ -620,10 +691,15 @@ def render_review_pdf(
         "packet": "Controlled Document Review Packet",
     }
     title = titles[pdf_type]
-    filename = build_review_pdf_filename(document.document_number, pdf_type, is_draft=is_draft)
+    filename = build_review_pdf_filename(
+        document.document_number,
+        pdf_type,
+        is_draft=is_draft,
+        round_number=filename_round_number,
+    )
 
     counter = _PdfBuilder(title, document_number=document.document_number, is_draft=is_draft)
-    _draw_document(counter, review, pdf_type, names=names)
+    _draw_document(counter, review, pdf_type, names=names, round_packet=round_packet)
     total_pages = counter.page
 
     final = _PdfBuilder(
@@ -632,5 +708,5 @@ def render_review_pdf(
         is_draft=is_draft,
         total_pages=total_pages,
     )
-    _draw_document(final, review, pdf_type, names=names)
+    _draw_document(final, review, pdf_type, names=names, round_packet=round_packet)
     return ReviewPdfResult(body=final.finish(), filename=filename, is_draft=is_draft)

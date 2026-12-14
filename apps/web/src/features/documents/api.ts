@@ -750,6 +750,28 @@ export type ReviewAssignmentSummary = {
   total: number;
 };
 
+export type ReviewRound = {
+  id: number;
+  reviewId: number;
+  roundNumber: number;
+  kind: "initial" | "follow_up" | string;
+  kindLabel: string;
+  status: "open" | "closed" | string;
+  statusLabel: string;
+  required: boolean;
+  assignmentDate: string;
+  dueDate: string;
+  reusedFromRoundId: number | null;
+  generalFindings: string | null;
+  operatorFeedbackSummary: string | null;
+  additionalNotes: string | null;
+  reviewerNotes: string | null;
+  closedAt: string | null;
+  groupAssignments: ReviewGroupAssignment[];
+  employeeAssignments: ReviewEmployeeAssignment[];
+  assignmentSummary: ReviewAssignmentSummary;
+};
+
 export type DocumentReview = {
   id: number;
   documentId: number;
@@ -790,6 +812,8 @@ export type DocumentReview = {
   groupAssignments: ReviewGroupAssignment[];
   employeeAssignments: ReviewEmployeeAssignment[];
   assignmentSummary: ReviewAssignmentSummary;
+  reviewRounds?: ReviewRound[];
+  currentRoundId?: number | null;
   nextStep: NextStep;
   version: number;
   createdAt: string;
@@ -896,6 +920,69 @@ export function updateReviewEmployeeAssignment(
   );
 }
 
+export function createReviewRound(
+  reviewId: number,
+  body: {
+    version: number;
+    assignmentDate: string;
+    dueDate: string;
+    groupIds: number[];
+    employeeIds: number[];
+  },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${reviewId}/rounds`, {
+    version: body.version,
+    assignmentDate: body.assignmentDate,
+    dueDate: body.dueDate,
+    groupIds: body.groupIds,
+    employeeIds: body.employeeIds,
+  });
+}
+
+export function addReviewRoundAssignees(
+  reviewId: number,
+  body: {
+    version: number;
+    groupIds: number[];
+    employeeIds: number[];
+  },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/rounds/assignees`,
+    {
+      version: body.version,
+      groupIds: body.groupIds,
+      employeeIds: body.employeeIds,
+    },
+  );
+}
+
+export function startFollowUpReviewRound(
+  reviewId: number,
+  body: {
+    version: number;
+    assignmentDate: string;
+    dueDate: string;
+    reusePrevious: boolean;
+    groupIds: number[];
+    employeeIds: number[];
+  },
+): Promise<DocumentReview> {
+  return apiSend<DocumentReview>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/rounds/follow-up`,
+    {
+      version: body.version,
+      assignmentDate: body.assignmentDate,
+      dueDate: body.dueDate,
+      reusePrevious: body.reusePrevious,
+      groupIds: body.groupIds,
+      employeeIds: body.employeeIds,
+    },
+  );
+}
+
 export type ReviewPdfType = "review-sheet" | "change-form" | "packet";
 
 const PDF_FILENAME = /filename="([^"]+)"/;
@@ -933,6 +1020,47 @@ export async function downloadReviewPdf(
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return filename;
+}
+
+/**
+ * Opens the browser printer dialog for one review round.
+ * The user chooses the printer. SharePoint files are not changed.
+ */
+export async function printReviewRoundPacket(reviewId: number, roundId: number): Promise<void> {
+  const response = await fetch(
+    `/api/v1/documents/reviews/${reviewId}/pdf?type=packet&roundId=${roundId}`,
+    { headers: { Accept: "application/pdf", ...APP_HEADER } },
+  );
+  if (!response.ok) {
+    let detail: { error?: string; message?: string } | undefined;
+    try {
+      const body = (await response.json()) as { detail?: { error?: string; message?: string } };
+      detail = body.detail;
+    } catch {
+      detail = undefined;
+    }
+    throw new ApiError(response.status, `GET review PDF failed: ${response.status}`, detail);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const frame = document.createElement("iframe");
+  frame.title = "Review packet print";
+  frame.style.position = "fixed";
+  frame.style.right = "0";
+  frame.style.bottom = "0";
+  frame.style.width = "0";
+  frame.style.height = "0";
+  frame.style.border = "0";
+  frame.src = url;
+  frame.onload = () => {
+    frame.contentWindow?.focus();
+    frame.contentWindow?.print();
+  };
+  document.body.appendChild(frame);
+  window.setTimeout(() => {
+    frame.remove();
+    URL.revokeObjectURL(url);
+  }, 60_000);
 }
 
 export function createDocumentReview(
@@ -1402,6 +1530,129 @@ export function listOperatorHubImportRuns(): Promise<ImportRunList> {
 
 export function getOperatorHubImportRun(runId: string): Promise<ImportRunDetail> {
   return apiGet<ImportRunDetail>(`/api/v1/documents/imports/operatorhub/runs/${runId}`);
+}
+
+export type RosterImportDisposition =
+  | "new_employee"
+  | "potential_update"
+  | "duplicate_in_extract"
+  | "preserve_manual"
+  | "manual_review";
+
+export type OperatorHubRosterRowResolution = {
+  fullName?: string | null;
+  employeeNumber?: string | null;
+  shift?: string | null;
+  functionalArea?: string | null;
+  proposedGroupCode?: string | null;
+  applyGroupMembership?: boolean;
+  confirmGroupChange?: boolean;
+  active?: boolean | null;
+  reason?: string | null;
+};
+
+export type OperatorHubRosterPreviewRow = {
+  excelRow: number;
+  sourceId: string;
+  operatorhubEmployeeUuid: string;
+  disposition: RosterImportDisposition;
+  employeeNumber: string | null;
+  fullName: string | null;
+  active: boolean;
+  shift: string | null;
+  functionalArea: string | null;
+  supervisorDesignation: boolean;
+  proposedGroupCode: string | null;
+  proposedGroupId: number | null;
+  proposedGroupName: string | null;
+  applyGroupMembership: boolean;
+  currentGroupCodes: string[];
+  matchedEmployeeId: number | null;
+  matchVia: string | null;
+  warnings: ImportWarning[];
+  exceptionTypes: string[];
+  resolutionStatus: ImportResolutionStatus;
+  importReady: boolean;
+  resolutionReason: string | null;
+};
+
+export type OperatorHubRosterPreview = {
+  sourceDatabase: string;
+  sourceWorksheet: string;
+  sourceSha256: string;
+  extractedCount: number;
+  destinationDatabase: string;
+  destinationHost: string | null;
+  destinationUser: string | null;
+  notices: ImportWarning[];
+  summary: {
+    totalRows: number;
+    importReadyRecords: number;
+    attentionRecords: number;
+    newEmployees: number;
+    potentialUpdates: number;
+    manualReview: number;
+    inactiveEmployees: number;
+    missingShift: number;
+    missingFunction: number;
+    duplicateEmployeeNumbers: number;
+    preserveManual: number;
+    groupChangesRequiringReview: number;
+  };
+  rows: OperatorHubRosterPreviewRow[];
+  persisted: boolean;
+};
+
+export type OperatorHubRosterPreviewInput = {
+  rowResolutions?: Record<string, OperatorHubRosterRowResolution>;
+};
+
+export type OperatorHubRosterApprovalInput = OperatorHubRosterPreviewInput & {
+  approvedSourceIds: string[];
+};
+
+export type OperatorHubRosterExecuteInput = OperatorHubRosterPreviewInput & {
+  approvedSourceIds: string[];
+  confirm: boolean;
+};
+
+export function previewOperatorHubRosterImport(
+  body: OperatorHubRosterPreviewInput = {},
+): Promise<OperatorHubRosterPreview> {
+  return apiSend<OperatorHubRosterPreview>(
+    "POST",
+    "/api/v1/documents/imports/operatorhub-roster/preview",
+    body,
+  );
+}
+
+export function createOperatorHubRosterImportApproval(
+  body: OperatorHubRosterApprovalInput,
+): Promise<ImportApproval> {
+  return apiSend<ImportApproval>(
+    "POST",
+    "/api/v1/documents/imports/operatorhub-roster/approvals",
+    body,
+  );
+}
+
+export function executeOperatorHubRosterImport(
+  approvalId: string,
+  body: OperatorHubRosterExecuteInput,
+): Promise<ImportRunDetail> {
+  return apiSend<ImportRunDetail>(
+    "POST",
+    `/api/v1/documents/imports/operatorhub-roster/approvals/${approvalId}/execute`,
+    body,
+  );
+}
+
+export function listOperatorHubRosterImportRuns(): Promise<ImportRunList> {
+  return apiGet<ImportRunList>("/api/v1/documents/imports/operatorhub-roster/runs");
+}
+
+export function getOperatorHubRosterImportRun(runId: string): Promise<ImportRunDetail> {
+  return apiGet<ImportRunDetail>(`/api/v1/documents/imports/operatorhub-roster/runs/${runId}`);
 }
 
 export function fileToBase64(file: File): Promise<string> {

@@ -59,6 +59,7 @@ from app.documents.schemas import (
     ReviewAssignmentSummaryOut,
     ReviewEmployeeAssignmentOut,
     ReviewGroupAssignmentOut,
+    ReviewRoundOut,
     ReviewTrackerItemOut,
     ReviewTrackerOut,
 )
@@ -279,7 +280,7 @@ def _action_counts(review: DocumentReview) -> tuple[int, int]:
     return open_action_count, action_count
 
 
-def _state(review: DocumentReview) -> ReviewState:
+def _state(review: DocumentReview, *, pending_assignment_count: int = 0) -> ReviewState:
     open_action_count, action_count = _action_counts(review)
     return ReviewState(
         status=review.status,  # type: ignore[arg-type]
@@ -290,6 +291,14 @@ def _state(review: DocumentReview) -> ReviewState:
         revision_verified=review.revision_verified,
         open_action_count=open_action_count,
         action_count=action_count,
+        pending_assignment_count=pending_assignment_count,
+    )
+
+
+def _state_for_signoff(db: Session, review: DocumentReview) -> ReviewState:
+    return _state(
+        review,
+        pending_assignment_count=assignment_service.current_pending_count(db, review.id),
     )
 
 
@@ -407,6 +416,9 @@ def _out(
     group_assignments: list[ReviewGroupAssignmentOut] | None = None,
     employee_assignments: list[ReviewEmployeeAssignmentOut] | None = None,
     assignment_summary: ReviewAssignmentSummaryOut | None = None,
+    review_rounds: list[ReviewRoundOut] | None = None,
+    current_round_id: int | None = None,
+    pending_assignment_count: int = 0,
 ) -> DocumentReviewOut:
     open_action_count, action_count = _action_counts(review)
     document = review.document
@@ -479,7 +491,9 @@ def _out(
         group_assignments=group_assignments or [],
         employee_assignments=employee_assignments or [],
         assignment_summary=assignment_summary or ReviewAssignmentSummaryOut(),
-        next_step=next_step(review),
+        review_rounds=review_rounds or [],
+        current_round_id=current_round_id,
+        next_step=next_step(review, pending_assignment_count=pending_assignment_count),
         version=review.version,
         created_at=review.created_at,
         updated_at=review.updated_at,
@@ -491,6 +505,7 @@ def _review_out_with_assignments(
 ) -> DocumentReviewOut:
     names = _names_for_reviews(db, [review])
     groups, employees, summary = assignment_service.load_assignments(db, review.id)
+    rounds, current_round_id = assignment_service.load_rounds(db, review.id)
     return _out(
         review,
         names=names,
@@ -498,6 +513,9 @@ def _review_out_with_assignments(
         group_assignments=groups,
         employee_assignments=employees,
         assignment_summary=summary,
+        review_rounds=rounds,
+        current_round_id=current_round_id,
+        pending_assignment_count=assignment_service.current_pending_count(db, review.id),
     )
 
 
@@ -570,7 +588,7 @@ def _complete_review(
         )
 
 
-def next_step(review: DocumentReview) -> NextStepOut:
+def next_step(review: DocumentReview, *, pending_assignment_count: int = 0) -> NextStepOut:
     open_action_count, _action_count = _action_counts(review)
     status = review.status
 
@@ -591,6 +609,15 @@ def next_step(review: DocumentReview) -> NextStepOut:
         )
 
     if status == "in_review":
+        blocked = None
+        disabled = False
+        if pending_assignment_count > 0:
+            plural = "employee" if pending_assignment_count == 1 else "employees"
+            blocked = (
+                f"{pending_assignment_count} {plural} on the current review round "
+                "must be completed or excused before sign-off."
+            )
+            disabled = True
         return NextStepOut(
             code="prepare_signoff",
             title="Review document and prepare for sign-off",
@@ -599,11 +626,11 @@ def next_step(review: DocumentReview) -> NextStepOut:
                 "changes are needed, prepare the review for sign-off. Otherwise, "
                 "record each required change first."
             ),
-            blocked_reason=None,
+            blocked_reason=blocked,
             primary_action=NextStepPrimaryActionOut(
                 code="prepare_signoff",
                 label="Prepare for Sign-Off",
-                disabled=False,
+                disabled=disabled,
             ),
         )
 
@@ -613,6 +640,12 @@ def next_step(review: DocumentReview) -> NextStepOut:
             f"{open_action_count} unresolved required {plural} must be resolved "
             "before this review can move to sign-off."
         )
+        if pending_assignment_count > 0:
+            pending_plural = "employee" if pending_assignment_count == 1 else "employees"
+            blocked += (
+                f" {pending_assignment_count} {pending_plural} on the current review "
+                "round are also still pending."
+            )
         return NextStepOut(
             code="resolve_changes",
             title="Resolve open required changes",
@@ -629,6 +662,13 @@ def next_step(review: DocumentReview) -> NextStepOut:
         )
 
     if status == "ready_for_signoff":
+        blocked = None
+        if pending_assignment_count > 0:
+            plural = "employee" if pending_assignment_count == 1 else "employees"
+            blocked = (
+                f"{pending_assignment_count} {plural} on the current review round "
+                "must be completed or excused before sign-off."
+            )
         return NextStepOut(
             code="complete_signoff",
             title="Complete reviewer sign-off",
@@ -641,11 +681,11 @@ def next_step(review: DocumentReview) -> NextStepOut:
                     else "formally complete this review and advance the document schedule."
                 )
             ),
-            blocked_reason=None,
+            blocked_reason=blocked,
             primary_action=NextStepPrimaryActionOut(
                 code="focus_signoff",
                 label="Go to Reviewer Sign-Off",
-                disabled=False,
+                disabled=blocked is not None,
             ),
         )
 
@@ -897,6 +937,7 @@ def update_feedback(
     )
     review.additional_notes = _optional_notes(body.additional_notes, field="additionalNotes")
     review.reviewer_notes = _optional_notes(body.reviewer_notes, field="reviewerNotes")
+    assignment_service.sync_open_round_feedback(db, review, actor)
     _touch_review(review, actor)
     new = _snapshot(review)
     if old != new:
@@ -1058,7 +1099,9 @@ def prepare_signoff(
     review = _locked_review(db, review_id, body.version)
     require_assigned(actor, review)
     try:
-        transition = apply_review_command(_state(review), ReviewCommand(type="prepare_signoff"))
+        transition = apply_review_command(
+            _state_for_signoff(db, review), ReviewCommand(type="prepare_signoff")
+        )
     except ReviewWorkflowError as error:
         raise _workflow_rule(error) from error
 
@@ -1098,7 +1141,7 @@ def sign_off(
         )
     try:
         transition = apply_review_command(
-            _state(review),
+            _state_for_signoff(db, review),
             ReviewCommand(
                 type="sign_off",
                 actor_id=actor.actor_id,
@@ -1120,6 +1163,7 @@ def sign_off(
         review.signed_off_at = actor.now
     if transition.outcome is not None:
         review.outcome = transition.outcome
+    assignment_service.close_open_round(db, review, actor)
     if transition.completed:
         review.completed_at = actor.now
     _touch_review(review, actor)
@@ -1151,7 +1195,7 @@ def approve(
     review = _locked_review(db, review_id, body.version)
     try:
         transition = apply_review_command(
-            _state(review),
+            _state_for_signoff(db, review),
             ReviewCommand(type="approve", actor_id=actor.actor_id),
         )
     except ReviewWorkflowError as error:
@@ -1164,6 +1208,7 @@ def approve(
     review.secondary_approver = actor.actor_id
     review.secondary_approved_at = actor.now
     review.completed_at = actor.now
+    assignment_service.close_open_round(db, review, actor)
     _touch_review(review, actor)
     _audit_review(
         db,

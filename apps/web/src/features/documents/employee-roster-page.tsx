@@ -24,6 +24,7 @@ import {
   type ReviewEmployee,
   type RosterActiveFilter,
 } from "./api";
+import { OperatorHubRosterImportPanel } from "./operatorhub-roster-import-panel";
 
 type Draft = {
   fullName: string;
@@ -260,6 +261,8 @@ export function DocumentsEmployeeRosterPage({
           </Button>
         }
       />
+
+      <OperatorHubRosterImportPanel />
 
       <FilterBar
         actions={

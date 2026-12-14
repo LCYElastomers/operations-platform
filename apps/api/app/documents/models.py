@@ -6,6 +6,8 @@ register. DOCCTRL-040 adds review cycles and required-change actions.
 DOCCTRL-065C adds workbook import approvals, runs, and row lineage.
 DOCCTRL-085 adds the review employee roster and assignment groups.
 DOCCTRL-086 adds review group assignments and frozen employee assignment rows.
+Review rounds attach those snapshots to one cycle so follow-up passes keep
+their own assignees, dates, and feedback without rewriting earlier rounds.
 DOCCTRL-090 makes controlled_documents.revision nullable (unverified).
 Exception-approved imports make review_frequency_days nullable and add
 metadata verification fields separate from review compliance.
@@ -70,6 +72,8 @@ from app.documents.reference import (
     REVIEW_GROUP_CODE_PATTERN,
     REVIEW_GROUP_FUNCTIONS,
     REVIEW_OUTCOMES,
+    REVIEW_ROUND_KINDS,
+    REVIEW_ROUND_STATUSES,
     REVIEW_SHIFTS,
     REVIEW_STATUSES,
 )
@@ -429,6 +433,7 @@ class DocumentReview(Base):
     employee_assignments: Mapped[list["ReviewEmployeeAssignment"]] = relationship(
         back_populates="review"
     )
+    rounds: Mapped[list["DocumentReviewRound"]] = relationship(back_populates="review")
 
 
 class DocumentReviewAction(Base):
@@ -786,20 +791,109 @@ class ReviewGroupMember(Base):
     employee: Mapped[ReviewEmployee] = relationship(back_populates="memberships")
 
 
+class DocumentReviewRound(Base):
+    """One employee review pass inside a document review cycle.
+
+    Assignment rows stay on DOCCTRL-086 tables and point at a round. Closing a
+    round freezes its snapshot and feedback. A follow-up round is a new row;
+    it does not rewrite the earlier pass. The open round is the current
+    required pass for final sign-off.
+    """
+
+    __tablename__ = "document_review_rounds"
+    __table_args__ = (
+        UniqueConstraint(
+            "review_id",
+            "round_number",
+            name="uq_document_review_rounds_review_number",
+        ),
+        CheckConstraint("round_number >= 1", name="round_number"),
+        CheckConstraint(_in("kind", REVIEW_ROUND_KINDS), name="kind"),
+        CheckConstraint(_in("status", REVIEW_ROUND_STATUSES), name="status"),
+        CheckConstraint(
+            "(status = 'open' AND closed_at IS NULL) OR "
+            "(status = 'closed' AND closed_at IS NOT NULL)",
+            name="status_closed",
+        ),
+        CheckConstraint(
+            _text("general_findings", MAX_REVIEW_NOTES, optional=True),
+            name="general_findings",
+        ),
+        CheckConstraint(
+            _text("operator_feedback_summary", MAX_REVIEW_NOTES, optional=True),
+            name="operator_feedback_summary",
+        ),
+        CheckConstraint(
+            _text("additional_notes", MAX_REVIEW_NOTES, optional=True),
+            name="additional_notes",
+        ),
+        CheckConstraint(
+            _text("reviewer_notes", MAX_REVIEW_NOTES, optional=True),
+            name="reviewer_notes",
+        ),
+        Index("ix_document_review_rounds_review_id", "review_id"),
+        Index("ix_document_review_rounds_status", "status"),
+        Index(
+            "uq_document_review_rounds_one_open",
+            "review_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+        ),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    review_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'open'"))
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    assignment_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    due_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    reused_from_round_id: Mapped[int | None] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_review_rounds.id", ondelete="SET NULL"),
+    )
+    general_findings: Mapped[str | None] = mapped_column(Text)
+    operator_feedback_summary: Mapped[str | None] = mapped_column(Text)
+    additional_notes: Mapped[str | None] = mapped_column(Text)
+    reviewer_notes: Mapped[str | None] = mapped_column(Text)
+    closed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    review: Mapped[DocumentReview] = relationship(back_populates="rounds")
+    group_assignments: Mapped[list["ReviewGroupAssignment"]] = relationship(
+        back_populates="review_round"
+    )
+    employee_assignments: Mapped[list["ReviewEmployeeAssignment"]] = relationship(
+        back_populates="review_round"
+    )
+
+
 class ReviewGroupAssignment(Base):
-    """Group assigned to a review cycle with a frozen group snapshot.
+    """Group assigned to one review round with a frozen group snapshot.
 
     Soft-remove only. Expanding membership creates
     ``ReviewEmployeeAssignment`` rows; later group membership changes do not
-    rewrite those historical rows.
+    rewrite those historical rows. The same group may be assigned again on a
+    later round.
     """
 
     __tablename__ = "review_group_assignments"
     __table_args__ = (
         UniqueConstraint(
-            "review_id",
+            "round_id",
             "group_id",
-            name="uq_review_group_assignments_review_group",
+            name="uq_review_group_assignments_round_group",
         ),
         CheckConstraint("btrim(group_code) <> ''", name="group_code"),
         CheckConstraint("btrim(group_name) <> ''", name="group_name"),
@@ -811,6 +905,7 @@ class ReviewGroupAssignment(Base):
             name="active_removed",
         ),
         Index("ix_review_group_assignments_review_id", "review_id"),
+        Index("ix_review_group_assignments_round_id", "round_id"),
         Index("ix_review_group_assignments_group_id", "group_id"),
         Index("ix_review_group_assignments_active", "active"),
         {"schema": DOCUMENTS_SCHEMA},
@@ -819,6 +914,10 @@ class ReviewGroupAssignment(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     review_id: Mapped[int] = mapped_column(
         ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    round_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_review_rounds.id", ondelete="CASCADE"),
         nullable=False,
     )
     group_id: Mapped[int] = mapped_column(
@@ -846,24 +945,26 @@ class ReviewGroupAssignment(Base):
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
 
     review: Mapped[DocumentReview] = relationship(back_populates="group_assignments")
+    review_round: Mapped[DocumentReviewRound] = relationship(back_populates="group_assignments")
     employee_assignments: Mapped[list["ReviewEmployeeAssignment"]] = relationship(
         back_populates="group_assignment"
     )
 
 
 class ReviewEmployeeAssignment(Base):
-    """Frozen individual assignment expanded from a review group.
+    """Frozen individual assignment for one review round.
 
-    Status is Pending, Completed, or Excused. One row per review+employee;
-    membership churn on live groups does not delete or rewrite history.
+    Status is Pending, Completed, or Excused. One row per round+employee.
+    The same person may be assigned again on a later round. Membership churn
+    on live groups does not delete or rewrite historical rows.
     """
 
     __tablename__ = "review_employee_assignments"
     __table_args__ = (
         UniqueConstraint(
-            "review_id",
+            "round_id",
             "employee_id",
-            name="uq_review_employee_assignments_review_employee",
+            name="uq_review_employee_assignments_round_employee",
         ),
         CheckConstraint(_text("full_name", MAX_EMPLOYEE_FULL_NAME), name="full_name"),
         CheckConstraint(
@@ -899,6 +1000,7 @@ class ReviewEmployeeAssignment(Base):
             name="status_completed",
         ),
         Index("ix_review_employee_assignments_review_id", "review_id"),
+        Index("ix_review_employee_assignments_round_id", "round_id"),
         Index("ix_review_employee_assignments_employee_id", "employee_id"),
         Index("ix_review_employee_assignments_status", "status"),
         Index("ix_review_employee_assignments_group_assignment_id", "group_assignment_id"),
@@ -908,6 +1010,10 @@ class ReviewEmployeeAssignment(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     review_id: Mapped[int] = mapped_column(
         ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    round_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_review_rounds.id", ondelete="CASCADE"),
         nullable=False,
     )
     group_assignment_id: Mapped[int | None] = mapped_column(
@@ -948,6 +1054,9 @@ class ReviewEmployeeAssignment(Base):
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
 
     review: Mapped[DocumentReview] = relationship(back_populates="employee_assignments")
+    review_round: Mapped[DocumentReviewRound] = relationship(
+        back_populates="employee_assignments"
+    )
     group_assignment: Mapped[ReviewGroupAssignment | None] = relationship(
         back_populates="employee_assignments"
     )

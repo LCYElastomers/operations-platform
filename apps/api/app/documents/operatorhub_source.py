@@ -22,9 +22,13 @@ ALLOWED_DATABASE = "operator_exam"
 REQUIRED_SOURCE_USER = "operations_platform_oh_readonly"
 FORBIDDEN_USERS = frozenset({"operator_exam_app"})
 REQUIRED_TABLES = ("Sop", "SopPlantArea", "PlantArea")
+# DOCCTRL-090C roster import — SELECT only. PlantArea already granted for SOPs;
+# Employee is the additional minimum grant (see provision_operatorhub_readonly.sql).
+EMPLOYEE_REQUIRED_TABLES = ("Employee",)
 WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE")
 HTTPS_RE = re.compile(r"^https://", re.I)
 SOURCE_ID_PREFIX = "operatorhub:"
+EMPLOYEE_SOURCE_ID_PREFIX = "operatorhub-employee:"
 
 
 class OperatorHubSourceError(ValueError):
@@ -55,8 +59,131 @@ class OperatorHubSopRow:
         return f"{SOURCE_ID_PREFIX}{self.id}"
 
 
+@dataclass(frozen=True)
+class OperatorHubEmployeeRow:
+    """SELECT-only OperatorHub Employee projection for roster import."""
+
+    id: str
+    employee_number: str
+    first_name: str
+    last_name: str
+    display_name: str | None
+    preferred_name: str | None
+    shift: str | None
+    team: str | None
+    production_area: str | None
+    employee_type: str | None
+    employment_status: str | None
+    job_title: str | None
+    title_description: str | None
+    department: str | None
+    is_active: bool
+    is_archived: bool
+
+    @property
+    def source_id(self) -> str:
+        return f"{EMPLOYEE_SOURCE_ID_PREFIX}{self.id}"
+
+    @property
+    def full_name(self) -> str:
+        preferred = (self.preferred_name or "").strip()
+        display = (self.display_name or "").strip()
+        if preferred:
+            last = (self.last_name or "").strip()
+            return f"{preferred} {last}".strip() or preferred
+        if display:
+            return display
+        first = (self.first_name or "").strip()
+        last = (self.last_name or "").strip()
+        return f"{first} {last}".strip() or self.employee_number
+
+
 def source_id_for_uuid(sop_id: str) -> str:
     return f"{SOURCE_ID_PREFIX}{sop_id}"
+
+
+def employee_source_id_for_uuid(employee_id: str) -> str:
+    return f"{EMPLOYEE_SOURCE_ID_PREFIX}{employee_id}"
+
+
+_SHIFT_LETTER_RE = re.compile(r"\b([ABCD])\b", re.I)
+_INACTIVE_EMPLOYMENT = frozenset(
+    {
+        "TERMINATED",
+        "INACTIVE",
+        "SEPARATED",
+        "RESIGNED",
+        "RETIRED",
+        "ARCHIVED",
+    }
+)
+
+
+def map_employee_shift(row: OperatorHubEmployeeRow) -> str | None:
+    """Map OperatorHub shift/team to Document Control A–D. Incomplete → None."""
+    for raw in (row.shift, row.team):
+        if not raw:
+            continue
+        text = raw.strip().upper()
+        if not text:
+            continue
+        if text in {"A", "B", "C", "D"}:
+            return text
+        if text.startswith("SHIFT ") and text[-1:] in {"A", "B", "C", "D"}:
+            return text[-1]
+        if text.startswith("TEAM ") and text[-1:] in {"A", "B", "C", "D"}:
+            return text[-1]
+        match = _SHIFT_LETTER_RE.search(text)
+        if match:
+            return match.group(1).upper()
+    return None
+
+
+def map_employee_function(row: OperatorHubEmployeeRow) -> str | None:
+    """Map to FINISHING | REACTION | SUPERVISOR. Incomplete → None (no forced group)."""
+    employee_type = (row.employee_type or "").strip().upper()
+    if "SUPERVISOR" in employee_type:
+        return "SUPERVISOR"
+
+    production_area = (row.production_area or "").strip().upper()
+    if "REACTION" in production_area:
+        return "REACTION"
+    if "FINISH" in production_area:
+        return "FINISHING"
+
+    blob = " ".join(
+        part
+        for part in (
+            row.job_title,
+            row.title_description,
+            row.department,
+            row.employee_type,
+        )
+        if part
+    ).upper()
+    if "SUPERVISOR" in blob or "FOREMAN" in blob:
+        return "SUPERVISOR"
+    if "REACTION" in blob:
+        return "REACTION"
+    if "FINISH" in blob:
+        return "FINISHING"
+    return None
+
+
+def employee_is_active_in_source(row: OperatorHubEmployeeRow) -> bool:
+    if row.is_archived or not row.is_active:
+        return False
+    status = (row.employment_status or "").strip().upper()
+    if status in _INACTIVE_EMPLOYMENT:
+        return False
+    return True
+
+
+def proposed_review_group_code(shift: str | None, function: str | None) -> str | None:
+    """Propose ``{shift}_{FUNCTION}`` only when both parts are present."""
+    if not shift or not function:
+        return None
+    return f"{shift}_{function}"
 
 
 def _strip_prisma_schema(url: str) -> str:
@@ -139,7 +266,11 @@ def _table_privileges(connection: Connection, table: str) -> set[str]:
     return set(rows)
 
 
-def assert_read_only_session(connection: Connection) -> None:
+def assert_read_only_session(
+    connection: Connection,
+    *,
+    tables: tuple[str, ...] = REQUIRED_TABLES,
+) -> None:
     who = connection.execute(text("SELECT current_user, current_database()")).one()
     current_user, current_database = who[0], who[1]
     if current_database != ALLOWED_DATABASE:
@@ -162,7 +293,7 @@ def assert_read_only_session(connection: Connection) -> None:
             status_code=503,
         )
 
-    for table in REQUIRED_TABLES:
+    for table in tables:
         can_select = connection.execute(
             text("SELECT has_table_privilege(current_user, :rel, 'SELECT')"),
             {"rel": f'"{table}"'},
@@ -170,7 +301,10 @@ def assert_read_only_session(connection: Connection) -> None:
         if not can_select:
             raise OperatorHubSourceError(
                 "operatorhub_select_denied",
-                f'SELECT privilege required on "{table}".',
+                f'SELECT privilege required on "{table}". '
+                "Ask a DBA to grant SELECT for operations_platform_oh_readonly "
+                "(see scripts/sql/provision_operatorhub_readonly.sql). "
+                "Document Control does not expand OperatorHub permissions automatically.",
                 status_code=503,
             )
         for priv in WRITE_PRIVILEGES:
@@ -203,13 +337,17 @@ def create_source_engine(url: str | None = None) -> Engine:
 
 
 @contextmanager
-def source_connection(*, url: str | None = None) -> Iterator[Connection]:
+def source_connection(
+    *,
+    url: str | None = None,
+    tables: tuple[str, ...] = REQUIRED_TABLES,
+) -> Iterator[Connection]:
     engine = create_source_engine(url)
     try:
         with engine.connect() as connection:
             # Read-only transaction posture for this session.
             connection.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
-            assert_read_only_session(connection)
+            assert_read_only_session(connection, tables=tables)
             yield connection
             connection.rollback()
     finally:
@@ -291,3 +429,69 @@ def sharepoint_url_is_https(url: str | None) -> bool:
     if not url:
         return False
     return bool(HTTPS_RE.match(url.strip()))
+
+
+def extract_employees(*, url: str | None = None) -> list[OperatorHubEmployeeRow]:
+    """SELECT-only Employee extraction for Document Control roster import."""
+    query = text(
+        """
+        SELECT
+          e."id"::text AS id,
+          e."employeeNumber" AS employee_number,
+          e."firstName" AS first_name,
+          e."lastName" AS last_name,
+          e."displayName" AS display_name,
+          e."preferredName" AS preferred_name,
+          e."shift" AS shift,
+          e."team" AS team,
+          e."productionArea"::text AS production_area,
+          e."employeeType"::text AS employee_type,
+          e."employmentStatus"::text AS employment_status,
+          e."jobTitle" AS job_title,
+          e."titleDescription" AS title_description,
+          e."department" AS department,
+          e."isActive" AS is_active,
+          e."isArchived" AS is_archived
+        FROM "Employee" e
+        ORDER BY e."employeeNumber"
+        """
+    )
+    rows: list[OperatorHubEmployeeRow] = []
+    with source_connection(url=url, tables=EMPLOYEE_REQUIRED_TABLES) as connection:
+        for row in connection.execute(query).mappings():
+            number = str(row["employee_number"] or "").strip()
+            rows.append(
+                OperatorHubEmployeeRow(
+                    id=str(row["id"]),
+                    employee_number=number,
+                    first_name=str(row["first_name"] or "").strip(),
+                    last_name=str(row["last_name"] or "").strip(),
+                    display_name=(str(row["display_name"]).strip() if row["display_name"] else None),
+                    preferred_name=(
+                        str(row["preferred_name"]).strip() if row["preferred_name"] else None
+                    ),
+                    shift=(str(row["shift"]).strip() if row["shift"] else None),
+                    team=(str(row["team"]).strip() if row["team"] else None),
+                    production_area=(
+                        str(row["production_area"]).strip() if row["production_area"] else None
+                    ),
+                    employee_type=(
+                        str(row["employee_type"]).strip() if row["employee_type"] else None
+                    ),
+                    employment_status=(
+                        str(row["employment_status"]).strip()
+                        if row["employment_status"]
+                        else None
+                    ),
+                    job_title=(str(row["job_title"]).strip() if row["job_title"] else None),
+                    title_description=(
+                        str(row["title_description"]).strip()
+                        if row["title_description"]
+                        else None
+                    ),
+                    department=(str(row["department"]).strip() if row["department"] else None),
+                    is_active=bool(row["is_active"]),
+                    is_archived=bool(row["is_archived"]),
+                )
+            )
+    return rows

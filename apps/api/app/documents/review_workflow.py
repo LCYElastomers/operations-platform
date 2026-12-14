@@ -43,6 +43,7 @@ class ReviewState:
     revision_verified: bool
     open_action_count: int
     action_count: int
+    pending_assignment_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,21 @@ def _invalid(status: ReviewStatus, action: str) -> None:
         "invalid_transition",
         f"Invalid review transition: {status} cannot {action}.",
     )
+
+
+def _assert_signoff_clear(state: ReviewState) -> None:
+    """Final sign-off waits for resolved changes and the current review round."""
+    if state.open_action_count > 0:
+        raise ReviewWorkflowError(
+            "open_actions_block_signoff",
+            "Unresolved required changes must be resolved before sign-off.",
+        )
+    if state.pending_assignment_count > 0:
+        raise ReviewWorkflowError(
+            "pending_assignments_block_signoff",
+            "The current review round still has pending employees. "
+            "Complete or excuse each assignment before sign-off.",
+        )
 
 
 def _assert_not_completed(state: ReviewState) -> None:
@@ -157,11 +173,7 @@ def apply_review_command(state: ReviewState, command: ReviewCommand) -> ReviewTr
         )
 
     if command.type == "prepare_signoff":
-        if state.open_action_count > 0:
-            raise ReviewWorkflowError(
-                "open_actions_block_signoff",
-                "Unresolved required changes must be resolved before sign-off.",
-            )
+        _assert_signoff_clear(state)
         if state.status not in {"in_review", "changes_required"}:
             _invalid(state.status, "prepare for sign-off")
         return ReviewTransition(
@@ -195,11 +207,7 @@ def apply_review_command(state: ReviewState, command: ReviewCommand) -> ReviewTr
                 "not_assigned_reviewer",
                 "Only the assigned reviewer can sign off this review.",
             )
-        if state.open_action_count > 0:
-            raise ReviewWorkflowError(
-                "open_actions_block_signoff",
-                "Unresolved required changes must be resolved before sign-off.",
-            )
+        _assert_signoff_clear(state)
         if not command.revision_acknowledged:
             raise ReviewWorkflowError(
                 "revision_ack_required",
@@ -234,6 +242,7 @@ def apply_review_command(state: ReviewState, command: ReviewCommand) -> ReviewTr
             )
         if state.status != "pending_approval":
             _invalid(state.status, "record secondary approval")
+        _assert_signoff_clear(state)
         if not state.revision_at_sign_off or not state.revision_verified:
             raise ReviewWorkflowError(
                 "revision_ack_required",

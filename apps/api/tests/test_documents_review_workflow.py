@@ -60,6 +60,37 @@ def test_happy_path_no_changes_completes() -> None:
     assert done.revision_verified
 
 
+def test_pending_round_blocks_final_signoff() -> None:
+    with pytest.raises(ReviewWorkflowError) as blocked:
+        apply_review_command(
+            _state(status="in_review", pending_assignment_count=2),
+            ReviewCommand(type="prepare_signoff"),
+        )
+    assert blocked.value.error == "pending_assignments_block_signoff"
+    with pytest.raises(ReviewWorkflowError) as still_open:
+        apply_review_command(
+            _state(status="in_review", open_action_count=1, pending_assignment_count=0),
+            ReviewCommand(type="prepare_signoff"),
+        )
+    assert still_open.value.error == "open_actions_block_signoff"
+    with pytest.raises(ReviewWorkflowError) as signed:
+        apply_review_command(
+            _state(status="ready_for_signoff", pending_assignment_count=1),
+            ReviewCommand(
+                type="sign_off",
+                actor_id="reviewer-1",
+                revision="3",
+                revision_acknowledged=True,
+            ),
+        )
+    assert signed.value.error == "pending_assignments_block_signoff"
+    prepared = apply_review_command(
+        _state(status="in_review", pending_assignment_count=0),
+        ReviewCommand(type="prepare_signoff"),
+    )
+    assert prepared.status == "ready_for_signoff"
+
+
 def test_changes_block_signoff_until_resolved() -> None:
     with pytest.raises(ReviewWorkflowError) as blocked:
         apply_review_command(

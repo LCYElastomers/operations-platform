@@ -345,3 +345,19 @@ REVIEW_ASSIGNMENT_STATUSES: dict[str, str] = {
 }
 
 MAX_EXCUSED_REASON = 1000
+
+# --- Employee review rounds within one document review cycle ---
+
+ReviewRoundStatus = Literal["open", "closed"]
+
+REVIEW_ROUND_STATUSES: dict[str, str] = {
+    "open": "Open",
+    "closed": "Closed",
+}
+
+ReviewRoundKind = Literal["initial", "follow_up"]
+
+REVIEW_ROUND_KINDS: dict[str, str] = {
+    "initial": "Initial",
+    "follow_up": "Follow-up",
+}
