@@ -233,4 +233,30 @@ describe("DocumentsRegisterPage", () => {
       expect(container.textContent).toContain("No documents match");
     });
   });
+
+  it("scopes QMS register fetch and keeps archive/restore overflow actions", async () => {
+    const api = await import("./api");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DocumentsRegisterPage
+            title="Document Register"
+            workspace="departments"
+            lockDepartmentScope
+          />
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("IMS-003");
+    });
+    expect(vi.mocked(api.fetchControlledDocuments)).toHaveBeenCalled();
+    const call = vi.mocked(api.fetchControlledDocuments).mock.calls.at(-1)?.[0];
+    expect(call?.departmentScope).toBe("departments");
+    expect(container.querySelector('button[aria-label="More actions"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-haspopup="listbox"]')).not.toBeNull();
+  });
 });

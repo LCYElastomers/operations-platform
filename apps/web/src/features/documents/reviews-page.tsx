@@ -1,17 +1,18 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardCheck, ExternalLink, Plus } from "lucide-react";
+import { ClipboardCheck, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
-import { DataTable, type DataTableColumn } from "@/components/common/data-table";
 import { EmptyState } from "@/components/common/empty-state";
-import { FilterBar, FilterInput, FilterSelect } from "@/components/common/filter-bar";
+import {
+  FilterBar,
+  FilterInput,
+  FilterMultiSelect,
+} from "@/components/common/filter-bar";
 import { PageHeader } from "@/components/common/page-header";
-import { DocumentsWorkspaceHeader } from "@/features/documents/workspace-header";
-import { StatusBadge } from "@/components/common/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
@@ -26,10 +27,17 @@ import {
   fetchReviewEmployeeReference,
   fetchReviewGroupReference,
   fetchReviewTracker,
-  type ReviewCompliance,
   type ReviewTrackerItem,
 } from "./api";
+import {
+  DocumentListRow,
+  DocumentListShell,
+  DocumentListSkeleton,
+  DocumentRowActions,
+  DocumentWorkflowBadge,
+} from "./document-list-shared";
 import { ReviewerSelect } from "./reviewer-select";
+import { DocumentsWorkspaceHeader } from "./workspace-header";
 import {
   PRODUCTION_DEPARTMENT_CODE,
   workspacePaths,
@@ -50,21 +58,6 @@ function fieldError(error: unknown, field: string): string | null {
   return error instanceof ApiError && error.detail?.field === field
     ? ((error.detail.message as string | undefined) ?? null)
     : null;
-}
-
-function complianceTone(code: string): "danger" | "warning" | "success" | "neutral" {
-  if (code === "overdue") return "danger";
-  if (code === "due_soon") return "warning";
-  if (code === "current") return "success";
-  return "neutral";
-}
-
-function workflowTone(status: string | null): "info" | "warning" | "success" | "neutral" {
-  if (!status) return "neutral";
-  if (status === "completed") return "success";
-  if (status === "changes_required" || status === "pending_approval") return "warning";
-  if (status === "ready_for_signoff") return "info";
-  return "info";
 }
 
 function defaultEmployeeDueIso(): string {
@@ -156,8 +149,8 @@ export function DocumentsReviewsPage({
 
   const [draftQ, setDraftQ] = useState("");
   const [q, setQ] = useState("");
-  const [departmentId, setDepartmentId] = useState("");
-  const [reviewCompliance, setReviewCompliance] = useState<ReviewCompliance | "all">("all");
+  const [multiDepartments, setMultiDepartments] = useState<string[]>([]);
+  const [multiReviewStatuses, setMultiReviewStatuses] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [createForm, setCreateForm] = useState<CreateDraft>(EMPTY_DRAFT);
   const [formError, setFormError] = useState<unknown>(null);
@@ -245,141 +238,78 @@ export function DocumentsReviewsPage({
   const filtered = useMemo(() => {
     const items = tracker.data?.items ?? [];
     const needle = q.trim().toLowerCase();
+    const allowedDepartments = new Set(multiDepartments.map(String));
+    const allowedStatuses = new Set(multiReviewStatuses.map(String));
     return items.filter((item) => {
       if (mode === "assignments" && !item.openReviewId) return false;
       if (needle) {
         const hay = `${item.documentNumber} ${item.title}`.toLowerCase();
         if (!hay.includes(needle)) return false;
       }
-      if (departmentId) {
+      if (allowedDepartments.size > 0) {
         const id = departmentByCode.get(item.departmentCode);
-        if (String(id) !== departmentId) return false;
+        if (!allowedDepartments.has(String(id))) return false;
       }
-      if (reviewCompliance !== "all" && item.reviewCompliance !== reviewCompliance) return false;
+      if (allowedStatuses.size > 0 && !allowedStatuses.has(String(item.reviewCompliance))) {
+        return false;
+      }
       return true;
     });
-  }, [tracker.data?.items, q, departmentId, reviewCompliance, departmentByCode, mode]);
-
-  const columns = useMemo<DataTableColumn<ReviewTrackerItem>[]>(
-    () => [
-      {
-        accessorKey: "documentNumber",
-        header: "Document Number",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs font-medium">{row.original.documentNumber}</span>
-        ),
-      },
-      {
-        accessorKey: "title",
-        header: "Title",
-        cell: ({ row }) => <span className="font-medium">{row.original.title}</span>,
-      },
-      {
-        id: "department",
-        header: "Department",
-        cell: ({ row }) => row.original.departmentName,
-      },
-      {
-        id: "nextDue",
-        header: "Next due",
-        cell: ({ row }) => row.original.dueNext ?? "—",
-      },
-      {
-        id: "scheduleStatus",
-        header: "Schedule status",
-        cell: ({ row }) => (
-          <StatusBadge tone={complianceTone(row.original.reviewCompliance)}>
-            {row.original.reviewComplianceLabel}
-          </StatusBadge>
-        ),
-      },
-      {
-        id: "assignedReviewer",
-        header: "Assigned reviewer",
-        cell: ({ row }) =>
-          row.original.assignedReviewerName ?? row.original.assignedReviewerUserId ?? "—",
-      },
-      {
-        id: "workflowStatus",
-        header: "Workflow status",
-        cell: ({ row }) =>
-          row.original.openReviewStatus ? (
-            <StatusBadge tone={workflowTone(row.original.openReviewStatus)}>
-              {row.original.openReviewStatusLabel}
-            </StatusBadge>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          ),
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        enableSorting: false,
-        cell: ({ row }) => {
-          const item = row.original;
-          return (
-            <span className="flex flex-wrap gap-1">
-              {item.sharepointUrl ? (
-                <a
-                  href={item.sharepointUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={cn(buttonVariants({ size: "sm", variant: "ghost" }))}
-                >
-                  <ExternalLink className="size-3.5" />
-                  Open Document
-                </a>
-              ) : null}
-              {item.openReviewId ? (
-                <Link
-                  href={`/documents/reviews/${item.openReviewId}`}
-                  className={cn(buttonVariants({ size: "sm", variant: "default" }))}
-                >
-                  Open Review
-                </Link>
-              ) : canManageReviews ? (
-                <Button size="sm" variant="outline" onClick={() => openCreate(item)}>
-                  Start Review
-                </Button>
-              ) : null}
-            </span>
-          );
-        },
-      },
-    ],
-    [canManageReviews],
-  );
+  }, [
+    tracker.data?.items,
+    q,
+    multiDepartments,
+    multiReviewStatuses,
+    departmentByCode,
+    mode,
+  ]);
 
   const clearFilters = () => {
     setDraftQ("");
     setQ("");
-    setDepartmentId("");
-    setReviewCompliance("all");
+    setMultiDepartments([]);
+    setMultiReviewStatuses([]);
   };
 
-  const filtersActive = Boolean(q) || Boolean(departmentId) || reviewCompliance !== "all";
+  const filtersActive =
+    Boolean(q) || multiDepartments.length > 0 || multiReviewStatuses.length > 0;
 
-  const departmentOptions = [
-    {
-      value: "",
-      label:
-        workspace === "production"
-          ? "Production"
-          : workspace === "departments"
-            ? "All non-Production"
-            : "All departments",
-    },
-    ...((departments.data?.departments ?? [])
-      .filter((d) => {
-        if (workspace === "production") return d.code === PRODUCTION_DEPARTMENT_CODE;
-        if (workspace === "departments") return d.code !== PRODUCTION_DEPARTMENT_CODE;
-        return true;
-      })
-      .map((d) => ({
-        value: String(d.id),
-        label: d.name,
-      })) ?? []),
-  ];
+  const departmentOptions = (departments.data?.departments ?? [])
+    .filter((d) => {
+      if (workspace === "production") return d.code === PRODUCTION_DEPARTMENT_CODE;
+      if (workspace === "departments") return d.code !== PRODUCTION_DEPARTMENT_CODE;
+      return true;
+    })
+    .map((d) => ({
+      value: String(d.id),
+      label: d.name,
+    }));
+
+  function reviewRowSecondary(item: ReviewTrackerItem): string[] {
+    const frequency =
+      item.reviewFrequencyDays != null ? `Every ${item.reviewFrequencyDays} days` : null;
+    const reviewer =
+      item.assignedReviewerName ??
+      (item.assignedReviewerUserId ? `Reviewer ${item.assignedReviewerUserId.slice(0, 8)}` : null);
+    const assignmentDue = item.reviewDueDate ? `Assignment due ${item.reviewDueDate}` : null;
+    const plantArea =
+      workspace === "production" && item.departmentName
+        ? `Plant area ${item.departmentName}`
+        : null;
+    return [item.documentType, plantArea, frequency, reviewer, assignmentDue].filter(
+      Boolean,
+    ) as string[];
+  }
+
+  function reviewRowDetail(item: ReviewTrackerItem): string | null {
+    if (workspace !== "production") return null;
+    // Tracker API does not yet expose group/completion counts; surface assignment window.
+    if (item.openReviewId && item.reviewDueDate) {
+      return `Employee review window due ${item.reviewDueDate} · completion tracked in Manage Review`;
+    }
+    if (!item.openReviewId) return "No open review cycle — ready for Monday planning";
+    return null;
+  }
 
   const selectedDocument = eligibleDocuments.find(
     (item) => String(item.documentId) === createForm.documentId,
@@ -433,25 +363,32 @@ export function DocumentsReviewsPage({
             if (e.key === "Enter") setQ(draftQ.trim());
           }}
         />
-        <FilterSelect
-          label="Department"
-          value={departmentId}
-          options={departmentOptions}
-          placeholder={false}
-          onChange={(e) => setDepartmentId(e.target.value)}
-        />
-        <FilterSelect
+        {departmentOptions.length > 0 ? (
+          <FilterMultiSelect
+            label="Department"
+            values={multiDepartments}
+            emptyLabel={
+              workspace === "production"
+                ? "Production"
+                : workspace === "departments"
+                  ? "All non-Production"
+                  : "All departments"
+            }
+            options={departmentOptions}
+            onChange={setMultiDepartments}
+          />
+        ) : null}
+        <FilterMultiSelect
           label="Schedule status"
-          value={reviewCompliance}
+          values={multiReviewStatuses}
+          emptyLabel="All statuses"
           options={[
-            { value: "all", label: "All" },
             { value: "overdue", label: "Overdue" },
             { value: "due_soon", label: "Due Soon" },
             { value: "current", label: "Current" },
             { value: "unscheduled", label: "Unscheduled" },
           ]}
-          placeholder={false}
-          onChange={(e) => setReviewCompliance(e.target.value as ReviewCompliance | "all")}
+          onChange={setMultiReviewStatuses}
         />
       </FilterBar>
 
@@ -461,26 +398,73 @@ export function DocumentsReviewsPage({
           title="Review tracker could not be loaded"
           description={describeError(tracker.error)}
         />
-      ) : (
-        <DataTable
-          columns={columns}
-          data={filtered}
-          loading={tracker.isPending}
-          enableSorting={false}
-          caption="Document review tracker"
-          emptyState={
-            <EmptyState
-              variant="plain"
-              icon={ClipboardCheck}
-              title="No documents match"
-              description={
-                filtersActive
-                  ? "Try clearing filters or adjusting the search."
-                  : "Active controlled documents will appear here when they are due for review."
-              }
-            />
+      ) : tracker.isPending ? (
+        <DocumentListSkeleton />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={ClipboardCheck}
+          title="No documents match"
+          description={
+            filtersActive
+              ? "Try clearing filters or adjusting the search."
+              : "Active controlled documents will appear here when they are due for review."
           }
         />
+      ) : (
+        <DocumentListShell
+          countLabel={`${filtered.length} document${filtered.length === 1 ? "" : "s"}`}
+          dueColumnLabel="Review due"
+        >
+          {filtered.map((item) => (
+            <DocumentListRow
+              key={item.documentId}
+              documentNumber={item.documentNumber}
+              title={item.title}
+              departmentName={item.departmentName}
+              dueNext={item.dueNext}
+              dueLabel="Review due"
+              scheduleCode={item.reviewCompliance}
+              scheduleLabel={item.reviewComplianceLabel}
+              secondary={reviewRowSecondary(item)}
+              detailLine={reviewRowDetail(item)}
+              badges={
+                item.openReviewStatus ? (
+                  <DocumentWorkflowBadge
+                    status={item.openReviewStatus}
+                    label={item.openReviewStatusLabel}
+                  />
+                ) : null
+              }
+              actions={
+                <DocumentRowActions
+                  sharepointUrl={item.sharepointUrl}
+                  primary={
+                    item.openReviewId ? (
+                      <Link
+                        href={`/documents/reviews/${item.openReviewId}`}
+                        className={cn(
+                          buttonVariants({ size: "sm", variant: "default" }),
+                          "pointer-coarse:h-11",
+                        )}
+                      >
+                        Manage Review
+                      </Link>
+                    ) : canManageReviews ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="pointer-coarse:h-11"
+                        onClick={() => openCreate(item)}
+                      >
+                        Manage Review
+                      </Button>
+                    ) : null
+                  }
+                />
+              }
+            />
+          ))}
+        </DocumentListShell>
       )}
 
       <Dialog

@@ -350,8 +350,10 @@ export function DocumentsOverviewPage({
     return rows;
   }, [departments.data?.departments, isProduction, isQms]);
 
-  const dashboardQuery = useMemo(
-    () => ({
+  const dashboardQuery = useMemo((): ComplianceDashboardQuery => {
+    const reviewStatus: ReviewCompliance | "all" =
+      multiStatuses.length === 1 ? multiStatuses[0] : "all";
+    return {
       ...filters,
       q: deferredQ,
       departmentScope,
@@ -359,8 +361,9 @@ export function DocumentsOverviewPage({
       departmentId: multiDepartments.length === 1 ? multiDepartments[0] : "",
       classificationId: multiClassifications.length === 1 ? multiClassifications[0] : "",
       documentType: multiTypes.length === 1 ? multiTypes[0] : "",
-      reviewStatus: multiStatuses.length === 1 ? multiStatuses[0] : "all",
-    }),
+      reviewStatus,
+    };
+  },
     [
       filters,
       deferredQ,

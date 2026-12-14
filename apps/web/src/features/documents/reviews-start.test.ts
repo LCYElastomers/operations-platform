@@ -17,7 +17,7 @@ describe("Review Tracker start-new-review wiring", () => {
     const page = readFileSync(join(__dirname, "reviews-page.tsx"), "utf8");
     expect(page).toContain("Start New Review");
     expect(page).toContain("Start Review");
-    expect(page).toContain("Open Review");
+    expect(page).toContain("Manage Review");
     expect(page).toContain("Employee review due date");
     expect(page).toContain("EMPLOYEE_REVIEW_WINDOW_DAYS = 14");
     expect(page).toContain("groupIds");

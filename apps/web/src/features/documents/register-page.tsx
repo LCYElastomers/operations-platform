@@ -1,29 +1,35 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ChevronDown,
-  ClipboardList,
-  ExternalLink,
-  MoreHorizontal,
-  Plus,
-  SlidersHorizontal,
-} from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, ClipboardList, Plus, SlidersHorizontal } from "lucide-react";
+import { useState } from "react";
 
 import { EmptyState } from "@/components/common/empty-state";
-import { FilterBar, FilterInput, FilterSelect } from "@/components/common/filter-bar";
+import {
+  FilterBar,
+  FilterInput,
+  FilterMultiSelect,
+  FilterSelect,
+} from "@/components/common/filter-bar";
 import { PageHeader } from "@/components/common/page-header";
-import { DocumentsWorkspaceHeader } from "@/features/documents/workspace-header";
 import { panelClassName } from "@/components/common/panel";
 import { StatusBadge } from "@/components/common/status-badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { TextField } from "@/features/admin/admin-shared";
 import { usePermissions } from "@/features/auth/use-session";
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+
+import { DocumentsWorkspaceHeader } from "@/features/documents/workspace-header";
+import {
+  DocumentListRow,
+  DocumentListShell,
+  DocumentListSkeleton,
+  DocumentRowActions,
+  statusTone,
+} from "./document-list-shared";
 
 import {
   archiveControlledDocument,
@@ -96,20 +102,6 @@ function describeError(error: unknown): string {
   return "Something went wrong.";
 }
 
-function complianceTone(code: string): "danger" | "warning" | "success" | "neutral" {
-  if (code === "overdue") return "danger";
-  if (code === "due_soon") return "warning";
-  if (code === "current") return "success";
-  return "neutral";
-}
-
-function statusTone(code: string): "success" | "warning" | "neutral" | "info" {
-  if (code === "active") return "success";
-  if (code === "draft") return "info";
-  if (code === "archived") return "neutral";
-  return "warning";
-}
-
 function toDraft(row: ControlledDocument): Draft {
   return {
     documentNumber: row.documentNumber,
@@ -155,144 +147,7 @@ function payloadFromDraft(form: Draft) {
   };
 }
 
-function MetaChip({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="inline-flex max-w-full truncate text-xs text-muted-foreground">
-      {children}
-    </span>
-  );
-}
-
-function DocumentRowActions({
-  doc,
-  canEdit,
-  canArchive,
-  restorePending,
-  onDetails,
-  onEdit,
-  onArchive,
-  onRestore,
-}: {
-  doc: ControlledDocument;
-  canEdit: boolean;
-  canArchive: boolean;
-  restorePending: boolean;
-  onDetails: () => void;
-  onEdit: () => void;
-  onArchive: () => void;
-  onRestore: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const showArchive = canArchive && doc.status !== "archived";
-  const showRestore = canArchive && doc.status === "archived";
-  const hasMore = showArchive || showRestore;
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  return (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
-      <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={onDetails}>
-        Details
-      </Button>
-      {canEdit && doc.status !== "archived" ? (
-        <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={onEdit}>
-          Edit
-        </Button>
-      ) : null}
-      {doc.sharepointUrl ? (
-        <a
-          href={doc.sharepointUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={cn(
-            buttonVariants({ size: "sm", variant: "ghost" }),
-            "pointer-coarse:h-11",
-          )}
-        >
-          <ExternalLink className="size-3.5" />
-          <span className="hidden sm:inline">Open Document</span>
-          <span className="sm:hidden">Open</span>
-        </a>
-      ) : null}
-      {hasMore ? (
-        <div ref={root} className="relative">
-          <Button
-            ref={trigger}
-            size="sm"
-            variant="ghost"
-            className="pointer-coarse:h-11"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-controls={open ? `${id}-menu` : undefined}
-            aria-label="More actions"
-            onClick={() => setOpen((current) => !current)}
-          >
-            <MoreHorizontal className="size-4" />
-            <span className="hidden sm:inline">More</span>
-          </Button>
-          {open ? (
-            <div
-              id={`${id}-menu`}
-              role="menu"
-              aria-label="More document actions"
-              className="absolute right-0 z-40 mt-1 w-44 rounded-md border bg-card p-1 shadow-lg"
-            >
-              {showArchive ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="flex w-full items-center rounded-sm px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none pointer-coarse:py-3"
-                  onClick={() => {
-                    setOpen(false);
-                    onArchive();
-                  }}
-                >
-                  Archive
-                </button>
-              ) : null}
-              {showRestore ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={restorePending}
-                  className="flex w-full items-center rounded-sm px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:opacity-50 pointer-coarse:py-3"
-                  onClick={() => {
-                    setOpen(false);
-                    onRestore();
-                  }}
-                >
-                  Restore
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function DocumentListItem({
+function RegisterDocumentRow({
   doc,
   canEdit,
   canArchive,
@@ -316,174 +171,56 @@ function DocumentListItem({
     doc.classificationName,
     `Rev ${doc.revisionLabel}`,
     doc.reviewFrequencyLabel,
-  ].filter(Boolean);
+  ].filter(Boolean) as string[];
+
+  const menuItems = [
+    ...(canArchive && doc.status !== "archived"
+      ? [{ label: "Archive", onClick: onArchive }]
+      : []),
+    ...(canArchive && doc.status === "archived"
+      ? [{ label: "Restore", onClick: onRestore, disabled: restorePending }]
+      : []),
+  ];
 
   return (
-    <li className="border-b border-border last:border-b-0">
-      {/* Mobile card */}
-      <div className="space-y-3 p-4 md:hidden">
-        <div className="min-w-0 space-y-1">
-          <p
-            className="truncate font-mono text-xs font-semibold tracking-tight"
-            title={doc.documentNumber}
-          >
-            {doc.documentNumber}
-          </p>
-          <p className="text-sm font-medium leading-snug wrap-break-word">{doc.title}</p>
-          <p className="text-xs text-muted-foreground">{doc.departmentName}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge tone={complianceTone(doc.reviewCompliance)}>
-            {doc.reviewComplianceLabel}
-          </StatusBadge>
-          <span className="text-sm tabular-nums">
-            <span className="text-muted-foreground">Next review </span>
-            {doc.dueNext ?? "—"}
-          </span>
+    <DocumentListRow
+      documentNumber={doc.documentNumber}
+      title={doc.title}
+      departmentName={doc.departmentName}
+      dueNext={doc.dueNext}
+      scheduleCode={doc.reviewCompliance}
+      scheduleLabel={doc.reviewComplianceLabel}
+      secondary={secondary}
+      detailLine={doc.documentOwner ? `Owner ${doc.documentOwner}` : null}
+      badges={
+        <>
           {doc.status !== "active" ? (
             <StatusBadge tone={statusTone(doc.status)}>{doc.statusLabel}</StatusBadge>
           ) : null}
           {doc.metadataVerificationStatus === "needs_verification" ? (
             <StatusBadge tone="warning">{doc.metadataVerificationStatusLabel}</StatusBadge>
           ) : null}
-        </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {secondary.map((item) => (
-            <MetaChip key={item}>{item}</MetaChip>
-          ))}
-        </div>
+        </>
+      }
+      actions={
         <DocumentRowActions
-          doc={doc}
-          canEdit={canEdit}
-          canArchive={canArchive}
-          restorePending={restorePending}
-          onDetails={onDetails}
-          onEdit={onEdit}
-          onArchive={onArchive}
-          onRestore={onRestore}
+          sharepointUrl={doc.sharepointUrl}
+          menuItems={menuItems}
+          primary={
+            <>
+              <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={onDetails}>
+                Details
+              </Button>
+              {canEdit && doc.status !== "archived" ? (
+                <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={onEdit}>
+                  Edit
+                </Button>
+              ) : null}
+            </>
+          }
         />
-      </div>
-
-      {/* Tablet / narrow desktop */}
-      <div className="hidden gap-3 p-4 md:grid md:grid-cols-[minmax(0,1fr)_auto] xl:hidden">
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <p
-              className="max-w-full truncate font-mono text-xs font-semibold"
-              title={doc.documentNumber}
-            >
-              {doc.documentNumber}
-            </p>
-            <StatusBadge tone={complianceTone(doc.reviewCompliance)}>
-              {doc.reviewComplianceLabel}
-            </StatusBadge>
-            {doc.status !== "active" ? (
-              <StatusBadge tone={statusTone(doc.status)}>{doc.statusLabel}</StatusBadge>
-            ) : null}
-            {doc.metadataVerificationStatus === "needs_verification" ? (
-              <StatusBadge tone="warning">{doc.metadataVerificationStatusLabel}</StatusBadge>
-            ) : null}
-          </div>
-          <p className="text-sm font-medium leading-snug wrap-break-word">{doc.title}</p>
-          <p className="text-xs text-muted-foreground">
-            {doc.departmentName}
-            <span className="mx-1.5 text-border">·</span>
-            Next review {doc.dueNext ?? "—"}
-          </p>
-          <div className="flex flex-wrap gap-x-3 gap-y-1">
-            {secondary.map((item) => (
-              <MetaChip key={item}>{item}</MetaChip>
-            ))}
-          </div>
-        </div>
-        <div className="shrink-0 self-start">
-          <DocumentRowActions
-            doc={doc}
-            canEdit={canEdit}
-            canArchive={canArchive}
-            restorePending={restorePending}
-            onDetails={onDetails}
-            onEdit={onEdit}
-            onArchive={onArchive}
-            onRestore={onRestore}
-          />
-        </div>
-      </div>
-
-      {/* Desktop ≥1280 */}
-      <div className="hidden xl:grid xl:grid-cols-[9.5rem_minmax(0,1.6fr)_7.5rem_7rem_minmax(12rem,auto)] xl:items-center xl:gap-4 xl:px-4 xl:py-3">
-        <p
-          className="min-w-0 truncate font-mono text-xs font-semibold"
-          title={doc.documentNumber}
-        >
-          {doc.documentNumber}
-        </p>
-        <div className="min-w-0 space-y-1">
-          <p className="truncate text-sm font-medium" title={doc.title}>
-            {doc.title}
-          </p>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="truncate text-xs text-muted-foreground">{doc.departmentName}</span>
-            <span className="text-border" aria-hidden>
-              ·
-            </span>
-            {secondary.map((item, index) => (
-              <span key={item} className="contents">
-                {index > 0 ? (
-                  <span className="text-border" aria-hidden>
-                    ·
-                  </span>
-                ) : null}
-                <MetaChip>{item}</MetaChip>
-              </span>
-            ))}
-            {doc.status !== "active" ? (
-              <StatusBadge tone={statusTone(doc.status)}>{doc.statusLabel}</StatusBadge>
-            ) : null}
-            {doc.metadataVerificationStatus === "needs_verification" ? (
-              <StatusBadge tone="warning">{doc.metadataVerificationStatusLabel}</StatusBadge>
-            ) : null}
-          </div>
-          {doc.documentOwner ? (
-            <p className="truncate text-xs text-muted-foreground" title={doc.documentOwner}>
-              Owner {doc.documentOwner}
-            </p>
-          ) : null}
-        </div>
-        <div>
-          <StatusBadge tone={complianceTone(doc.reviewCompliance)}>
-            {doc.reviewComplianceLabel}
-          </StatusBadge>
-        </div>
-        <p className="text-sm tabular-nums text-foreground">{doc.dueNext ?? "—"}</p>
-        <DocumentRowActions
-          doc={doc}
-          canEdit={canEdit}
-          canArchive={canArchive}
-          restorePending={restorePending}
-          onDetails={onDetails}
-          onEdit={onEdit}
-          onArchive={onArchive}
-          onRestore={onRestore}
-        />
-      </div>
-    </li>
-  );
-}
-
-function DocumentListSkeleton() {
-  return (
-    <ul className={cn(panelClassName, "overflow-hidden")} aria-busy="true" aria-label="Loading">
-      {Array.from({ length: 6 }).map((_, index) => (
-        <li key={index} className="border-b border-border px-4 py-4 last:border-b-0">
-          <div className="animate-pulse space-y-2">
-            <div className="h-3 w-28 rounded bg-muted" />
-            <div className="h-4 w-3/4 max-w-md rounded bg-muted" />
-            <div className="h-3 w-48 rounded bg-muted" />
-          </div>
-        </li>
-      ))}
-    </ul>
+      }
+    />
   );
 }
 
@@ -513,7 +250,7 @@ export function DocumentsRegisterPage({
   const [departmentId, setDepartmentId] = useState("");
   const [documentType, setDocumentType] = useState(defaultDocumentType);
   const [classificationId, setClassificationId] = useState("");
-  const [reviewStatus, setReviewStatus] = useState<ReviewCompliance | "all">("all");
+  const [multiReviewStatuses, setMultiReviewStatuses] = useState<string[]>([]);
   const [status, setStatus] = useState<DocumentStatus | "all">("active");
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState<ControlledDocument | null>(null);
@@ -542,6 +279,9 @@ export function DocumentsRegisterPage({
     return true;
   });
 
+  const reviewStatusParam: ReviewCompliance | "all" =
+    multiReviewStatuses.length === 1 ? (multiReviewStatuses[0] as ReviewCompliance) : "all";
+
   const documents = useQuery({
     queryKey: [
       "documents",
@@ -552,7 +292,8 @@ export function DocumentsRegisterPage({
         departmentScope,
         documentType,
         classificationId,
-        reviewStatus,
+        reviewStatus: reviewStatusParam,
+        multiReviewStatuses,
         status,
         workspace,
       },
@@ -564,7 +305,7 @@ export function DocumentsRegisterPage({
         departmentScope,
         documentType: documentType || undefined,
         classificationId: classificationId ? Number(classificationId) : undefined,
-        reviewStatus,
+        reviewStatus: reviewStatusParam,
         status,
       }),
   });
@@ -635,7 +376,7 @@ export function DocumentsRegisterPage({
     setDepartmentId("");
     setDocumentType(defaultDocumentType);
     setClassificationId("");
-    setReviewStatus("all");
+    setMultiReviewStatuses([]);
     setStatus("active");
   };
 
@@ -647,7 +388,7 @@ export function DocumentsRegisterPage({
     Boolean(departmentId) ||
     Boolean(documentType) ||
     Boolean(classificationId) ||
-    reviewStatus !== "all" ||
+    multiReviewStatuses.length > 0 ||
     status !== "active";
 
   const departmentOptions = [
@@ -677,7 +418,10 @@ export function DocumentsRegisterPage({
     })) ?? []),
   ];
 
-  const rows = documents.data?.documents ?? [];
+  const rows = (documents.data?.documents ?? []).filter((doc) => {
+    if (multiReviewStatuses.length <= 1) return true;
+    return multiReviewStatuses.includes(String(doc.reviewCompliance));
+  });
 
   const headerActions = canCreate ? (
     <Button
@@ -757,18 +501,17 @@ export function DocumentsRegisterPage({
               onChange={(e) => setDepartmentId(e.target.value)}
             />
           ) : null}
-          <FilterSelect
+          <FilterMultiSelect
             label="Review status"
-            value={reviewStatus}
+            values={multiReviewStatuses}
+            emptyLabel="All statuses"
             options={[
-              { value: "all", label: "All" },
               { value: "overdue", label: "Overdue" },
               { value: "due_soon", label: "Due Soon" },
               { value: "current", label: "Current" },
               { value: "unscheduled", label: "Unscheduled" },
             ]}
-            placeholder={false}
-            onChange={(e) => setReviewStatus(e.target.value as ReviewCompliance | "all")}
+            onChange={setMultiReviewStatuses}
           />
         </FilterBar>
 
@@ -846,40 +589,30 @@ export function DocumentsRegisterPage({
           />
         </div>
       ) : (
-        <div className="min-w-0">
-          <div className="mb-2 hidden items-center gap-4 px-4 text-xs font-medium text-muted-foreground xl:grid xl:grid-cols-[9.5rem_minmax(0,1.6fr)_7.5rem_7rem_minmax(12rem,auto)]">
-            <span>Document number</span>
-            <span>Title</span>
-            <span>Review status</span>
-            <span>Next review</span>
-            <span className="text-right">Actions</span>
-          </div>
-          <ul className={cn(panelClassName, "min-w-0 overflow-hidden")}>
-            {rows.map((doc) => (
-              <DocumentListItem
-                key={doc.id}
-                doc={doc}
-                canEdit={canEdit}
-                canArchive={canArchive}
-                restorePending={restore.isPending}
-                onDetails={() => setViewing(doc)}
-                onEdit={() => {
-                  setEditing(doc);
-                  setForm(toDraft(doc));
-                  setFormError(null);
-                }}
-                onArchive={() => {
-                  setArchiving(doc);
-                  setArchiveReason("");
-                }}
-                onRestore={() => restore.mutate(doc)}
-              />
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-muted-foreground tabular-nums">
-            {rows.length} document{rows.length === 1 ? "" : "s"}
-          </p>
-        </div>
+        <DocumentListShell
+          countLabel={`${rows.length} document${rows.length === 1 ? "" : "s"}`}
+        >
+          {rows.map((doc) => (
+            <RegisterDocumentRow
+              key={doc.id}
+              doc={doc}
+              canEdit={canEdit}
+              canArchive={canArchive}
+              restorePending={restore.isPending}
+              onDetails={() => setViewing(doc)}
+              onEdit={() => {
+                setEditing(doc);
+                setForm(toDraft(doc));
+                setFormError(null);
+              }}
+              onArchive={() => {
+                setArchiving(doc);
+                setArchiveReason("");
+              }}
+              onRestore={() => restore.mutate(doc)}
+            />
+          ))}
+        </DocumentListShell>
       )}
 
       <Dialog
