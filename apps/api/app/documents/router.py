@@ -284,13 +284,26 @@ def get_compliance_dashboard(
     document_type: Annotated[str | None, Query(alias="documentType")] = None,
     review_status: Annotated[ReviewComplianceFilter, Query(alias="reviewStatus")] = "all",
     awaiting_approval: Annotated[bool, Query(alias="awaitingApproval")] = False,
+    awaiting_assignment: Annotated[bool, Query(alias="awaitingAssignment")] = False,
     assigned_reviewer_user_id: Annotated[
         str | None, Query(alias="assignedReviewerUserId", max_length=64)
     ] = None,
     due_month: Annotated[str | None, Query(alias="dueMonth", max_length=7)] = None,
     completed_month: Annotated[str | None, Query(alias="completedMonth", max_length=7)] = None,
+    department_scope: Annotated[str | None, Query(alias="departmentScope")] = None,
 ) -> ComplianceDashboardOut:
     """Active-document compliance KPIs, charts, and actionable review list."""
+    from app.documents.department_scope import parse_department_scope
+
+    try:
+        scope = parse_department_scope(department_scope)
+    except ValueError:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "department_scope_invalid",
+            "departmentScope must be all, production, or departments.",
+            field="departmentScope",
+        ) from None
     return dashboard_service.build_compliance_dashboard(
         db,
         q=q,
@@ -299,9 +312,11 @@ def get_compliance_dashboard(
         document_type=document_type,
         review_compliance_filter=review_status,  # type: ignore[arg-type]
         awaiting_approval=awaiting_approval,
+        awaiting_assignment=awaiting_assignment,
         assigned_reviewer_user_id=assigned_reviewer_user_id,
         due_month=due_month,
         completed_month=completed_month,
+        department_scope=scope,
     )
 
 

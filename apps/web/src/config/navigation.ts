@@ -352,12 +352,23 @@ export const navigation: NavSection[] = [
             status: "in-development",
             requires: { all: ["documentControl.view"] },
             description:
-              "Plant-wide compliance dashboard for all departments: KPIs, charts, and actionable reviews. Opens Production SOP and Department Document workspaces.",
+              "Plant-wide compliance dashboard for all departments: KPIs, charts, and actionable reviews. Opens Production SOP Management and Quality Management System workspaces.",
           },
           {
             id: "document-control-production",
             label: "Production SOPs",
             children: [
+              {
+                id: "document-control-production-overview",
+                label: "Overview",
+                href: "/documents/production/overview",
+                exact: true,
+                icon: LayoutDashboard,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description:
+                  "Production SOP Management dashboard: compliance KPIs, assignment progress, and Monday planning.",
+              },
               {
                 id: "document-control-production-register",
                 label: "SOP Register",
@@ -402,8 +413,19 @@ export const navigation: NavSection[] = [
           },
           {
             id: "document-control-department-docs",
-            label: "Department Documents",
+            label: "Quality Management System",
             children: [
+              {
+                id: "document-control-dept-overview",
+                label: "Overview",
+                href: "/documents/departments/overview",
+                exact: true,
+                icon: LayoutDashboard,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description:
+                  "Quality Management System dashboard for non-Production controlled documents: KPIs, charts, and actionable reviews.",
+              },
               {
                 id: "document-control-dept-register",
                 label: "Document Register",
@@ -416,7 +438,7 @@ export const navigation: NavSection[] = [
               },
               {
                 id: "document-control-dept-reviews",
-                label: "Reviews",
+                label: "Document Reviews",
                 href: "/documents/departments/reviews",
                 icon: ClipboardCheck,
                 status: "in-development",

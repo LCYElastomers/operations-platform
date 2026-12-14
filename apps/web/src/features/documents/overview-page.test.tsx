@@ -16,6 +16,7 @@ const dashboard = {
     overdue: 1,
     unscheduled: 1,
     awaitingApproval: 1,
+    awaitingAssignment: 2,
   },
   compliance: [
     { code: "current", label: "Current", count: 1, percent: 25 },
@@ -227,8 +228,9 @@ describe("DocumentsOverviewPage", () => {
     expect(container.textContent).not.toContain("SOP-2");
     expect(container.textContent).toContain("Manage Review");
     expect(container.querySelector('a[href="/documents/reviews/9"]')).toBeTruthy();
-    expect(container.querySelector('a[href="/documents/production"]')).toBeTruthy();
-    expect(container.querySelector('a[href="/documents/departments/register"]')).toBeTruthy();
+    expect(container.querySelector('a[href="/documents/production/overview"]')).toBeTruthy();
+    expect(container.querySelector('a[href="/documents/departments/overview"]')).toBeTruthy();
+    expect(container.textContent).toContain("Quality Management System");
     expect(container.textContent).toContain("View All");
     expect(container.textContent).toContain("Classification");
     expect(container.textContent).toContain("Assigned reviewer");

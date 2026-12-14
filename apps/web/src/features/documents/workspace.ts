@@ -11,9 +11,16 @@ export function workspaceToDepartmentScope(workspace: DocumentsWorkspace): Depar
   return "all";
 }
 
+/** User-facing workspace title (full name for QMS). */
+export function workspaceTitle(workspace: Exclude<DocumentsWorkspace, "all">): string {
+  if (workspace === "production") return "Production SOP Management";
+  return "Quality Management System";
+}
+
 export function workspacePaths(workspace: DocumentsWorkspace) {
   if (workspace === "production") {
     return {
+      overview: "/documents/production/overview",
       register: "/documents/production",
       planning: "/documents/production/planning",
       assignments: "/documents/production/reviews",
@@ -22,6 +29,7 @@ export function workspacePaths(workspace: DocumentsWorkspace) {
   }
   if (workspace === "departments") {
     return {
+      overview: "/documents/departments/overview",
       register: "/documents/departments/register",
       planning: "/documents/departments/reviews",
       assignments: "/documents/departments/reviews",
@@ -29,6 +37,7 @@ export function workspacePaths(workspace: DocumentsWorkspace) {
     };
   }
   return {
+    overview: "/documents",
     register: "/documents/register",
     planning: "/documents/reviews",
     assignments: "/documents/reviews",

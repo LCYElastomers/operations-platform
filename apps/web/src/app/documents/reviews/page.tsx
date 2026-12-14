@@ -13,7 +13,7 @@ export default function DocumentsReviewsRoute() {
     <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading reviews…</div>}>
       <DocumentsReviewsPage
         title={TITLE}
-        description="Plant-wide review tracker. Prefer Production SOPs or Department Documents workspaces for scoped work. Review detail links remain /documents/reviews/[id]."
+        description="Plant-wide review tracker. Prefer Production SOP Management or Quality Management System workspaces for scoped work. Review detail links remain /documents/reviews/[id]."
         workspace="all"
         mode="tracker"
         enableGroupAssignment

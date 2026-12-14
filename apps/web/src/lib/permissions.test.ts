@@ -66,7 +66,9 @@ describe("navigation by permission", () => {
       filterNavigation(navigation, granted("app.view", "documentControl.view")),
     );
     expect(withView).toContain("/documents");
+    expect(withView).toContain("/documents/production/overview");
     expect(withView).toContain("/documents/production");
+    expect(withView).toContain("/documents/departments/overview");
     expect(withView).toContain("/documents/departments/register");
     expect(withView).toContain("/documents/departments/reviews");
     expect(withView).not.toContain("/documents/reports");

@@ -147,6 +147,7 @@ export type DashboardKpis = {
   overdue: number;
   unscheduled: number;
   awaitingApproval: number;
+  awaitingAssignment?: number;
 };
 
 export type ComplianceSlice = {
@@ -212,13 +213,20 @@ export type ComplianceDashboard = {
 export type ComplianceDashboardQuery = {
   q?: string;
   departmentId?: string;
+  /** Comma-separated department ids for QMS multiselect (client + optional server). */
+  departmentIds?: string[];
   classificationId?: string;
+  classificationIds?: string[];
   documentType?: string;
+  documentTypes?: string[];
   reviewStatus?: ReviewCompliance | "all";
+  reviewStatuses?: ReviewCompliance[];
   awaitingApproval?: boolean;
+  awaitingAssignment?: boolean;
   assignedReviewerUserId?: string;
   dueMonth?: string;
   completedMonth?: string;
+  departmentScope?: DepartmentScope;
 };
 
 export function fetchComplianceDashboard(
@@ -234,11 +242,15 @@ export function fetchComplianceDashboard(
     params.set("reviewStatus", query.reviewStatus);
   }
   if (query.awaitingApproval) params.set("awaitingApproval", "true");
+  if (query.awaitingAssignment) params.set("awaitingAssignment", "true");
   if (query.assignedReviewerUserId) {
     params.set("assignedReviewerUserId", query.assignedReviewerUserId);
   }
   if (query.dueMonth) params.set("dueMonth", query.dueMonth);
   if (query.completedMonth) params.set("completedMonth", query.completedMonth);
+  if (query.departmentScope && query.departmentScope !== "all") {
+    params.set("departmentScope", query.departmentScope);
+  }
   const qs = params.toString();
   return apiGet<ComplianceDashboard>(
     `/api/v1/documents/dashboard${qs ? `?${qs}` : ""}`,

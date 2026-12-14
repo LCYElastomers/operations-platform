@@ -10,6 +10,7 @@ import { DataTable, type DataTableColumn } from "@/components/common/data-table"
 import { EmptyState } from "@/components/common/empty-state";
 import { FilterBar, FilterInput, FilterSelect } from "@/components/common/filter-bar";
 import { PageHeader } from "@/components/common/page-header";
+import { DocumentsWorkspaceHeader } from "@/features/documents/workspace-header";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -384,21 +385,30 @@ export function DocumentsReviewsPage({
     (item) => String(item.documentId) === createForm.documentId,
   );
 
+  const headerActions = canManageReviews ? (
+    <Button className="pointer-coarse:h-11" onClick={() => openCreate()}>
+      <Plus />
+      Start New Review
+    </Button>
+  ) : undefined;
+
   return (
     <div className="space-y-5">
-      <PageHeader
-        eyebrow="Document Control"
-        title={title}
-        description={description}
-        actions={
-          canManageReviews ? (
-            <Button className="pointer-coarse:h-11" onClick={() => openCreate()}>
-              <Plus />
-              Start New Review
-            </Button>
-          ) : undefined
-        }
-      />
+      {workspace === "all" ? (
+        <PageHeader
+          eyebrow="Document Control"
+          title={title}
+          description={description}
+          actions={headerActions}
+        />
+      ) : (
+        <DocumentsWorkspaceHeader
+          workspace={workspace}
+          page={title}
+          description={description}
+          actions={headerActions}
+        />
+      )}
 
       <FilterBar
         actions={

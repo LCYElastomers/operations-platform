@@ -11,7 +11,7 @@ export default function DocumentsRegisterRoute() {
   return (
     <DocumentsRegisterPage
       title={TITLE}
-      description="Plant-wide controlled-document register. Prefer Production SOPs or Department Documents workspaces for scoped work."
+      description="Plant-wide controlled-document register. Prefer Production SOP Management or Quality Management System workspaces for scoped work."
       workspace="all"
     />
   );

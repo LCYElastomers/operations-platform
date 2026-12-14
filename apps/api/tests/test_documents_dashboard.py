@@ -240,7 +240,9 @@ def test_dashboard_kpis_percentages_filters_and_trends(app: FastAPI, db_session:
     assert sum(slice.count for slice in dashboard.compliance) == dashboard.kpis.total_active
     assert abs(sum(slice.percent for slice in dashboard.compliance) - 100.0) < 0.2
     assert sum(row.total for row in dashboard.by_department) == dashboard.kpis.total_active
-    assert len(dashboard.by_department) == 8
+    dept_count = len(list(db_session.scalars(select(Department))))
+    assert len(dashboard.by_department) == dept_count
+    assert dashboard.kpis.awaiting_assignment >= 0
     assert [item.document_number for item in dashboard.items if suffix in item.document_number] == [
         overdue.document_number,
         due_soon.document_number,
@@ -333,7 +335,8 @@ def test_dashboard_kpis_percentages_filters_and_trends(app: FastAPI, db_session:
         assert body["kpis"]["dueSoon"] == 1
         assert body["dueSoonDays"] == 30
         assert [item["documentNumber"] for item in body["items"]] == [due_soon.document_number]
-        assert len(body["byDepartment"]) == 8
+        assert len(body["byDepartment"]) == dept_count
+        assert "awaitingAssignment" in body["kpis"]
     app.dependency_overrides.clear()
 
 

@@ -2,6 +2,8 @@ import { cn } from "@/lib/utils";
 
 type PageHeaderProps = {
   title: string;
+  /** Secondary page name under the primary title (workspace pages). */
+  subtitle?: string;
   description?: string;
   /** Small label above the title, e.g. the parent module. */
   eyebrow?: string;
@@ -14,6 +16,7 @@ type PageHeaderProps = {
 
 export function PageHeader({
   title,
+  subtitle,
   description,
   eyebrow,
   status,
@@ -37,6 +40,9 @@ export function PageHeader({
           <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
           {status}
         </div>
+        {subtitle ? (
+          <p className="text-base font-medium tracking-tight text-foreground/90">{subtitle}</p>
+        ) : null}
         {description && (
           <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>
         )}

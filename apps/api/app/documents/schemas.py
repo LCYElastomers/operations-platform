@@ -502,6 +502,8 @@ class DashboardKpisOut(CamelModel):
     overdue: int
     unscheduled: int
     awaiting_approval: int
+    # Active documents with no open review cycle (Production assignment planning).
+    awaiting_assignment: int = 0
 
 
 class ComplianceSliceOut(CamelModel):

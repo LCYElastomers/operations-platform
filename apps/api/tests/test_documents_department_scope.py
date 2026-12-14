@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.documents.department_scope import parse_department_scope
 from app.documents.models import Department
 from app.documents.reference import PRODUCTION_DEPARTMENT_CODE
+from app.documents.dashboard_service import build_compliance_dashboard
 from app.documents.register_service import create_controlled_document, list_controlled_documents
 from app.documents.review_service import list_review_history, list_tracker
 from app.documents.schemas import ControlledDocumentCreate
@@ -117,3 +118,24 @@ def test_register_and_tracker_respect_department_scope(db_session: Session) -> N
     assert all(r.department_code == "PROD" for r in prod_history.reviews)
     dept_history = list_review_history(db_session, department_scope="departments", limit=50)
     assert all(r.department_code != "PROD" for r in dept_history.reviews)
+
+    plant = build_compliance_dashboard(db_session, department_scope="all")
+    production = build_compliance_dashboard(db_session, department_scope="production")
+    qms = build_compliance_dashboard(db_session, department_scope="departments")
+    assert all(i.department_code == "PROD" for i in production.items)
+    assert all(i.department_code != "PROD" for i in qms.items)
+    assert (
+        production.kpis.total_active + qms.kpis.total_active == plant.kpis.total_active
+    )
+    assert (
+        production.kpis.overdue + qms.kpis.overdue == plant.kpis.overdue
+    )
+    assert (
+        production.kpis.awaiting_approval + qms.kpis.awaiting_approval
+        == plant.kpis.awaiting_approval
+    )
+    assert production.kpis.awaiting_assignment >= 0
+    assert any(i.document_number.startswith("PROD-WS-") for i in production.items)
+    assert any(i.document_number.startswith("QUAL-WS-") for i in qms.items)
+    assert not any(i.document_number.startswith("QUAL-WS-") for i in production.items)
+    assert not any(i.document_number.startswith("PROD-WS-") for i in qms.items)

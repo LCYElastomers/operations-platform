@@ -14,6 +14,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/empty-state";
 import { FilterBar, FilterInput, FilterSelect } from "@/components/common/filter-bar";
 import { PageHeader } from "@/components/common/page-header";
+import { DocumentsWorkspaceHeader } from "@/features/documents/workspace-header";
 import { panelClassName } from "@/components/common/panel";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -678,42 +679,50 @@ export function DocumentsRegisterPage({
 
   const rows = documents.data?.documents ?? [];
 
+  const headerActions = canCreate ? (
+    <Button
+      className="pointer-coarse:h-11"
+      onClick={() => {
+        setCreating(true);
+        const preferredDept =
+          scopedDepartments.find((d) =>
+            workspace === "production" ? d.code === PRODUCTION_DEPARTMENT_CODE : true,
+          ) ?? scopedDepartments[0];
+        setForm({
+          ...EMPTY_DRAFT,
+          documentType: defaultDocumentType || types.data?.defaultCode || "sop",
+          departmentId: preferredDept ? String(preferredDept.id) : "",
+          classificationId: classifications.data?.classifications[0]
+            ? String(classifications.data.classifications[0].id)
+            : "",
+        });
+        setFormError(null);
+      }}
+    >
+      <Plus />
+      Add Document
+    </Button>
+  ) : undefined;
+
   return (
     <div className="min-w-0 space-y-5">
-      <PageHeader
-        eyebrow="Document Control"
-        title={title}
-        description={description}
-        status={<StatusBadge tone="info">In development</StatusBadge>}
-        actions={
-          canCreate ? (
-            <Button
-              className="pointer-coarse:h-11"
-              onClick={() => {
-                setCreating(true);
-                const preferredDept =
-                  scopedDepartments.find((d) =>
-                    workspace === "production"
-                      ? d.code === PRODUCTION_DEPARTMENT_CODE
-                      : true,
-                  ) ?? scopedDepartments[0];
-                setForm({
-                  ...EMPTY_DRAFT,
-                  documentType: defaultDocumentType || types.data?.defaultCode || "sop",
-                  departmentId: preferredDept ? String(preferredDept.id) : "",
-                  classificationId: classifications.data?.classifications[0]
-                    ? String(classifications.data.classifications[0].id)
-                    : "",
-                });
-                setFormError(null);
-              }}
-            >
-              <Plus />
-              Add Document
-            </Button>
-          ) : undefined
-        }
-      />
+      {workspace === "all" ? (
+        <PageHeader
+          eyebrow="Document Control"
+          title={title}
+          description={description}
+          status={<StatusBadge tone="info">In development</StatusBadge>}
+          actions={headerActions}
+        />
+      ) : (
+        <DocumentsWorkspaceHeader
+          workspace={workspace}
+          page={title}
+          description={description}
+          status={<StatusBadge tone="info">In development</StatusBadge>}
+          actions={headerActions}
+        />
+      )}
 
       <div className="min-w-0 space-y-3">
         <FilterBar

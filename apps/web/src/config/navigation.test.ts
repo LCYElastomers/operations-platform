@@ -24,10 +24,12 @@ const requiredRoutes = [
   "/safety/psm/reports",
   "/safety/psm/settings",
   "/documents",
+  "/documents/production/overview",
   "/documents/production",
   "/documents/production/planning",
   "/documents/production/reviews",
   "/documents/production/history",
+  "/documents/departments/overview",
   "/documents/departments/register",
   "/documents/departments/reviews",
   "/documents/departments/history",
@@ -199,6 +201,7 @@ describe("navigation config", () => {
       (child) => child.id === "document-control-production",
     );
     expect(production?.children?.map((child) => [child.label, child.href])).toEqual([
+      ["Overview", "/documents/production/overview"],
       ["SOP Register", "/documents/production"],
       ["Review Planning", "/documents/production/planning"],
       ["Review Assignments", "/documents/production/reviews"],
@@ -207,9 +210,11 @@ describe("navigation config", () => {
     const deptDocs = documents?.children?.find(
       (child) => child.id === "document-control-department-docs",
     );
+    expect(deptDocs?.label).toBe("Quality Management System");
     expect(deptDocs?.children?.map((child) => [child.label, child.href])).toEqual([
+      ["Overview", "/documents/departments/overview"],
       ["Document Register", "/documents/departments/register"],
-      ["Reviews", "/documents/departments/reviews"],
+      ["Document Reviews", "/documents/departments/reviews"],
       ["Review History", "/documents/departments/history"],
     ]);
     const admin = documents?.children?.find((child) => child.id === "document-control-administration");

@@ -15,6 +15,7 @@ import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 import { fetchReviewHistory, type DocumentReview } from "./api";
+import { DocumentsWorkspaceHeader } from "./workspace-header";
 import { workspaceToDepartmentScope } from "./workspace";
 
 function describeError(error: unknown): string {
@@ -109,7 +110,11 @@ export function DocumentsReviewHistoryPage({
 
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Document Control" title={title} description={description} />
+      {workspace === "all" ? (
+        <PageHeader eyebrow="Document Control" title={title} description={description} />
+      ) : (
+        <DocumentsWorkspaceHeader workspace={workspace} page={title} description={description} />
+      )}
 
       <FilterBar
         actions={

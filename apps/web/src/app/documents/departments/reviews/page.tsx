@@ -4,11 +4,11 @@ import { Suspense } from "react";
 import { getNavItem } from "@/config/navigation";
 import { DocumentsReviewsPage } from "@/features/documents/reviews-page";
 
-const TITLE = "Reviews";
+const TITLE = "Document Reviews";
 
 export const metadata: Metadata = { title: TITLE };
 
-export default function DepartmentDocumentsReviewsRoute() {
+export default function QmsDocumentReviewsRoute() {
   const item = getNavItem("/documents/departments/reviews");
   return (
     <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading…</div>}>

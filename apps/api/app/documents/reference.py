@@ -49,7 +49,7 @@ DOCUMENT_TYPES: dict[str, str] = {
 
 DEFAULT_DOCUMENT_TYPE: DocumentTypeCode = "sop"
 
-# Production SOP workspace uses this department code; Department Documents excludes it.
+# Production SOP workspace uses this department code; Quality Management System excludes it.
 PRODUCTION_DEPARTMENT_CODE = "PROD"
 DepartmentScope = Literal["all", "production", "departments"]
 

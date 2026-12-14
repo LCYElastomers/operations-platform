@@ -42,6 +42,13 @@ import {
   type DashboardDocumentItem,
   type ReviewCompliance,
 } from "./api";
+import { DocumentsWorkspaceHeader } from "./workspace-header";
+import {
+  PRODUCTION_DEPARTMENT_CODE,
+  workspacePaths,
+  workspaceToDepartmentScope,
+  type DocumentsWorkspace,
+} from "./workspace";
 
 const CHART_HEIGHT = 320;
 
@@ -113,6 +120,7 @@ function queryActive(query: ComplianceDashboardQuery): boolean {
     Boolean(query.documentType) ||
     (query.reviewStatus != null && query.reviewStatus !== "all") ||
     Boolean(query.awaitingApproval) ||
+    Boolean(query.awaitingAssignment) ||
     Boolean(query.assignedReviewerUserId) ||
     Boolean(query.dueMonth) ||
     Boolean(query.completedMonth)
@@ -131,6 +139,7 @@ function listAlreadyScoped(query: ComplianceDashboardQuery): boolean {
   return (
     (query.reviewStatus != null && query.reviewStatus !== "all") ||
     Boolean(query.awaitingApproval) ||
+    Boolean(query.awaitingAssignment) ||
     Boolean(query.assignedReviewerUserId) ||
     Boolean(query.dueMonth) ||
     Boolean(query.completedMonth)
@@ -140,19 +149,29 @@ function listAlreadyScoped(query: ComplianceDashboardQuery): boolean {
 export function DocumentsOverviewPage({
   title,
   description,
+  workspace = "all",
 }: {
   title: string;
   description?: string;
+  workspace?: DocumentsWorkspace;
 }) {
   const { has } = usePermissions();
   const canManageReviews = has("documentControl.manageReviews");
   const canReview = has("documentControl.review");
   const canApprove = has("documentControl.approve");
   const showManage = canManageReviews || canReview || canApprove;
+  const departmentScope = workspaceToDepartmentScope(workspace);
+  const paths = workspacePaths(workspace);
+  const isProduction = workspace === "production";
+  const isQms = workspace === "departments";
 
   const [draftQ, setDraftQ] = useState("");
   const [filters, setFilters] = useState<ComplianceDashboardQuery>(EMPTY_QUERY);
   const [viewAll, setViewAll] = useState(false);
+  const [multiDepartments, setMultiDepartments] = useState<string[]>([]);
+  const [multiClassifications, setMultiClassifications] = useState<string[]>([]);
+  const [multiTypes, setMultiTypes] = useState<string[]>([]);
+  const [multiStatuses, setMultiStatuses] = useState<ReviewCompliance[]>([]);
   const deferredQ = useDeferredValue(filters.q ?? "");
 
   const departments = useQuery({
@@ -173,13 +192,42 @@ export function DocumentsOverviewPage({
     staleTime: 60_000,
   });
 
+  const scopedDepartmentOptions = useMemo(() => {
+    const rows = departments.data?.departments ?? [];
+    if (isProduction) return rows.filter((d) => d.code === PRODUCTION_DEPARTMENT_CODE);
+    if (isQms) return rows.filter((d) => d.code !== PRODUCTION_DEPARTMENT_CODE);
+    return rows;
+  }, [departments.data?.departments, isProduction, isQms]);
+
   const dashboardQuery = useMemo(
-    () => ({ ...filters, q: deferredQ }),
-    [filters, deferredQ],
+    () => ({
+      ...filters,
+      q: deferredQ,
+      departmentScope,
+      // Prefer single departmentId for server; multi is applied client-side for QMS.
+      departmentId: isQms && multiDepartments.length === 1 ? multiDepartments[0] : filters.departmentId,
+      classificationId:
+        isQms && multiClassifications.length === 1
+          ? multiClassifications[0]
+          : filters.classificationId,
+      documentType: isQms && multiTypes.length === 1 ? multiTypes[0] : filters.documentType,
+      reviewStatus:
+        isQms && multiStatuses.length === 1 ? multiStatuses[0] : filters.reviewStatus,
+    }),
+    [
+      filters,
+      deferredQ,
+      departmentScope,
+      isQms,
+      multiDepartments,
+      multiClassifications,
+      multiTypes,
+      multiStatuses,
+    ],
   );
 
   const dashboard = useQuery({
-    queryKey: ["documents", "dashboard", dashboardQuery],
+    queryKey: ["documents", "dashboard", workspace, dashboardQuery],
     queryFn: ({ signal }) => fetchComplianceDashboard(dashboardQuery, signal),
   });
 
@@ -193,24 +241,79 @@ export function DocumentsOverviewPage({
   const clearFilters = () => {
     setDraftQ("");
     setFilters(EMPTY_QUERY);
+    setMultiDepartments([]);
+    setMultiClassifications([]);
+    setMultiTypes([]);
+    setMultiStatuses([]);
     setViewAll(false);
   };
 
   const toggleCompliance = (code: ReviewCompliance | "all") => {
     setViewAll(false);
+    if (isQms) {
+      setMultiStatuses((current) =>
+        code === "all" ? [] : current.includes(code) ? current.filter((c) => c !== code) : [code],
+      );
+    }
     setFilter({
       reviewStatus: filters.reviewStatus === code ? "all" : code,
       awaitingApproval: false,
+      awaitingAssignment: false,
       dueMonth: "",
       completedMonth: "",
     });
   };
 
+  const multiActive =
+    isQms &&
+    (multiDepartments.length > 1 ||
+      multiClassifications.length > 1 ||
+      multiTypes.length > 1 ||
+      multiStatuses.length > 1);
+
   const listItems = useMemo(() => {
-    const rows = data?.items ?? [];
+    let rows = data?.items ?? [];
+    if (isQms) {
+      if (multiDepartments.length > 1) {
+        const allowed = new Set(multiDepartments);
+        rows = rows.filter((row) => allowed.has(String(row.departmentId)));
+      }
+      if (multiClassifications.length > 1) {
+        // classification not on item — skip client filter when >1 without id on item
+      }
+      if (multiTypes.length > 0) {
+        const allowed = new Set(multiTypes);
+        rows = rows.filter((row) => allowed.has(row.documentType));
+      }
+      if (multiStatuses.length > 1) {
+        const allowed = new Set(multiStatuses);
+        rows = rows.filter((row) => allowed.has(row.reviewCompliance as ReviewCompliance));
+      }
+    }
     if (viewAll || listAlreadyScoped(filters)) return rows;
     return rows.filter(isActionableItem);
-  }, [data?.items, filters, viewAll]);
+  }, [
+    data?.items,
+    filters,
+    viewAll,
+    isQms,
+    multiDepartments,
+    multiClassifications,
+    multiTypes,
+    multiStatuses,
+  ]);
+
+  const mondayPlanning = useMemo(() => {
+    if (!isProduction || !data) return null;
+    const rows = data.items;
+    return {
+      overdue: rows.filter((row) => row.reviewCompliance === "overdue"),
+      upcoming: rows.filter(
+        (row) => row.reviewCompliance === "due_soon" || row.reviewCompliance === "current",
+      ),
+      unassigned: rows.filter((row) => !row.openReviewId),
+    };
+  }, [isProduction, data]);
 
   const columns = useMemo<DataTableColumn<DashboardDocumentItem>[]>(
     () => [
@@ -351,31 +454,63 @@ export function DocumentsOverviewPage({
 
   const showingActionableDefault = !viewAll && !listAlreadyScoped(filters);
 
+  const workspaceActions = (
+    <span className="flex flex-wrap gap-2">
+      {workspace === "all" ? (
+        <>
+          <Link
+            href={workspacePaths("production").overview}
+            className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
+          >
+            <ClipboardList />
+            Production SOP Management
+          </Link>
+          <Link
+            href={workspacePaths("departments").overview}
+            className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
+          >
+            <ClipboardCheck />
+            Quality Management System
+          </Link>
+        </>
+      ) : (
+        <>
+          <Link
+            href={paths.register}
+            className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
+          >
+            <ClipboardList />
+            {isProduction ? "SOP Register" : "Document Register"}
+          </Link>
+          <Link
+            href={paths.assignments}
+            className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
+          >
+            <ClipboardCheck />
+            {isProduction ? "Review Assignments" : "Document Reviews"}
+          </Link>
+        </>
+      )}
+    </span>
+  );
+
   return (
     <div className="space-y-5">
-      <PageHeader
-        eyebrow="Document Control"
-        title={title}
-        description={description}
-        actions={
-          <span className="flex flex-wrap gap-2">
-            <Link
-              href="/documents/production"
-              className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
-            >
-              <ClipboardList />
-              Production SOPs
-            </Link>
-            <Link
-              href="/documents/departments/register"
-              className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
-            >
-              <ClipboardCheck />
-              Department Documents
-            </Link>
-          </span>
-        }
-      />
+      {workspace === "all" ? (
+        <PageHeader
+          eyebrow="Document Control"
+          title={title}
+          description={description}
+          actions={workspaceActions}
+        />
+      ) : (
+        <DocumentsWorkspaceHeader
+          workspace={workspace}
+          page={title}
+          description={description}
+          actions={workspaceActions}
+        />
+      )}
 
       <FilterBar
         actions={
@@ -388,7 +523,7 @@ export function DocumentsOverviewPage({
             >
               Search
             </Button>
-            {filtered || viewAll ? (
+            {filtered || viewAll || multiActive ? (
               <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
                 Clear Filters
               </Button>
@@ -405,92 +540,172 @@ export function DocumentsOverviewPage({
             if (event.key === "Enter") setFilter({ q: draftQ.trim() });
           }}
         />
-        <FilterSelect
-          label="Department"
-          value={filters.departmentId ?? ""}
-          placeholder={false}
-          onChange={(event) =>
-            setFilter({
-              departmentId: event.target.value,
-              completedMonth: "",
-            })
-          }
-          options={[
-            { value: "", label: "All departments" },
-            ...(departments.data?.departments ?? []).map((department) => ({
-              value: String(department.id),
-              label: department.name,
-            })),
-          ]}
-        />
-        <FilterSelect
-          label="Classification"
-          value={filters.classificationId ?? ""}
-          placeholder={false}
-          onChange={(event) =>
-            setFilter({
-              classificationId: event.target.value,
-              completedMonth: "",
-            })
-          }
-          options={[
-            { value: "", label: "All classifications" },
-            ...(classifications.data?.classifications ?? [])
+        {!isProduction ? (
+          isQms ? (
+            <MultiFilterSelect
+              label="Department"
+              values={multiDepartments}
+              onChange={(values) => {
+                setMultiDepartments(values);
+                setFilter({
+                  departmentId: values.length === 1 ? values[0] : "",
+                  completedMonth: "",
+                });
+              }}
+              options={scopedDepartmentOptions.map((department) => ({
+                value: String(department.id),
+                label: department.name,
+              }))}
+            />
+          ) : (
+            <FilterSelect
+              label="Department"
+              value={filters.departmentId ?? ""}
+              placeholder={false}
+              onChange={(event) =>
+                setFilter({
+                  departmentId: event.target.value,
+                  completedMonth: "",
+                })
+              }
+              options={[
+                { value: "", label: "All departments" },
+                ...scopedDepartmentOptions.map((department) => ({
+                  value: String(department.id),
+                  label: department.name,
+                })),
+              ]}
+            />
+          )
+        ) : null}
+        {isQms ? (
+          <MultiFilterSelect
+            label="Classification"
+            values={multiClassifications}
+            onChange={(values) => {
+              setMultiClassifications(values);
+              setFilter({
+                classificationId: values.length === 1 ? values[0] : "",
+                completedMonth: "",
+              });
+            }}
+            options={(classifications.data?.classifications ?? [])
               .filter((row) => row.active)
               .map((row) => ({
                 value: String(row.id),
                 label: `${row.code} — ${row.name}`,
-              })),
-          ]}
-        />
-        <FilterSelect
-          label="Document type"
-          value={filters.documentType ?? ""}
-          placeholder={false}
-          onChange={(event) => setFilter({ documentType: event.target.value })}
-          options={[
-            { value: "", label: "All types" },
-            ...(documentTypes.data?.documentTypes ?? []).map((type) => ({
+              }))}
+          />
+        ) : (
+          <FilterSelect
+            label="Classification"
+            value={filters.classificationId ?? ""}
+            placeholder={false}
+            onChange={(event) =>
+              setFilter({
+                classificationId: event.target.value,
+                completedMonth: "",
+              })
+            }
+            options={[
+              { value: "", label: "All classifications" },
+              ...(classifications.data?.classifications ?? [])
+                .filter((row) => row.active)
+                .map((row) => ({
+                  value: String(row.id),
+                  label: `${row.code} — ${row.name}`,
+                })),
+            ]}
+          />
+        )}
+        {isQms ? (
+          <MultiFilterSelect
+            label="Document type"
+            values={multiTypes}
+            onChange={(values) => {
+              setMultiTypes(values);
+              setFilter({ documentType: values.length === 1 ? values[0] : "" });
+            }}
+            options={(documentTypes.data?.documentTypes ?? []).map((type) => ({
               value: type.code,
               label: type.name,
-            })),
-          ]}
-        />
-        <FilterSelect
-          label="Review status"
-          value={filters.reviewStatus ?? "all"}
-          placeholder={false}
-          onChange={(event) => {
-            setViewAll(false);
-            setFilter({
-              reviewStatus: event.target.value as ReviewCompliance | "all",
-              awaitingApproval: false,
-            });
-          }}
-          options={[
-            { value: "all", label: "All statuses" },
-            { value: "overdue", label: "Overdue" },
-            { value: "due_soon", label: "Due soon" },
-            { value: "current", label: "Current" },
-            { value: "unscheduled", label: "Unscheduled" },
-          ]}
-        />
-        <FilterSelect
-          label="Assigned reviewer"
-          value={filters.assignedReviewerUserId ?? ""}
-          placeholder={false}
-          onChange={(event) => {
-            setViewAll(false);
-            setFilter({ assignedReviewerUserId: event.target.value });
-          }}
-          options={[
-            { value: "", label: "All reviewers" },
-            ...(reviewers.data?.reviewers ?? []).map((reviewer) => ({
-              value: reviewer.id,
-              label: reviewer.name,
-            })),
-          ]}
-        />
+            }))}
+          />
+        ) : (
+          <FilterSelect
+            label="Document type"
+            value={filters.documentType ?? ""}
+            placeholder={false}
+            onChange={(event) => setFilter({ documentType: event.target.value })}
+            options={[
+              { value: "", label: "All types" },
+              ...(documentTypes.data?.documentTypes ?? []).map((type) => ({
+                value: type.code,
+                label: type.name,
+              })),
+            ]}
+          />
+        )}
+        {isQms ? (
+          <MultiFilterSelect
+            label="Review status"
+            values={multiStatuses}
+            onChange={(values) => {
+              setViewAll(false);
+              setMultiStatuses(values as ReviewCompliance[]);
+              setFilter({
+                reviewStatus: values.length === 1 ? (values[0] as ReviewCompliance) : "all",
+                awaitingApproval: false,
+                awaitingAssignment: false,
+              });
+            }}
+            options={[
+              { value: "overdue", label: "Overdue" },
+              { value: "due_soon", label: "Due soon" },
+              { value: "current", label: "Current" },
+              { value: "unscheduled", label: "Unscheduled" },
+            ]}
+          />
+        ) : (
+          <FilterSelect
+            label="Review status"
+            value={filters.reviewStatus ?? "all"}
+            placeholder={false}
+            onChange={(event) => {
+              setViewAll(false);
+              setFilter({
+                reviewStatus: event.target.value as ReviewCompliance | "all",
+                awaitingApproval: false,
+                awaitingAssignment: false,
+              });
+            }}
+            options={[
+              { value: "all", label: "All statuses" },
+              { value: "overdue", label: "Overdue" },
+              { value: "due_soon", label: "Due soon" },
+              { value: "current", label: "Current" },
+              { value: "unscheduled", label: "Unscheduled" },
+            ]}
+          />
+        )}
+        {!isProduction ? (
+          <FilterSelect
+            label="Assigned reviewer"
+            value={filters.assignedReviewerUserId ?? ""}
+            placeholder={false}
+            onChange={(event) => {
+              setViewAll(false);
+              setFilter({ assignedReviewerUserId: event.target.value });
+            }}
+            options={[
+              { value: "", label: "All reviewers" },
+              ...(reviewers.data?.reviewers ?? []).map((reviewer) => ({
+                value: reviewer.id,
+                label: reviewer.name,
+              })),
+            ]}
+          />
+        ) : null}
       </FilterBar>
 
       {dashboard.isError ? (
@@ -510,11 +725,14 @@ export function DocumentsOverviewPage({
             data={data}
             loading={loading}
             filters={filters}
+            workspace={workspace}
             onSelectTotal={() => {
               setViewAll(true);
+              setMultiStatuses([]);
               setFilter({
                 reviewStatus: "all",
                 awaitingApproval: false,
+                awaitingAssignment: false,
                 dueMonth: "",
                 completedMonth: "",
               });
@@ -522,14 +740,35 @@ export function DocumentsOverviewPage({
             onSelectCompliance={toggleCompliance}
             onSelectAwaiting={() => {
               setViewAll(false);
-              setFilter({
-                awaitingApproval: !filters.awaitingApproval,
-                reviewStatus: "all",
-                dueMonth: "",
-                completedMonth: "",
-              });
+              if (isProduction) {
+                setFilter({
+                  awaitingAssignment: !filters.awaitingAssignment,
+                  awaitingApproval: false,
+                  reviewStatus: "all",
+                  dueMonth: "",
+                  completedMonth: "",
+                });
+              } else {
+                setFilter({
+                  awaitingApproval: !filters.awaitingApproval,
+                  awaitingAssignment: false,
+                  reviewStatus: "all",
+                  dueMonth: "",
+                  completedMonth: "",
+                });
+              }
             }}
           />
+
+          {mondayPlanning ? (
+            <MondayPlanningSection
+              overdue={mondayPlanning.overdue}
+              upcoming={mondayPlanning.upcoming}
+              unassigned={mondayPlanning.unassigned}
+              planningHref={paths.planning}
+              assignmentsHref={paths.assignments}
+            />
+          ) : null}
 
           <Charts
             data={data}
@@ -537,18 +776,26 @@ export function DocumentsOverviewPage({
             filtered={filtered}
             onClearFilters={clearFilters}
             filters={filters}
+            workspace={workspace}
+            registerHref={paths.register}
             onCompliance={toggleCompliance}
-            onDepartment={(departmentId) =>
+            onDepartment={(departmentId) => {
+              const id = String(departmentId);
+              if (isQms) {
+                setMultiDepartments((current) =>
+                  current.length === 1 && current[0] === id ? [] : [id],
+                );
+              }
               setFilter({
-                departmentId:
-                  filters.departmentId === String(departmentId) ? "" : String(departmentId),
-              })
-            }
+                departmentId: filters.departmentId === id ? "" : id,
+              });
+            }}
             onDueMonth={(key) => {
               setViewAll(false);
               setFilter({
                 dueMonth: filters.dueMonth === key ? "" : key,
                 awaitingApproval: false,
+                awaitingAssignment: false,
                 completedMonth: "",
               });
             }}
@@ -557,6 +804,7 @@ export function DocumentsOverviewPage({
               setFilter({
                 completedMonth: filters.completedMonth === key ? "" : key,
                 awaitingApproval: false,
+                awaitingAssignment: false,
                 dueMonth: "",
               });
             }}
@@ -619,16 +867,16 @@ export function DocumentsOverviewPage({
                   </Button>
                 )}
                 <Link
-                  href="/documents/production"
+                  href={paths.register}
                   className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
                 >
-                  Production SOPs
+                  {isProduction ? "SOP Register" : isQms ? "Document Register" : "Registers"}
                 </Link>
                 <Link
-                  href="/documents/departments/register"
+                  href={paths.assignments}
                   className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
                 >
-                  Department Docs
+                  {isProduction ? "Assignments" : isQms ? "Reviews" : "Reviews"}
                 </Link>
               </div>
             </div>
@@ -679,6 +927,7 @@ function KpiRow({
   data,
   loading,
   filters,
+  workspace,
   onSelectTotal,
   onSelectCompliance,
   onSelectAwaiting,
@@ -686,11 +935,13 @@ function KpiRow({
   data: ComplianceDashboard | undefined;
   loading: boolean;
   filters: ComplianceDashboardQuery;
+  workspace: DocumentsWorkspace;
   onSelectTotal: () => void;
   onSelectCompliance: (code: ReviewCompliance | "all") => void;
   onSelectAwaiting: () => void;
 }) {
   const k = data?.kpis;
+  const isProduction = workspace === "production";
   const cards: {
     key: string;
     label: string;
@@ -702,12 +953,13 @@ function KpiRow({
   }[] = [
     {
       key: "total",
-      label: "Total Active Documents",
+      label: isProduction ? "Total Production SOPs" : "Total Active Documents",
       value: k?.totalActive ?? null,
       caption: data ? `As of ${data.asOf}` : "Active register rows",
       icon: ClipboardList,
       selected:
         !filters.awaitingApproval &&
+        !filters.awaitingAssignment &&
         (filters.reviewStatus === "all" || !filters.reviewStatus) &&
         !filters.dueMonth &&
         !filters.completedMonth,
@@ -749,15 +1001,25 @@ function KpiRow({
       selected: filters.reviewStatus === "unscheduled",
       onClick: () => onSelectCompliance("unscheduled"),
     },
-    {
-      key: "awaiting",
-      label: "Awaiting Approval",
-      value: k?.awaitingApproval ?? null,
-      caption: "Open reviews pending secondary approval",
-      icon: CalendarClock,
-      selected: Boolean(filters.awaitingApproval),
-      onClick: onSelectAwaiting,
-    },
+    isProduction
+      ? {
+          key: "awaiting",
+          label: "Awaiting Assignment",
+          value: k?.awaitingAssignment ?? null,
+          caption: "Active SOPs with no open review cycle",
+          icon: CalendarClock,
+          selected: Boolean(filters.awaitingAssignment),
+          onClick: onSelectAwaiting,
+        }
+      : {
+          key: "awaiting",
+          label: "Awaiting Approval",
+          value: k?.awaitingApproval ?? null,
+          caption: "Open reviews pending secondary approval",
+          icon: CalendarClock,
+          selected: Boolean(filters.awaitingApproval),
+          onClick: onSelectAwaiting,
+        },
   ];
 
   return (
@@ -799,6 +1061,8 @@ function Charts({
   filtered,
   onClearFilters,
   filters,
+  workspace,
+  registerHref,
   onCompliance,
   onDepartment,
   onDueMonth,
@@ -809,11 +1073,15 @@ function Charts({
   filtered: boolean;
   onClearFilters: () => void;
   filters: ComplianceDashboardQuery;
+  workspace: DocumentsWorkspace;
+  registerHref: string;
   onCompliance: (code: ReviewCompliance) => void;
   onDepartment: (departmentId: number) => void;
   onDueMonth: (key: string) => void;
   onCompletedMonth: (key: string) => void;
 }) {
+  const isProduction = workspace === "production";
+  const showByDepartment = !isProduction;
   const totalActive = data?.kpis.totalActive ?? 0;
   const emptyRegister = !loading && Boolean(data) && totalActive === 0;
 
@@ -869,13 +1137,39 @@ function Charts({
       Clear Filters
     </Button>
   ) : (
-    <Link
-      href="/documents/departments/register"
-      className={buttonVariants({ variant: "outline", size: "sm" })}
-    >
+    <Link href={registerHref} className={buttonVariants({ variant: "outline", size: "sm" })}>
       Open register
     </Link>
   );
+
+  const items = data?.items ?? [];
+  const assignmentProgress = [
+    {
+      name: "Unassigned",
+      count: items.filter((row) => !row.openReviewId).length,
+      color: COMPLIANCE_COLORS.unscheduled,
+    },
+    {
+      name: "In review",
+      count: items.filter(
+        (row) =>
+          Boolean(row.openReviewId) &&
+          row.openReviewStatus !== "pending_approval" &&
+          row.openReviewStatus !== "ready_for_signoff",
+      ).length,
+      color: COMPLIANCE_COLORS.due_soon,
+    },
+    {
+      name: "Ready / approval",
+      count: items.filter(
+        (row) =>
+          row.openReviewStatus === "pending_approval" ||
+          row.openReviewStatus === "ready_for_signoff",
+      ).length,
+      color: COMPLIANCE_COLORS.current,
+    },
+  ];
+  const hasAssignmentProgress = isProduction && assignmentProgress.some((row) => row.count > 0);
 
   const noDocumentsTitle = filtered
     ? "No documents match these filters"
@@ -945,32 +1239,67 @@ function Charts({
           if (row) onDueMonth(monthKey(row.year, row.month));
         }}
       />
-      <BarChart
-        title="Compliance by Department"
-        description="Stacked schedule status by department. Click a department to filter. Totals reconcile to active documents."
-        categories={deptCategories}
-        series={deptSeries}
-        height={CHART_HEIGHT}
-        loading={loading}
-        emptyState={
-          <EmptyState
-            variant="plain"
-            icon={ClipboardList}
-            title={noDocumentsTitle}
-            description={
-              filtered
-                ? "Clear filters to compare departments again."
-                : "Department compliance stacks appear once active documents are on the register."
-            }
-            action={emptyAction}
-            className="py-8"
-          />
-        }
-        onCategoryClick={(_label, index) => {
-          const row = departments[index];
-          if (row) onDepartment(row.departmentId);
-        }}
-      />
+      {showByDepartment ? (
+        <BarChart
+          title="Compliance by Department"
+          description="Stacked schedule status by department. Click a department to filter. Totals reconcile to active documents."
+          categories={deptCategories}
+          series={deptSeries}
+          height={CHART_HEIGHT}
+          loading={loading}
+          emptyState={
+            <EmptyState
+              variant="plain"
+              icon={ClipboardList}
+              title={noDocumentsTitle}
+              description={
+                filtered
+                  ? "Clear filters to compare departments again."
+                  : "Department compliance stacks appear once active documents are on the register."
+              }
+              action={emptyAction}
+              className="py-8"
+            />
+          }
+          onCategoryClick={(_label, index) => {
+            const row = departments[index];
+            if (row) onDepartment(row.departmentId);
+          }}
+        />
+      ) : (
+        <BarChart
+          title="Review Assignment Progress"
+          description="Production SOP review cycles: unassigned, in review, and ready for sign-off or approval."
+          categories={hasAssignmentProgress ? assignmentProgress.map((row) => row.name) : []}
+          series={
+            hasAssignmentProgress
+              ? [
+                  {
+                    name: "Documents",
+                    color: "#1d4ed8",
+                    values: assignmentProgress.map((row) => row.count),
+                  },
+                ]
+              : []
+          }
+          height={CHART_HEIGHT}
+          loading={loading}
+          emptyState={
+            <EmptyState
+              variant="plain"
+              icon={ClipboardCheck}
+              title={noDocumentsTitle}
+              description={
+                emptyRegister
+                  ? noDocumentsDescription
+                  : "Assignment progress appears once Production SOPs are on the register."
+              }
+              action={emptyAction}
+              className="py-8"
+            />
+          }
+        />
+      )}
       <BarChart
         title="Review Completion Trend"
         description="Completed review cycles by month from review records (not legacy completion dates)."
@@ -1025,6 +1354,131 @@ function Charts({
           . Click the same segment again to clear, or use Clear Filters.
         </p>
       )}
+    </section>
+  );
+}
+
+function MultiFilterSelect({
+  label,
+  values,
+  options,
+  onChange,
+}: {
+  label: string;
+  values: string[];
+  options: { value: string; label: string }[];
+  onChange: (values: string[]) => void;
+}) {
+  return (
+    <label className="flex min-w-[10rem] flex-col gap-1 text-xs font-medium text-muted-foreground">
+      <span>
+        {label}
+        <span className="ml-1 font-normal">(multi)</span>
+      </span>
+      <select
+        multiple
+        value={values}
+        aria-label={label}
+        className="min-h-20 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        onChange={(event) => {
+          const selected = Array.from(event.target.selectedOptions).map((option) => option.value);
+          onChange(selected);
+        }}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function MondayPlanningSection({
+  overdue,
+  upcoming,
+  unassigned,
+  planningHref,
+  assignmentsHref,
+}: {
+  overdue: DashboardDocumentItem[];
+  upcoming: DashboardDocumentItem[];
+  unassigned: DashboardDocumentItem[];
+  planningHref: string;
+  assignmentsHref: string;
+}) {
+  const groups: {
+    key: string;
+    title: string;
+    description: string;
+    items: DashboardDocumentItem[];
+    href: string;
+  }[] = [
+    {
+      key: "overdue",
+      title: "Overdue",
+      description: "Past due — prioritize this week.",
+      items: overdue.slice(0, 8),
+      href: planningHref,
+    },
+    {
+      key: "upcoming",
+      title: "Upcoming",
+      description: "Due soon or still current for planning.",
+      items: upcoming.slice(0, 8),
+      href: planningHref,
+    },
+    {
+      key: "unassigned",
+      title: "Unassigned",
+      description: "No open review cycle yet.",
+      items: unassigned.slice(0, 8),
+      href: assignmentsHref,
+    },
+  ];
+
+  return (
+    <section aria-label="Monday planning" className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold">Monday planning</h2>
+          <p className="text-xs text-muted-foreground">
+            Overdue, upcoming, and unassigned Production SOP reviews for the planning cadence.
+          </p>
+        </div>
+        <Link href={planningHref} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+          Open review planning
+        </Link>
+      </div>
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        {groups.map((group) => (
+          <div key={group.key} className={cn(panelClassName, "space-y-3 p-4")}>
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold">{group.title}</h3>
+              <span className="text-xs text-muted-foreground">{group.items.length}</span>
+            </div>
+            <p className="text-xs text-muted-foreground">{group.description}</p>
+            {group.items.length === 0 ? (
+              <p className="text-sm text-muted-foreground">None in this bucket.</p>
+            ) : (
+              <ul className="space-y-2">
+                {group.items.map((item) => (
+                  <li key={item.documentId} className="text-sm">
+                    <span className="font-mono text-xs font-medium">{item.documentNumber}</span>
+                    <span className="mt-0.5 block truncate text-muted-foreground" title={item.title}>
+                      {truncateText(item.title)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Link href={group.href} className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}>
+              View in workspace
+            </Link>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

@@ -20,8 +20,10 @@ from app.documents.models import ControlledDocument, Department, DocumentReview
 from app.documents.reference import (
     DUE_SOON_DAYS,
     OPEN_REVIEW_STATUSES,
+    PRODUCTION_DEPARTMENT_CODE,
     REVIEW_COMPLIANCE_LABELS,
     REVIEW_STATUSES,
+    DepartmentScope,
     ReviewComplianceCode,
 )
 from app.documents.register_service import review_compliance
@@ -98,11 +100,15 @@ def build_compliance_dashboard(
     document_type: str | None = None,
     review_compliance_filter: ComplianceFilter = "all",
     awaiting_approval: bool = False,
+    awaiting_assignment: bool = False,
     assigned_reviewer_user_id: str | None = None,
     due_month: str | None = None,
     completed_month: str | None = None,
+    department_scope: DepartmentScope = "all",
     today: dt.date | None = None,
 ) -> ComplianceDashboardOut:
+    from app.documents.department_scope import apply_department_scope
+
     as_of = today or site_today(dt.datetime.now(dt.UTC))
     due_month_key = _parse_year_month(due_month)
     completed_month_key = _parse_year_month(completed_month)
@@ -124,6 +130,9 @@ def build_compliance_dashboard(
         .options(joinedload(ControlledDocument.department))
         .join(ControlledDocument.department)
         .where(ControlledDocument.status == "active")
+    )
+    statement = apply_department_scope(
+        statement, department_scope=department_scope, department_code_column=Department.code
     )
     if department_id is not None:
         statement = statement.where(ControlledDocument.department_id == department_id)
@@ -156,6 +165,7 @@ def build_compliance_dashboard(
     items: list[DashboardDocumentItemOut] = []
     compliance_counts: dict[str, int] = {code: 0 for code in _COMPLIANCE_ORDER}
     awaiting_approval_count = 0
+    awaiting_assignment_count = 0
     dept_buckets: dict[int, dict[str, int]] = defaultdict(
         lambda: {code: 0 for code in _COMPLIANCE_ORDER}
     )
@@ -182,6 +192,7 @@ def build_compliance_dashboard(
         completed_statement = (
             select(DocumentReview.document_id)
             .join(ControlledDocument, ControlledDocument.id == DocumentReview.document_id)
+            .join(Department, Department.id == ControlledDocument.department_id)
             .where(
                 DocumentReview.status == "completed",
                 DocumentReview.completed_at.is_not(None),
@@ -189,6 +200,11 @@ def build_compliance_dashboard(
                 DocumentReview.completed_at < end_dt,
                 ControlledDocument.status == "active",
             )
+        )
+        completed_statement = apply_department_scope(
+            completed_statement,
+            department_scope=department_scope,
+            department_code_column=Department.code,
         )
         if department_id is not None:
             completed_statement = completed_statement.where(
@@ -213,6 +229,8 @@ def build_compliance_dashboard(
         open_review = reviews_by_id.get(open_review_id) if open_review_id is not None else None
         if open_review is not None and open_review.status == "pending_approval":
             awaiting_approval_count += 1
+        if open_review is None:
+            awaiting_assignment_count += 1
         if document.due_next is not None:
             key = (document.due_next.year, document.due_next.month)
             if as_of <= document.due_next <= horizon_end_date:
@@ -254,6 +272,8 @@ def build_compliance_dashboard(
             item.open_review_status is None or item.open_review_status != "pending_approval"
         ):
             continue
+        if awaiting_assignment and item.open_review_id is not None:
+            continue
         if reviewer_id is not None and item.assigned_reviewer_user_id != reviewer_id:
             continue
         if due_month_key is not None and (
@@ -281,6 +301,7 @@ def build_compliance_dashboard(
         overdue=compliance_counts["overdue"],
         unscheduled=compliance_counts["unscheduled"],
         awaiting_approval=awaiting_approval_count,
+        awaiting_assignment=awaiting_assignment_count,
     )
     compliance = [
         ComplianceSliceOut(
@@ -309,7 +330,14 @@ def build_compliance_dashboard(
     )
     by_department: list[DepartmentComplianceOut] = []
     for department in departments:
+        if department_scope == "production" and department.code != PRODUCTION_DEPARTMENT_CODE:
+            continue
+        if department_scope == "departments" and department.code == PRODUCTION_DEPARTMENT_CODE:
+            continue
         bucket = dept_buckets.get(department.id, {code: 0 for code in _COMPLIANCE_ORDER})
+        total = sum(bucket.values())
+        if total == 0 and department_scope != "all":
+            continue
         by_department.append(
             DepartmentComplianceOut(
                 department_id=department.id,
@@ -319,7 +347,7 @@ def build_compliance_dashboard(
                 due_soon=bucket["due_soon"],
                 overdue=bucket["overdue"],
                 unscheduled=bucket["unscheduled"],
-                total=sum(bucket.values()),
+                total=total,
             )
         )
 
@@ -330,6 +358,7 @@ def build_compliance_dashboard(
         classification_id=classification_id,
         document_type=document_type,
         q=needle or None,
+        department_scope=department_scope,
     )
 
     return ComplianceDashboardOut(
@@ -352,8 +381,11 @@ def _completion_trend(
     classification_id: int | None,
     document_type: str | None,
     q: str | None,
+    department_scope: DepartmentScope = "all",
 ) -> list[MonthCountOut]:
     """Completed review cycles by site month — from ``document_reviews.completed_at`` only."""
+    from app.documents.department_scope import apply_department_scope
+
     start_year, start_month = _add_months(as_of.year, as_of.month, -11)
     range_start = dt.datetime(start_year, start_month, 1, tzinfo=SITE_TIME_ZONE).astimezone(dt.UTC)
     next_year, next_month = _add_months(as_of.year, as_of.month, 1)
@@ -362,12 +394,16 @@ def _completion_trend(
     statement = (
         select(DocumentReview.completed_at)
         .join(ControlledDocument, ControlledDocument.id == DocumentReview.document_id)
+        .join(Department, Department.id == ControlledDocument.department_id)
         .where(
             DocumentReview.status == "completed",
             DocumentReview.completed_at.is_not(None),
             DocumentReview.completed_at >= range_start,
             DocumentReview.completed_at < range_end,
         )
+    )
+    statement = apply_department_scope(
+        statement, department_scope=department_scope, department_code_column=Department.code
     )
     if department_id is not None:
         statement = statement.where(ControlledDocument.department_id == department_id)
