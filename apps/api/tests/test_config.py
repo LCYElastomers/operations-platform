@@ -131,3 +131,29 @@ def test_operations_platform_remains_allowed_in_production(
 
     assert settings.database_url is not None
     assert settings.database_url.get_secret_value().endswith("/operations_platform")
+
+
+def test_operatorhub_url_requires_oh_readonly_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv(
+        "OPERATORHUB_DATABASE_URL",
+        "postgresql+psycopg://wrong_ro:x@192.168.50.12:5432/operator_exam",
+    )
+    with pytest.raises(ValueError, match="operations_platform_oh_readonly"):
+        Settings(_env_file=None)
+
+
+def test_operatorhub_url_accepts_oh_readonly_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv(
+        "OPERATORHUB_DATABASE_URL",
+        "postgresql+psycopg://operations_platform_oh_readonly:x@"
+        "192.168.50.12:5432/operator_exam",
+    )
+    settings = Settings(_env_file=None)
+    assert settings.operatorhub_database_url is not None
+    assert "operations_platform_oh_readonly" in settings.operatorhub_database_url.get_secret_value()

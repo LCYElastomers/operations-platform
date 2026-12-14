@@ -20,6 +20,8 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: ${DATABASE_URL:-}
+      # SELECT-only OperatorHub connector (operator_exam / operations_platform_oh_readonly).
+      OPERATORHUB_DATABASE_URL: ${OPERATORHUB_DATABASE_URL:-}
       MOISTURE_DATA_SOURCE: ${MOISTURE_DATA_SOURCE:-fixture}
       INGESTION_AUTH_MODE: ${INGESTION_AUTH_MODE:-disabled}
       INGESTION_CONNECTORS: ${INGESTION_CONNECTORS:-}

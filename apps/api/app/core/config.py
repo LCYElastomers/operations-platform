@@ -235,10 +235,16 @@ class Settings(BaseSettings):
             )
         if parsed.database in {PRODUCTION_SHAPED_DATABASE_NAME, "operations_platform_dev"}:
             raise ValueError("OPERATORHUB_DATABASE_URL must not target Operations Platform")
-        if (parsed.username or "").casefold() == "operator_exam_app":
+        username = (parsed.username or "").casefold()
+        if username == "operator_exam_app":
             raise ValueError(
                 "OPERATORHUB_DATABASE_URL must not use writable account operator_exam_app; "
-                "use a dedicated SELECT-only role"
+                "use operations_platform_oh_readonly"
+            )
+        if username != "operations_platform_oh_readonly":
+            raise ValueError(
+                "OPERATORHUB_DATABASE_URL must use role operations_platform_oh_readonly "
+                f"(got {parsed.username!r})"
             )
         return self
 

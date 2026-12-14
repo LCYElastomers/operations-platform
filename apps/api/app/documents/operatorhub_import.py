@@ -2,7 +2,11 @@
 
 Workflow: Extract → Preview → Resolve Exceptions → Approve → Import → Verify.
 Execute never runs automatically; callers must confirm.
-Destination must already be operations_platform_dev (enforced by app settings).
+
+Destination rules:
+- ENVIRONMENT != production: never write to ``operations_platform`` (DEV/test only).
+- ENVIRONMENT == production: destination must be ``operations_platform``.
+There is no global bypass flag. Preview always rolls back destination writes.
 """
 
 from __future__ import annotations
@@ -72,6 +76,7 @@ DOCUMENT_TYPE = "sop"
 DEFAULT_OWNER = "Production"
 SCHEDULE_CHANGE_REASON = "Document Control OperatorHub SOP import"
 NUMBER_ANOMALY_RE = re.compile(r"(https?://|\.aspx|\.xlsx|\.xls|\.pdf)", re.I)
+PRODUCTION_DESTINATION = "operations_platform"
 
 
 class OperatorHubImportError(ValueError):
@@ -220,6 +225,8 @@ def execute_import(
             "confirmation_required",
             "Confirm that approved OperatorHub SOPs should be created or updated.",
         )
+    # Destination/source identity before any write lock or mutation.
+    _destination_identity(db)
     _advisory_lock(db)
     approval = _locked_approval(db, approval_id)
     _assert_approval_usable(approval, actor.now)
@@ -473,41 +480,80 @@ def list_operatorhub_runs(db: Session, *, limit: int = 50) -> ImportRunListOut:
     )
 
 
+def assert_destination_allows_operatorhub_import(
+    *,
+    live_database: str,
+    configured_database: str | None,
+    environment: str,
+) -> None:
+    """Refuse mismatched destination / environment pairs with a clear error.
+
+    - Non-production processes may never target ``operations_platform``.
+    - Production may only target ``operations_platform``.
+    No ``ALLOW_PRODUCTION_IMPORT`` (or similar) bypass exists.
+    """
+    env = environment.strip().casefold()
+    live = live_database.strip()
+    configured = configured_database.strip() if configured_database else None
+
+    if env == "production":
+        if live != PRODUCTION_DESTINATION:
+            raise OperatorHubImportError(
+                "destination_refused",
+                "Production OperatorHub import requires destination database "
+                f"{PRODUCTION_DESTINATION!r} (live session is {live!r}).",
+                status_code=503,
+            )
+        if configured is not None and configured != PRODUCTION_DESTINATION:
+            raise OperatorHubImportError(
+                "destination_refused",
+                "Production OperatorHub import requires DATABASE_URL database "
+                f"{PRODUCTION_DESTINATION!r} (configured {configured!r}).",
+                status_code=503,
+            )
+        return
+
+    if live == PRODUCTION_DESTINATION or configured == PRODUCTION_DESTINATION:
+        raise OperatorHubImportError(
+            "destination_refused",
+            "OperatorHub import refuses live operations_platform when "
+            f"ENVIRONMENT={environment!r}. Use operations_platform_dev.",
+            status_code=503,
+        )
+
+
 def _destination_identity(db: Session) -> dict[str, str | None]:
-    """Expose verified destination identity from the live session. Refuse production."""
+    """Expose verified destination identity from the live session + settings."""
     who = db.execute(text("SELECT current_database(), current_user")).one()
     database_name = str(who[0])
     current_user = str(who[1])
-    if database_name == "operations_platform":
-        raise OperatorHubImportError(
-            "destination_refused",
-            "OperatorHub import refuses live operations_platform. Use operations_platform_dev.",
-            status_code=503,
-        )
 
     host: str | None = None
     user: str | None = current_user
     settings = get_settings()
+    configured_database: str | None = None
     if settings.database_url is not None:
         parsed = make_url(settings.database_url.get_secret_value())
         host = parsed.host
+        configured_database = parsed.database
         if parsed.username:
             user = parsed.username
-        if parsed.database == "operations_platform":
-            raise OperatorHubImportError(
-                "destination_refused",
-                "OperatorHub import refuses live operations_platform. Use operations_platform_dev.",
-                status_code=503,
-            )
     else:
         bind = db.get_bind()
         try:
             parsed = make_url(str(bind.url.render_as_string(hide_password=False)))  # type: ignore[attr-defined]
             host = parsed.host
+            configured_database = parsed.database
             if parsed.username:
                 user = parsed.username
         except Exception:  # noqa: BLE001 - host is optional display metadata
             host = None
+
+    assert_destination_allows_operatorhub_import(
+        live_database=database_name,
+        configured_database=configured_database,
+        environment=settings.environment,
+    )
 
     return {
         "database": database_name,

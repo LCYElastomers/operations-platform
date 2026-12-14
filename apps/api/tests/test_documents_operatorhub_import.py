@@ -74,10 +74,90 @@ def test_source_identity_refuses_writable_app_role() -> None:
 
 
 def test_source_identity_refuses_operations_platform_db() -> None:
-    with pytest.raises(OperatorHubSourceError):
+    with pytest.raises(OperatorHubSourceError) as err:
         assert_source_identity(
-            "postgresql+psycopg://ro:x@192.168.50.12:5432/operations_platform"
+            "postgresql+psycopg://operations_platform_oh_readonly:x@"
+            "192.168.50.12:5432/operations_platform"
         )
+    assert err.value.error == "operatorhub_source_refused"
+
+
+def test_source_identity_requires_oh_readonly_user() -> None:
+    with pytest.raises(OperatorHubSourceError) as err:
+        assert_source_identity(
+            "postgresql+psycopg://some_other_ro:x@192.168.50.12:5432/operator_exam"
+        )
+    assert err.value.error == "operatorhub_source_user_refused"
+
+
+def test_source_identity_accepts_oh_readonly_on_operator_exam() -> None:
+    parsed = assert_source_identity(
+        "postgresql+psycopg://operations_platform_oh_readonly:x@"
+        "192.168.50.12:5432/operator_exam"
+    )
+    assert parsed.database == "operator_exam"
+    assert parsed.username == "operations_platform_oh_readonly"
+
+
+def test_destination_dev_allows_dev_database() -> None:
+    operatorhub_import.assert_destination_allows_operatorhub_import(
+        live_database="operations_platform_dev",
+        configured_database="operations_platform_dev",
+        environment="development",
+    )
+
+
+def test_destination_dev_refuses_production_database() -> None:
+    with pytest.raises(operatorhub_import.OperatorHubImportError) as err:
+        operatorhub_import.assert_destination_allows_operatorhub_import(
+            live_database="operations_platform",
+            configured_database="operations_platform",
+            environment="development",
+        )
+    assert err.value.error == "destination_refused"
+    assert "operations_platform_dev" in err.value.message
+
+
+def test_destination_dev_refuses_configured_production_url() -> None:
+    with pytest.raises(operatorhub_import.OperatorHubImportError) as err:
+        operatorhub_import.assert_destination_allows_operatorhub_import(
+            live_database="operations_platform_dev",
+            configured_database="operations_platform",
+            environment="development",
+        )
+    assert err.value.error == "destination_refused"
+
+
+def test_destination_production_allows_operations_platform() -> None:
+    operatorhub_import.assert_destination_allows_operatorhub_import(
+        live_database="operations_platform",
+        configured_database="operations_platform",
+        environment="production",
+    )
+
+
+def test_destination_production_refuses_dev_database() -> None:
+    with pytest.raises(operatorhub_import.OperatorHubImportError) as err:
+        operatorhub_import.assert_destination_allows_operatorhub_import(
+            live_database="operations_platform_dev",
+            configured_database="operations_platform_dev",
+            environment="production",
+        )
+    assert err.value.error == "destination_refused"
+    assert "operations_platform" in err.value.message
+
+
+def test_production_execute_still_requires_confirm() -> None:
+    """Production destination allowance never bypasses explicit confirmation."""
+    with pytest.raises(operatorhub_import.OperatorHubImportError) as err:
+        operatorhub_import.execute_import(
+            MagicMock(),
+            uuid.uuid4(),
+            confirm=False,
+            approved_source_ids=["operatorhub:x"],
+            actor=Actor(ACTOR_ID, dt.datetime.now(dt.UTC)),
+        )
+    assert err.value.error == "confirmation_required"
 
 
 def test_assert_read_only_session_denies_write_privileges() -> None:
@@ -117,6 +197,36 @@ def test_execute_requires_confirm() -> None:
             actor=Actor(ACTOR_ID, dt.datetime.now(dt.UTC)),
         )
     assert err.value.error == "confirmation_required"
+
+
+def test_operatorhub_execute_requires_import_permission() -> None:
+    """Server-side authorization: viewers cannot execute OperatorHub imports."""
+    from fastapi.testclient import TestClient
+
+    from app.core.authorization import get_user_principal
+    from app.core.config import Settings, get_settings
+    from app.core.permissions import Permission
+    from app.main import create_app
+    from principals import as_user
+
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, environment="test", session_cookie_secure=False
+    )
+    app.dependency_overrides[get_user_principal] = lambda: as_user(
+        Permission.DOCUMENT_CONTROL_VIEW
+    )
+    client = TestClient(app)
+    response = client.post(
+        f"/api/v1/documents/imports/operatorhub/approvals/{uuid.uuid4()}/execute",
+        json={
+            "confirm": True,
+            "approvedSourceIds": ["operatorhub:x"],
+            "rowResolutions": {},
+        },
+        headers={"X-Requested-With": "operations-platform"},
+    )
+    assert response.status_code == 403
 
 
 def _sop(

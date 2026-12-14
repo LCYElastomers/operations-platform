@@ -19,6 +19,7 @@ from sqlalchemy.engine import URL, Connection, Engine, make_url
 from app.core.config import get_settings
 
 ALLOWED_DATABASE = "operator_exam"
+REQUIRED_SOURCE_USER = "operations_platform_oh_readonly"
 FORBIDDEN_USERS = frozenset({"operator_exam_app"})
 REQUIRED_TABLES = ("Sop", "SopPlantArea", "PlantArea")
 WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE")
@@ -109,7 +110,14 @@ def assert_source_identity(url: str) -> URL:
         raise OperatorHubSourceError(
             "operatorhub_writable_role_refused",
             "Refusing writable OperatorHub application account; "
-            "use operations_platform_oh_readonly (or equivalent SELECT-only role).",
+            f"use {REQUIRED_SOURCE_USER}.",
+            status_code=503,
+        )
+    if username != REQUIRED_SOURCE_USER.casefold():
+        raise OperatorHubSourceError(
+            "operatorhub_source_user_refused",
+            f"OperatorHub source must use role {REQUIRED_SOURCE_USER!r} "
+            f"(got {parsed.username!r}).",
             status_code=503,
         )
     return parsed
@@ -144,6 +152,13 @@ def assert_read_only_session(connection: Connection) -> None:
         raise OperatorHubSourceError(
             "operatorhub_writable_role_refused",
             "Connected role is a writable OperatorHub application account.",
+            status_code=503,
+        )
+    if current_user.casefold() != REQUIRED_SOURCE_USER.casefold():
+        raise OperatorHubSourceError(
+            "operatorhub_source_user_refused",
+            f"Connected role must be {REQUIRED_SOURCE_USER!r} "
+            f"(got {current_user!r}).",
             status_code=503,
         )
 
