@@ -17,7 +17,12 @@ import { BarChart } from "@/components/common/bar-chart";
 import { DataTable, type DataTableColumn } from "@/components/common/data-table";
 import { DonutChart } from "@/components/common/donut-chart";
 import { EmptyState } from "@/components/common/empty-state";
-import { FilterBar, FilterInput, FilterSelect } from "@/components/common/filter-bar";
+import {
+  FilterBar,
+  FilterInput,
+  FilterMultiSelect,
+  FilterSelect,
+} from "@/components/common/filter-bar";
 import { MetricCard } from "@/components/common/metric-card";
 import { PageHeader } from "@/components/common/page-header";
 import {
@@ -204,21 +209,17 @@ export function DocumentsOverviewPage({
       ...filters,
       q: deferredQ,
       departmentScope,
-      // Prefer single departmentId for server; multi is applied client-side for QMS.
-      departmentId: isQms && multiDepartments.length === 1 ? multiDepartments[0] : filters.departmentId,
+      // Single selection still hits the server params; multiple are applied client-side.
+      departmentId: multiDepartments.length === 1 ? multiDepartments[0] : filters.departmentId,
       classificationId:
-        isQms && multiClassifications.length === 1
-          ? multiClassifications[0]
-          : filters.classificationId,
-      documentType: isQms && multiTypes.length === 1 ? multiTypes[0] : filters.documentType,
-      reviewStatus:
-        isQms && multiStatuses.length === 1 ? multiStatuses[0] : filters.reviewStatus,
+        multiClassifications.length === 1 ? multiClassifications[0] : filters.classificationId,
+      documentType: multiTypes.length === 1 ? multiTypes[0] : filters.documentType,
+      reviewStatus: multiStatuses.length === 1 ? multiStatuses[0] : filters.reviewStatus,
     }),
     [
       filters,
       deferredQ,
       departmentScope,
-      isQms,
       multiDepartments,
       multiClassifications,
       multiTypes,
@@ -250,11 +251,9 @@ export function DocumentsOverviewPage({
 
   const toggleCompliance = (code: ReviewCompliance | "all") => {
     setViewAll(false);
-    if (isQms) {
-      setMultiStatuses((current) =>
-        code === "all" ? [] : current.includes(code) ? current.filter((c) => c !== code) : [code],
-      );
-    }
+    setMultiStatuses((current) =>
+      code === "all" ? [] : current.includes(code) ? current.filter((c) => c !== code) : [code],
+    );
     setFilter({
       reviewStatus: filters.reviewStatus === code ? "all" : code,
       awaitingApproval: false,
@@ -265,43 +264,28 @@ export function DocumentsOverviewPage({
   };
 
   const multiActive =
-    isQms &&
-    (multiDepartments.length > 1 ||
-      multiClassifications.length > 1 ||
-      multiTypes.length > 1 ||
-      multiStatuses.length > 1);
+    multiDepartments.length > 0 ||
+    multiClassifications.length > 0 ||
+    multiTypes.length > 0 ||
+    multiStatuses.length > 0;
 
   const listItems = useMemo(() => {
     let rows = data?.items ?? [];
-    if (isQms) {
-      if (multiDepartments.length > 1) {
-        const allowed = new Set(multiDepartments);
-        rows = rows.filter((row) => allowed.has(String(row.departmentId)));
-      }
-      if (multiClassifications.length > 1) {
-        // classification not on item — skip client filter when >1 without id on item
-      }
-      if (multiTypes.length > 0) {
-        const allowed = new Set(multiTypes);
-        rows = rows.filter((row) => allowed.has(row.documentType));
-      }
-      if (multiStatuses.length > 1) {
-        const allowed = new Set(multiStatuses);
-        rows = rows.filter((row) => allowed.has(row.reviewCompliance as ReviewCompliance));
-      }
+    if (multiDepartments.length > 1) {
+      const allowed = new Set(multiDepartments);
+      rows = rows.filter((row) => allowed.has(String(row.departmentId)));
+    }
+    if (multiTypes.length > 1) {
+      const allowed = new Set(multiTypes);
+      rows = rows.filter((row) => allowed.has(row.documentType));
+    }
+    if (multiStatuses.length > 1) {
+      const allowed = new Set(multiStatuses);
+      rows = rows.filter((row) => allowed.has(row.reviewCompliance as ReviewCompliance));
     }
     if (viewAll || listAlreadyScoped(filters)) return rows;
     return rows.filter(isActionableItem);
-  }, [
-    data?.items,
-    filters,
-    viewAll,
-    isQms,
-    multiDepartments,
-    multiClassifications,
-    multiTypes,
-    multiStatuses,
-  ]);
+  }, [data?.items, filters, viewAll, multiDepartments, multiTypes, multiStatuses]);
 
   const mondayPlanning = useMemo(() => {
     if (!isProduction || !data) return null;
@@ -541,153 +525,74 @@ export function DocumentsOverviewPage({
           }}
         />
         {!isProduction ? (
-          isQms ? (
-            <MultiFilterSelect
-              label="Department"
-              values={multiDepartments}
-              onChange={(values) => {
-                setMultiDepartments(values);
-                setFilter({
-                  departmentId: values.length === 1 ? values[0] : "",
-                  completedMonth: "",
-                });
-              }}
-              options={scopedDepartmentOptions.map((department) => ({
-                value: String(department.id),
-                label: department.name,
-              }))}
-            />
-          ) : (
-            <FilterSelect
-              label="Department"
-              value={filters.departmentId ?? ""}
-              placeholder={false}
-              onChange={(event) =>
-                setFilter({
-                  departmentId: event.target.value,
-                  completedMonth: "",
-                })
-              }
-              options={[
-                { value: "", label: "All departments" },
-                ...scopedDepartmentOptions.map((department) => ({
-                  value: String(department.id),
-                  label: department.name,
-                })),
-              ]}
-            />
-          )
-        ) : null}
-        {isQms ? (
-          <MultiFilterSelect
-            label="Classification"
-            values={multiClassifications}
+          <FilterMultiSelect
+            label="Department"
+            values={multiDepartments}
+            emptyLabel="All departments"
             onChange={(values) => {
-              setMultiClassifications(values);
+              setMultiDepartments(values);
               setFilter({
-                classificationId: values.length === 1 ? values[0] : "",
+                departmentId: values.length === 1 ? values[0] : "",
                 completedMonth: "",
               });
             }}
-            options={(classifications.data?.classifications ?? [])
-              .filter((row) => row.active)
-              .map((row) => ({
-                value: String(row.id),
-                label: `${row.code} — ${row.name}`,
-              }))}
-          />
-        ) : (
-          <FilterSelect
-            label="Classification"
-            value={filters.classificationId ?? ""}
-            placeholder={false}
-            onChange={(event) =>
-              setFilter({
-                classificationId: event.target.value,
-                completedMonth: "",
-              })
-            }
-            options={[
-              { value: "", label: "All classifications" },
-              ...(classifications.data?.classifications ?? [])
-                .filter((row) => row.active)
-                .map((row) => ({
-                  value: String(row.id),
-                  label: `${row.code} — ${row.name}`,
-                })),
-            ]}
-          />
-        )}
-        {isQms ? (
-          <MultiFilterSelect
-            label="Document type"
-            values={multiTypes}
-            onChange={(values) => {
-              setMultiTypes(values);
-              setFilter({ documentType: values.length === 1 ? values[0] : "" });
-            }}
-            options={(documentTypes.data?.documentTypes ?? []).map((type) => ({
-              value: type.code,
-              label: type.name,
+            options={scopedDepartmentOptions.map((department) => ({
+              value: String(department.id),
+              label: department.name,
             }))}
           />
-        ) : (
-          <FilterSelect
-            label="Document type"
-            value={filters.documentType ?? ""}
-            placeholder={false}
-            onChange={(event) => setFilter({ documentType: event.target.value })}
-            options={[
-              { value: "", label: "All types" },
-              ...(documentTypes.data?.documentTypes ?? []).map((type) => ({
-                value: type.code,
-                label: type.name,
-              })),
-            ]}
-          />
-        )}
-        {isQms ? (
-          <MultiFilterSelect
-            label="Review status"
-            values={multiStatuses}
-            onChange={(values) => {
-              setViewAll(false);
-              setMultiStatuses(values as ReviewCompliance[]);
-              setFilter({
-                reviewStatus: values.length === 1 ? (values[0] as ReviewCompliance) : "all",
-                awaitingApproval: false,
-                awaitingAssignment: false,
-              });
-            }}
-            options={[
-              { value: "overdue", label: "Overdue" },
-              { value: "due_soon", label: "Due soon" },
-              { value: "current", label: "Current" },
-              { value: "unscheduled", label: "Unscheduled" },
-            ]}
-          />
-        ) : (
-          <FilterSelect
-            label="Review status"
-            value={filters.reviewStatus ?? "all"}
-            placeholder={false}
-            onChange={(event) => {
-              setViewAll(false);
-              setFilter({
-                reviewStatus: event.target.value as ReviewCompliance | "all",
-                awaitingApproval: false,
-                awaitingAssignment: false,
-              });
-            }}
-            options={[
-              { value: "all", label: "All statuses" },
-              { value: "overdue", label: "Overdue" },
-              { value: "due_soon", label: "Due soon" },
-              { value: "current", label: "Current" },
-              { value: "unscheduled", label: "Unscheduled" },
-            ]}
-          />
-        )}
+        ) : null}
+        <FilterMultiSelect
+          label="Classification"
+          values={multiClassifications}
+          emptyLabel="All classifications"
+          onChange={(values) => {
+            setMultiClassifications(values);
+            setFilter({
+              classificationId: values.length === 1 ? values[0] : "",
+              completedMonth: "",
+            });
+          }}
+          options={(classifications.data?.classifications ?? [])
+            .filter((row) => row.active)
+            .map((row) => ({
+              value: String(row.id),
+              label: `${row.code} — ${row.name}`,
+            }))}
+        />
+        <FilterMultiSelect
+          label="Document type"
+          values={multiTypes}
+          emptyLabel="All types"
+          onChange={(values) => {
+            setMultiTypes(values);
+            setFilter({ documentType: values.length === 1 ? values[0] : "" });
+          }}
+          options={(documentTypes.data?.documentTypes ?? []).map((type) => ({
+            value: type.code,
+            label: type.name,
+          }))}
+        />
+        <FilterMultiSelect
+          label="Review status"
+          values={multiStatuses}
+          emptyLabel="All statuses"
+          onChange={(values) => {
+            setViewAll(false);
+            setMultiStatuses(values as ReviewCompliance[]);
+            setFilter({
+              reviewStatus: values.length === 1 ? (values[0] as ReviewCompliance) : "all",
+              awaitingApproval: false,
+              awaitingAssignment: false,
+            });
+          }}
+          options={[
+            { value: "overdue", label: "Overdue" },
+            { value: "due_soon", label: "Due soon" },
+            { value: "current", label: "Current" },
+            { value: "unscheduled", label: "Unscheduled" },
+          ]}
+        />
         {!isProduction ? (
           <FilterSelect
             label="Assigned reviewer"
@@ -781,11 +686,9 @@ export function DocumentsOverviewPage({
             onCompliance={toggleCompliance}
             onDepartment={(departmentId) => {
               const id = String(departmentId);
-              if (isQms) {
-                setMultiDepartments((current) =>
-                  current.length === 1 && current[0] === id ? [] : [id],
-                );
-              }
+              setMultiDepartments((current) =>
+                current.length === 1 && current[0] === id ? [] : [id],
+              );
               setFilter({
                 departmentId: filters.departmentId === id ? "" : id,
               });
@@ -1355,43 +1258,6 @@ function Charts({
         </p>
       )}
     </section>
-  );
-}
-
-function MultiFilterSelect({
-  label,
-  values,
-  options,
-  onChange,
-}: {
-  label: string;
-  values: string[];
-  options: { value: string; label: string }[];
-  onChange: (values: string[]) => void;
-}) {
-  return (
-    <label className="flex min-w-[10rem] flex-col gap-1 text-xs font-medium text-muted-foreground">
-      <span>
-        {label}
-        <span className="ml-1 font-normal">(multi)</span>
-      </span>
-      <select
-        multiple
-        value={values}
-        aria-label={label}
-        className="min-h-20 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        onChange={(event) => {
-          const selected = Array.from(event.target.selectedOptions).map((option) => option.value);
-          onChange(selected);
-        }}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 
