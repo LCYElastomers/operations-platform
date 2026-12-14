@@ -58,7 +58,7 @@ export function AppSidebar({ open, onClose }: AppSidebarProps) {
       id="app-sidebar"
       aria-label="Primary"
       className={cn(
-        "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
+        "fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
         "transition-transform duration-200 ease-out lg:translate-x-0",
         open ? "translate-x-0 shadow-2xl" : "-translate-x-full",
       )}
