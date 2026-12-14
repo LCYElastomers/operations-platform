@@ -77,10 +77,10 @@ function SignedInShell({ pathname, children }: { pathname: string; children: Rea
         />
       )}
 
-      <div className="flex min-h-screen flex-col lg:pl-72">
+      <div className="flex min-h-screen min-w-0 flex-col lg:pl-sidebar">
         <AppHeader sidebarOpen={sidebarOpen} onOpenSidebar={() => setSidebarOpen(true)} />
-        <main className="flex-1 px-4 py-5 sm:px-5 lg:px-7">
-          <div className="mx-auto w-full max-w-7xl">{content}</div>
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 lg:px-7">
+          <div className="mx-auto w-full min-w-0 max-w-7xl">{content}</div>
         </main>
       </div>
       <Toaster />
