@@ -1,13 +1,20 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, ExternalLink, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ClipboardList,
+  ExternalLink,
+  MoreHorizontal,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
-import { DataTable, type DataTableColumn } from "@/components/common/data-table";
 import { EmptyState } from "@/components/common/empty-state";
 import { FilterBar, FilterInput, FilterSelect } from "@/components/common/filter-bar";
 import { PageHeader } from "@/components/common/page-header";
+import { panelClassName } from "@/components/common/panel";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -146,6 +153,338 @@ function payloadFromDraft(form: Draft) {
   };
 }
 
+function MetaChip({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="inline-flex max-w-full truncate text-xs text-muted-foreground">
+      {children}
+    </span>
+  );
+}
+
+function DocumentRowActions({
+  doc,
+  canEdit,
+  canArchive,
+  restorePending,
+  onDetails,
+  onEdit,
+  onArchive,
+  onRestore,
+}: {
+  doc: ControlledDocument;
+  canEdit: boolean;
+  canArchive: boolean;
+  restorePending: boolean;
+  onDetails: () => void;
+  onEdit: () => void;
+  onArchive: () => void;
+  onRestore: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const showArchive = canArchive && doc.status !== "archived";
+  const showRestore = canArchive && doc.status === "archived";
+  const hasMore = showArchive || showRestore;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
+      <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={onDetails}>
+        Details
+      </Button>
+      {canEdit && doc.status !== "archived" ? (
+        <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={onEdit}>
+          Edit
+        </Button>
+      ) : null}
+      {doc.sharepointUrl ? (
+        <a
+          href={doc.sharepointUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn(
+            buttonVariants({ size: "sm", variant: "ghost" }),
+            "pointer-coarse:h-11",
+          )}
+        >
+          <ExternalLink className="size-3.5" />
+          <span className="hidden sm:inline">Open Document</span>
+          <span className="sm:hidden">Open</span>
+        </a>
+      ) : null}
+      {hasMore ? (
+        <div ref={root} className="relative">
+          <Button
+            ref={trigger}
+            size="sm"
+            variant="ghost"
+            className="pointer-coarse:h-11"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-controls={open ? `${id}-menu` : undefined}
+            aria-label="More actions"
+            onClick={() => setOpen((current) => !current)}
+          >
+            <MoreHorizontal className="size-4" />
+            <span className="hidden sm:inline">More</span>
+          </Button>
+          {open ? (
+            <div
+              id={`${id}-menu`}
+              role="menu"
+              aria-label="More document actions"
+              className="absolute right-0 z-40 mt-1 w-44 rounded-md border bg-card p-1 shadow-lg"
+            >
+              {showArchive ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full items-center rounded-sm px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none pointer-coarse:py-3"
+                  onClick={() => {
+                    setOpen(false);
+                    onArchive();
+                  }}
+                >
+                  Archive
+                </button>
+              ) : null}
+              {showRestore ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={restorePending}
+                  className="flex w-full items-center rounded-sm px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:opacity-50 pointer-coarse:py-3"
+                  onClick={() => {
+                    setOpen(false);
+                    onRestore();
+                  }}
+                >
+                  Restore
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DocumentListItem({
+  doc,
+  canEdit,
+  canArchive,
+  restorePending,
+  onDetails,
+  onEdit,
+  onArchive,
+  onRestore,
+}: {
+  doc: ControlledDocument;
+  canEdit: boolean;
+  canArchive: boolean;
+  restorePending: boolean;
+  onDetails: () => void;
+  onEdit: () => void;
+  onArchive: () => void;
+  onRestore: () => void;
+}) {
+  const secondary = [
+    doc.documentTypeLabel,
+    doc.classificationName,
+    `Rev ${doc.revisionLabel}`,
+    doc.reviewFrequencyLabel,
+  ].filter(Boolean);
+
+  return (
+    <li className="border-b border-border last:border-b-0">
+      {/* Mobile card */}
+      <div className="space-y-3 p-4 md:hidden">
+        <div className="min-w-0 space-y-1">
+          <p
+            className="truncate font-mono text-xs font-semibold tracking-tight"
+            title={doc.documentNumber}
+          >
+            {doc.documentNumber}
+          </p>
+          <p className="text-sm font-medium leading-snug wrap-break-word">{doc.title}</p>
+          <p className="text-xs text-muted-foreground">{doc.departmentName}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge tone={complianceTone(doc.reviewCompliance)}>
+            {doc.reviewComplianceLabel}
+          </StatusBadge>
+          <span className="text-sm tabular-nums">
+            <span className="text-muted-foreground">Next review </span>
+            {doc.dueNext ?? "—"}
+          </span>
+          {doc.status !== "active" ? (
+            <StatusBadge tone={statusTone(doc.status)}>{doc.statusLabel}</StatusBadge>
+          ) : null}
+          {doc.metadataVerificationStatus === "needs_verification" ? (
+            <StatusBadge tone="warning">{doc.metadataVerificationStatusLabel}</StatusBadge>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {secondary.map((item) => (
+            <MetaChip key={item}>{item}</MetaChip>
+          ))}
+        </div>
+        <DocumentRowActions
+          doc={doc}
+          canEdit={canEdit}
+          canArchive={canArchive}
+          restorePending={restorePending}
+          onDetails={onDetails}
+          onEdit={onEdit}
+          onArchive={onArchive}
+          onRestore={onRestore}
+        />
+      </div>
+
+      {/* Tablet / narrow desktop */}
+      <div className="hidden gap-3 p-4 md:grid md:grid-cols-[minmax(0,1fr)_auto] xl:hidden">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <p
+              className="max-w-full truncate font-mono text-xs font-semibold"
+              title={doc.documentNumber}
+            >
+              {doc.documentNumber}
+            </p>
+            <StatusBadge tone={complianceTone(doc.reviewCompliance)}>
+              {doc.reviewComplianceLabel}
+            </StatusBadge>
+            {doc.status !== "active" ? (
+              <StatusBadge tone={statusTone(doc.status)}>{doc.statusLabel}</StatusBadge>
+            ) : null}
+            {doc.metadataVerificationStatus === "needs_verification" ? (
+              <StatusBadge tone="warning">{doc.metadataVerificationStatusLabel}</StatusBadge>
+            ) : null}
+          </div>
+          <p className="text-sm font-medium leading-snug wrap-break-word">{doc.title}</p>
+          <p className="text-xs text-muted-foreground">
+            {doc.departmentName}
+            <span className="mx-1.5 text-border">·</span>
+            Next review {doc.dueNext ?? "—"}
+          </p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {secondary.map((item) => (
+              <MetaChip key={item}>{item}</MetaChip>
+            ))}
+          </div>
+        </div>
+        <div className="shrink-0 self-start">
+          <DocumentRowActions
+            doc={doc}
+            canEdit={canEdit}
+            canArchive={canArchive}
+            restorePending={restorePending}
+            onDetails={onDetails}
+            onEdit={onEdit}
+            onArchive={onArchive}
+            onRestore={onRestore}
+          />
+        </div>
+      </div>
+
+      {/* Desktop ≥1280 */}
+      <div className="hidden xl:grid xl:grid-cols-[9.5rem_minmax(0,1.6fr)_7.5rem_7rem_minmax(12rem,auto)] xl:items-center xl:gap-4 xl:px-4 xl:py-3">
+        <p
+          className="min-w-0 truncate font-mono text-xs font-semibold"
+          title={doc.documentNumber}
+        >
+          {doc.documentNumber}
+        </p>
+        <div className="min-w-0 space-y-1">
+          <p className="truncate text-sm font-medium" title={doc.title}>
+            {doc.title}
+          </p>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="truncate text-xs text-muted-foreground">{doc.departmentName}</span>
+            <span className="text-border" aria-hidden>
+              ·
+            </span>
+            {secondary.map((item, index) => (
+              <span key={item} className="contents">
+                {index > 0 ? (
+                  <span className="text-border" aria-hidden>
+                    ·
+                  </span>
+                ) : null}
+                <MetaChip>{item}</MetaChip>
+              </span>
+            ))}
+            {doc.status !== "active" ? (
+              <StatusBadge tone={statusTone(doc.status)}>{doc.statusLabel}</StatusBadge>
+            ) : null}
+            {doc.metadataVerificationStatus === "needs_verification" ? (
+              <StatusBadge tone="warning">{doc.metadataVerificationStatusLabel}</StatusBadge>
+            ) : null}
+          </div>
+          {doc.documentOwner ? (
+            <p className="truncate text-xs text-muted-foreground" title={doc.documentOwner}>
+              Owner {doc.documentOwner}
+            </p>
+          ) : null}
+        </div>
+        <div>
+          <StatusBadge tone={complianceTone(doc.reviewCompliance)}>
+            {doc.reviewComplianceLabel}
+          </StatusBadge>
+        </div>
+        <p className="text-sm tabular-nums text-foreground">{doc.dueNext ?? "—"}</p>
+        <DocumentRowActions
+          doc={doc}
+          canEdit={canEdit}
+          canArchive={canArchive}
+          restorePending={restorePending}
+          onDetails={onDetails}
+          onEdit={onEdit}
+          onArchive={onArchive}
+          onRestore={onRestore}
+        />
+      </div>
+    </li>
+  );
+}
+
+function DocumentListSkeleton() {
+  return (
+    <ul className={cn(panelClassName, "overflow-hidden")} aria-busy="true" aria-label="Loading">
+      {Array.from({ length: 6 }).map((_, index) => (
+        <li key={index} className="border-b border-border px-4 py-4 last:border-b-0">
+          <div className="animate-pulse space-y-2">
+            <div className="h-3 w-28 rounded bg-muted" />
+            <div className="h-4 w-3/4 max-w-md rounded bg-muted" />
+            <div className="h-3 w-48 rounded bg-muted" />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function DocumentsRegisterPage({
   title,
   description,
@@ -263,152 +602,6 @@ export function DocumentsRegisterPage({
     onError: (error) => toast("error", describeError(error)),
   });
 
-  const columns = useMemo<DataTableColumn<ControlledDocument>[]>(
-    () => [
-      {
-        accessorKey: "documentNumber",
-        header: "Document Number",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs font-medium">{row.original.documentNumber}</span>
-        ),
-      },
-      {
-        accessorKey: "title",
-        header: "Title",
-        cell: ({ row }) => <span className="font-medium">{row.original.title}</span>,
-      },
-      {
-        id: "department",
-        header: "Department",
-        cell: ({ row }) => row.original.departmentName,
-      },
-      {
-        accessorKey: "documentTypeLabel",
-        header: "Document Type",
-      },
-      {
-        id: "classification",
-        header: "Classification",
-        cell: ({ row }) => row.original.classificationName ?? "—",
-      },
-      {
-        id: "revision",
-        header: "Revision",
-        cell: ({ row }) => row.original.revisionLabel,
-      },
-      {
-        accessorKey: "revisionEffectiveDate",
-        header: "Effective",
-        cell: ({ row }) => row.original.revisionEffectiveDate ?? "—",
-      },
-      {
-        accessorKey: "reviewFrequencyLabel",
-        header: "Frequency",
-      },
-      {
-        accessorKey: "dueNext",
-        header: "Next Review Due",
-        cell: ({ row }) => row.original.dueNext ?? "—",
-      },
-      {
-        accessorKey: "reviewCompliance",
-        header: "Review Status",
-        cell: ({ row }) => (
-          <StatusBadge tone={complianceTone(row.original.reviewCompliance)}>
-            {row.original.reviewComplianceLabel}
-          </StatusBadge>
-        ),
-      },
-      {
-        accessorKey: "documentOwner",
-        header: "Document Owner",
-      },
-      {
-        accessorKey: "status",
-        header: "Status",
-        cell: ({ row }) => (
-          <StatusBadge tone={statusTone(row.original.status)}>
-            {row.original.statusLabel}
-          </StatusBadge>
-        ),
-      },
-      {
-        id: "metadataVerification",
-        header: "Metadata",
-        cell: ({ row }) =>
-          row.original.metadataVerificationStatus === "needs_verification" ? (
-            <StatusBadge tone="warning">
-              {row.original.metadataVerificationStatusLabel}
-            </StatusBadge>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          ),
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        enableSorting: false,
-        cell: ({ row }) => {
-          const doc = row.original;
-          return (
-            <span className="flex flex-wrap gap-1">
-              <Button size="sm" variant="ghost" onClick={() => setViewing(doc)}>
-                Details
-              </Button>
-              {doc.sharepointUrl ? (
-                <a
-                  href={doc.sharepointUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={cn(buttonVariants({ size: "sm", variant: "ghost" }))}
-                >
-                  <ExternalLink className="size-3.5" />
-                  Open Document
-                </a>
-              ) : null}
-              {canEdit && doc.status !== "archived" ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setEditing(doc);
-                    setForm(toDraft(doc));
-                    setFormError(null);
-                  }}
-                >
-                  Edit
-                </Button>
-              ) : null}
-              {canArchive && doc.status !== "archived" ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setArchiving(doc);
-                    setArchiveReason("");
-                  }}
-                >
-                  Archive
-                </Button>
-              ) : null}
-              {canArchive && doc.status === "archived" ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={restore.isPending}
-                  onClick={() => restore.mutate(doc)}
-                >
-                  Restore
-                </Button>
-              ) : null}
-            </span>
-          );
-        },
-      },
-    ],
-    [canArchive, canEdit, restore],
-  );
-
   const clearFilters = () => {
     setDraftQ("");
     setQ("");
@@ -418,6 +611,9 @@ export function DocumentsRegisterPage({
     setReviewStatus("all");
     setStatus("active");
   };
+
+  const secondaryFiltersActive =
+    Boolean(documentType) || Boolean(classificationId) || status !== "active";
 
   const filtersActive =
     Boolean(q) ||
@@ -446,8 +642,10 @@ export function DocumentsRegisterPage({
     })) ?? []),
   ];
 
+  const rows = documents.data?.documents ?? [];
+
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <PageHeader
         eyebrow="Document Control"
         title={title}
@@ -479,77 +677,103 @@ export function DocumentsRegisterPage({
         }
       />
 
-      <FilterBar
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={() => setQ(draftQ.trim())}>
-              Search
-            </Button>
-            {filtersActive && (
-              <Button variant="ghost" size="sm" onClick={clearFilters}>
-                Clear Filters
+      <div className="min-w-0 space-y-3">
+        <FilterBar
+          actions={
+            <>
+              <Button variant="outline" size="sm" onClick={() => setQ(draftQ.trim())}>
+                Search
               </Button>
+              {filtersActive ? (
+                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                  Clear Filters
+                </Button>
+              ) : null}
+            </>
+          }
+        >
+          <FilterInput
+            label="Search"
+            value={draftQ}
+            placeholder="Number or title"
+            onChange={(e) => setDraftQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") setQ(draftQ.trim());
+            }}
+          />
+          <FilterSelect
+            label="Department"
+            value={departmentId}
+            options={departmentOptions}
+            placeholder={false}
+            onChange={(e) => setDepartmentId(e.target.value)}
+          />
+          <FilterSelect
+            label="Review status"
+            value={reviewStatus}
+            options={[
+              { value: "all", label: "All" },
+              { value: "overdue", label: "Overdue" },
+              { value: "due_soon", label: "Due Soon" },
+              { value: "current", label: "Current" },
+              { value: "unscheduled", label: "Unscheduled" },
+            ]}
+            placeholder={false}
+            onChange={(e) => setReviewStatus(e.target.value as ReviewCompliance | "all")}
+          />
+        </FilterBar>
+
+        <details
+          className="group"
+          open={secondaryFiltersActive ? true : undefined}
+        >
+          <summary
+            className={cn(
+              "inline-flex h-9 cursor-pointer list-none items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium select-none hover:bg-muted pointer-coarse:h-11",
+              "focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-details-marker]:hidden",
             )}
-          </>
-        }
-      >
-        <FilterInput
-          label="Search"
-          value={draftQ}
-          placeholder="Number or title"
-          onChange={(e) => setDraftQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") setQ(draftQ.trim());
-          }}
-        />
-        <FilterSelect
-          label="Department"
-          value={departmentId}
-          options={departmentOptions}
-          placeholder={false}
-          onChange={(e) => setDepartmentId(e.target.value)}
-        />
-        <FilterSelect
-          label="Document type"
-          value={documentType}
-          options={typeOptions}
-          placeholder={false}
-          onChange={(e) => setDocumentType(e.target.value)}
-        />
-        <FilterSelect
-          label="Classification"
-          value={classificationId}
-          options={classificationOptions}
-          placeholder={false}
-          onChange={(e) => setClassificationId(e.target.value)}
-        />
-        <FilterSelect
-          label="Review status"
-          value={reviewStatus}
-          options={[
-            { value: "all", label: "All" },
-            { value: "overdue", label: "Overdue" },
-            { value: "due_soon", label: "Due Soon" },
-            { value: "current", label: "Current" },
-            { value: "unscheduled", label: "Unscheduled" },
-          ]}
-          placeholder={false}
-          onChange={(e) => setReviewStatus(e.target.value as ReviewCompliance | "all")}
-        />
-        <FilterSelect
-          label="Status"
-          value={status}
-          options={[
-            { value: "active", label: "Active" },
-            { value: "draft", label: "Draft" },
-            { value: "inactive", label: "Inactive" },
-            { value: "archived", label: "Archived" },
-            { value: "all", label: "All" },
-          ]}
-          placeholder={false}
-          onChange={(e) => setStatus(e.target.value as DocumentStatus | "all")}
-        />
-      </FilterBar>
+          >
+            <SlidersHorizontal aria-hidden className="size-4" />
+            More filters
+            {secondaryFiltersActive ? (
+              <span className="size-1.5 rounded-full bg-primary" aria-label="(filters active)" />
+            ) : null}
+            <ChevronDown
+              aria-hidden
+              className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
+            />
+          </summary>
+          <div className="mt-2 grid grid-cols-1 gap-2.5 rounded-lg border bg-card p-3 sm:grid-cols-3">
+            <FilterSelect
+              label="Document type"
+              value={documentType}
+              options={typeOptions}
+              placeholder={false}
+              onChange={(e) => setDocumentType(e.target.value)}
+            />
+            <FilterSelect
+              label="Classification"
+              value={classificationId}
+              options={classificationOptions}
+              placeholder={false}
+              onChange={(e) => setClassificationId(e.target.value)}
+            />
+            <FilterSelect
+              label="Status"
+              value={status}
+              options={[
+                { value: "active", label: "Active" },
+                { value: "draft", label: "Draft" },
+                { value: "inactive", label: "Inactive" },
+                { value: "archived", label: "Archived" },
+                { value: "all", label: "All" },
+              ]}
+              placeholder={false}
+              onChange={(e) => setStatus(e.target.value as DocumentStatus | "all")}
+            />
+          </div>
+        </details>
+      </div>
 
       {documents.isError ? (
         <EmptyState
@@ -557,26 +781,56 @@ export function DocumentsRegisterPage({
           title="Document register could not be loaded"
           description={describeError(documents.error)}
         />
+      ) : documents.isPending ? (
+        <DocumentListSkeleton />
+      ) : rows.length === 0 ? (
+        <div className={cn(panelClassName, "p-6")}>
+          <EmptyState
+            variant="plain"
+            icon={ClipboardList}
+            title="No documents match"
+            description={
+              filtersActive
+                ? "Try clearing filters or adjusting the search."
+                : "Add a controlled document to get started."
+            }
+          />
+        </div>
       ) : (
-        <DataTable
-          columns={columns}
-          data={documents.data?.documents ?? []}
-          loading={documents.isPending}
-          enableSorting={false}
-          caption="Controlled documents"
-          emptyState={
-            <EmptyState
-              variant="plain"
-              icon={ClipboardList}
-              title="No documents match"
-              description={
-                filtersActive
-                  ? "Try clearing filters or adjusting the search."
-                  : "Add a controlled document to get started."
-              }
-            />
-          }
-        />
+        <div className="min-w-0">
+          <div className="mb-2 hidden items-center gap-4 px-4 text-xs font-medium text-muted-foreground xl:grid xl:grid-cols-[9.5rem_minmax(0,1.6fr)_7.5rem_7rem_minmax(12rem,auto)]">
+            <span>Document number</span>
+            <span>Title</span>
+            <span>Review status</span>
+            <span>Next review</span>
+            <span className="text-right">Actions</span>
+          </div>
+          <ul className={cn(panelClassName, "min-w-0 overflow-hidden")}>
+            {rows.map((doc) => (
+              <DocumentListItem
+                key={doc.id}
+                doc={doc}
+                canEdit={canEdit}
+                canArchive={canArchive}
+                restorePending={restore.isPending}
+                onDetails={() => setViewing(doc)}
+                onEdit={() => {
+                  setEditing(doc);
+                  setForm(toDraft(doc));
+                  setFormError(null);
+                }}
+                onArchive={() => {
+                  setArchiving(doc);
+                  setArchiveReason("");
+                }}
+                onRestore={() => restore.mutate(doc)}
+              />
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted-foreground tabular-nums">
+            {rows.length} document{rows.length === 1 ? "" : "s"}
+          </p>
+        </div>
       )}
 
       <Dialog
