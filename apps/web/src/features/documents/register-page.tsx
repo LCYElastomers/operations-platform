@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 
 import {
   archiveControlledDocument,
+  confirmControlledDocumentMetadata,
   createControlledDocument,
   fetchClassificationReference,
   fetchControlledDocuments,
@@ -109,7 +110,8 @@ function toDraft(row: ControlledDocument): Draft {
     classificationId: row.classificationId != null ? String(row.classificationId) : "",
     revision: row.revision ?? "",
     revisionEffectiveDate: row.revisionEffectiveDate ?? "",
-    reviewFrequencyDays: String(row.reviewFrequencyDays),
+    reviewFrequencyDays:
+      row.reviewFrequencyDays == null ? "" : String(row.reviewFrequencyDays),
     reviewFrequencyUnit: (row.reviewFrequencyUnit as ReviewFrequencyUnit) || "days",
     dueNext: row.dueNext ?? "",
     lastCompletedOn: row.lastCompletedOn ?? "",
@@ -123,6 +125,7 @@ function toDraft(row: ControlledDocument): Draft {
 }
 
 function payloadFromDraft(form: Draft) {
+  const frequencyRaw = form.reviewFrequencyDays.trim();
   return {
     documentNumber: form.documentNumber,
     title: form.title,
@@ -131,7 +134,7 @@ function payloadFromDraft(form: Draft) {
     classificationId: form.classificationId ? Number(form.classificationId) : null,
     revision: form.revision.trim() ? form.revision.trim() : null,
     revisionEffectiveDate: form.revisionEffectiveDate || null,
-    reviewFrequencyDays: Number(form.reviewFrequencyDays) || 1,
+    reviewFrequencyDays: frequencyRaw ? Number(frequencyRaw) : null,
     reviewFrequencyUnit: form.reviewFrequencyUnit,
     dueNext: form.dueNext || null,
     lastCompletedOn: form.lastCompletedOn || null,
@@ -249,6 +252,17 @@ export function DocumentsRegisterPage({
     onError: (error) => toast("error", describeError(error)),
   });
 
+  const confirmMetadata = useMutation({
+    mutationFn: (row: ControlledDocument) =>
+      confirmControlledDocumentMetadata(row.id, { version: row.version }),
+    onSuccess: (row) => {
+      toast("success", "Metadata marked verified");
+      setViewing(row);
+      invalidate();
+    },
+    onError: (error) => toast("error", describeError(error)),
+  });
+
   const columns = useMemo<DataTableColumn<ControlledDocument>[]>(
     () => [
       {
@@ -317,6 +331,18 @@ export function DocumentsRegisterPage({
             {row.original.statusLabel}
           </StatusBadge>
         ),
+      },
+      {
+        id: "metadataVerification",
+        header: "Metadata",
+        cell: ({ row }) =>
+          row.original.metadataVerificationStatus === "needs_verification" ? (
+            <StatusBadge tone="warning">
+              {row.original.metadataVerificationStatusLabel}
+            </StatusBadge>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
       },
       {
         id: "actions",
@@ -587,10 +613,38 @@ export function DocumentsRegisterPage({
                 <dd className="font-medium">{viewing.statusLabel}</dd>
               </div>
               <div>
+                <dt className="text-muted-foreground">Review frequency</dt>
+                <dd className="font-medium">{viewing.reviewFrequencyLabel}</dd>
+              </div>
+              <div>
                 <dt className="text-muted-foreground">Next review</dt>
                 <dd className="font-medium">{viewing.dueNext ?? "—"}</dd>
               </div>
+              <div>
+                <dt className="text-muted-foreground">Review compliance</dt>
+                <dd className="font-medium">{viewing.reviewComplianceLabel}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Metadata verification</dt>
+                <dd className="font-medium">{viewing.metadataVerificationStatusLabel}</dd>
+              </div>
             </dl>
+            {viewing.metadataVerificationStatus === "needs_verification" ? (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+                <p className="font-medium">Needs Verification</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Separate from review compliance. Correct fields in Edit, then confirm when
+                  metadata is accurate.
+                </p>
+                {viewing.metadataIssueLabels.length ? (
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+                    {viewing.metadataIssueLabels.map((label) => (
+                      <li key={label}>{label}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
             <div>
               <p className="text-muted-foreground">Document notes</p>
               <p className="mt-1 whitespace-pre-wrap rounded-md border bg-muted/30 p-3">
@@ -601,7 +655,17 @@ export function DocumentsRegisterPage({
                 review record.
               </p>
             </div>
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              {canEdit &&
+              viewing.metadataVerificationStatus === "needs_verification" ? (
+                <Button
+                  type="button"
+                  disabled={confirmMetadata.isPending}
+                  onClick={() => confirmMetadata.mutate(viewing)}
+                >
+                  Confirm metadata verified
+                </Button>
+              ) : null}
               <Button type="button" variant="ghost" onClick={() => setViewing(null)}>
                 Close
               </Button>

@@ -93,6 +93,37 @@ REVIEW_FREQUENCY_UNITS: dict[str, str] = {
 
 DEFAULT_REVIEW_FREQUENCY_UNIT: ReviewFrequencyUnit = "days"
 
+MetadataVerificationStatusCode = Literal["verified", "needs_verification"]
+
+METADATA_VERIFICATION_STATUSES: dict[str, str] = {
+    "verified": "Verified",
+    "needs_verification": "Needs Verification",
+}
+
+DEFAULT_METADATA_VERIFICATION_STATUS: MetadataVerificationStatusCode = "verified"
+
+# Soft Excel-import metadata exceptions that may be exception-approved without
+# inventing frequencies or rewriting source due dates.
+METADATA_EXCEPTION_CODES: frozenset[str] = frozenset(
+    {
+        "frequency_confirmation_required",
+        "unrecognized_frequency",
+        "missing_frequency",
+        "schedule_inconsistent",
+        "missing_status",
+        "unsupported_status",
+    }
+)
+
+METADATA_ISSUE_LABELS: dict[str, str] = {
+    "frequency_confirmation_required": "Review frequency needs confirmation",
+    "unrecognized_frequency": "Review frequency was not recognized",
+    "missing_frequency": "Review frequency is missing",
+    "schedule_inconsistent": "Next review date does not match frequency",
+    "missing_status": "Document status was missing (defaulted to Active)",
+    "unsupported_status": "Document status was unsupported (defaulted to Active)",
+}
+
 # Seeded by migration 0025 into documents.document_classifications
 # (code, name, display_order). Admins may add/edit/deactivate rows.
 CLASSIFICATIONS: tuple[tuple[str, str, int], ...] = (
@@ -114,6 +145,7 @@ PREFIX_CLASSIFICATIONS: tuple[tuple[str, str, int], ...] = (
     ("SMS", "Safety Management System", 17),
     ("TS", "Technical Service", 18),
     ("WHS", "Warehouse", 19),
+    ("IMS", "Integrated Management System", 21),
 )
 
 # Seeded by migration 0027. Available for create/edit/import; never auto-assigned.
@@ -163,6 +195,7 @@ DOCUMENT_PREFIX_MAP: dict[str, tuple[str, str]] = {
     "SMS": ("SMS", "SAFE"),
     "TS": ("TS", "ENG"),
     "WHS": ("WHS", "LOG"),
+    "IMS": ("IMS", "QUAL"),
 }
 
 # Workbook Column A labels → expected owning department code (conflict checks).
@@ -178,6 +211,7 @@ WORKBOOK_GROUP_DEPARTMENTS: dict[str, str] = {
     "safety management system": "SAFE",
     "technical service": "ENG",
     "warehouse": "LOG",
+    "integrated management system": "QUAL",
 }
 
 DEPARTMENT_CODE_PATTERN = "^[A-Z][A-Z0-9]{1,15}$"

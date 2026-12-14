@@ -19,6 +19,7 @@ from app.documents.reference import (
     DEFAULT_DOCUMENT_SOURCE,
     DEFAULT_DOCUMENT_STATUS,
     DEFAULT_DOCUMENT_TYPE,
+    DEFAULT_METADATA_VERIFICATION_STATUS,
     DEFAULT_REVIEW_FREQUENCY_UNIT,
     DOCUMENT_SOURCES,
     DOCUMENT_STATUSES,
@@ -33,6 +34,8 @@ from app.documents.reference import (
     MAX_SCHEDULE_CHANGE_REASON,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
+    METADATA_ISSUE_LABELS,
+    METADATA_VERIFICATION_STATUSES,
     NONSTANDARD_DOCUMENT_NUMBERS,
     REVIEW_COMPLIANCE_LABELS,
     REVIEW_FREQUENCY_UNITS,
@@ -42,6 +45,7 @@ from app.documents.reference import (
 from app.documents.review_schedule import format_frequency_label
 from app.documents.schemas import (
     ControlledDocumentArchive,
+    ControlledDocumentConfirmMetadata,
     ControlledDocumentCreate,
     ControlledDocumentListOut,
     ControlledDocumentOut,
@@ -344,6 +348,12 @@ def _snapshot(row: ControlledDocument) -> dict[str, Any]:
         "status": row.status,
         "source": row.source,
         "source_id": row.source_id,
+        "metadata_verification_status": row.metadata_verification_status,
+        "metadata_issues": list(row.metadata_issues or []),
+        "metadata_verified_at": (
+            row.metadata_verified_at.isoformat() if row.metadata_verified_at else None
+        ),
+        "metadata_verified_by": row.metadata_verified_by,
         "requires_secondary_approval": row.requires_secondary_approval,
         "version": row.version,
         "archived_at": row.archived_at.isoformat() if row.archived_at else None,
@@ -352,11 +362,47 @@ def _snapshot(row: ControlledDocument) -> dict[str, Any]:
     }
 
 
+def _metadata_issue_labels(issues: list[str] | None) -> list[str]:
+    labels: list[str] = []
+    for code in issues or []:
+        labels.append(METADATA_ISSUE_LABELS.get(code, code.replace("_", " ")))
+    return labels
+
+
+def _normalize_metadata_status(value: str | None) -> str:
+    if value is None or not str(value).strip():
+        return DEFAULT_METADATA_VERIFICATION_STATUS
+    code = str(value).strip().casefold()
+    if code not in METADATA_VERIFICATION_STATUSES:
+        raise DocumentRuleError(
+            "metadata_verification_status_invalid",
+            "Choose a valid metadata verification status.",
+            field="metadataVerificationStatus",
+        )
+    return code
+
+
+def _normalize_metadata_issues(values: list[str] | None) -> list[str]:
+    if not values:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        code = str(raw).strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        cleaned.append(code)
+    return cleaned
+
+
 def _out(row: ControlledDocument, *, today: dt.date) -> ControlledDocumentOut:
     dept = row.department
     classification = row.classification
     unit = row.review_frequency_unit or DEFAULT_REVIEW_FREQUENCY_UNIT
     compliance = review_compliance(row.due_next, today=today)
+    meta_status = row.metadata_verification_status or DEFAULT_METADATA_VERIFICATION_STATUS
+    issues = list(row.metadata_issues or [])
     return ControlledDocumentOut(
         id=row.id,
         document_number=row.document_number,
@@ -384,6 +430,14 @@ def _out(row: ControlledDocument, *, today: dt.date) -> ControlledDocumentOut:
         status_label=DOCUMENT_STATUSES[row.status],
         source=row.source,
         source_id=row.source_id,
+        metadata_verification_status=meta_status,
+        metadata_verification_status_label=METADATA_VERIFICATION_STATUSES.get(
+            meta_status, meta_status
+        ),
+        metadata_issues=issues,
+        metadata_issue_labels=_metadata_issue_labels(issues),
+        metadata_verified_at=row.metadata_verified_at,
+        metadata_verified_by=row.metadata_verified_by,
         requires_secondary_approval=row.requires_secondary_approval,
         version=row.version,
         review_compliance=compliance,
@@ -591,6 +645,14 @@ def create_controlled_document(
         title=title,
     )
 
+    metadata_status = _normalize_metadata_status(request.metadata_verification_status)
+    metadata_issues = _normalize_metadata_issues(request.metadata_issues)
+    if metadata_issues and metadata_status == "verified":
+        metadata_status = "needs_verification"
+    if metadata_status == "needs_verification" and not metadata_issues and request.metadata_issues is None:
+        # Explicit needs_verification without issues is allowed for imports that
+        # only flagged verification; keep empty list.
+        pass
     row = ControlledDocument(
         document_number=number,
         document_number_key=number_key,
@@ -610,6 +672,10 @@ def create_controlled_document(
         status=status,
         source=source,
         source_id=source_id,
+        metadata_verification_status=metadata_status,
+        metadata_issues=metadata_issues,
+        metadata_verified_at=actor.now if metadata_status == "verified" else None,
+        metadata_verified_by=actor.actor_id if metadata_status == "verified" else None,
         requires_secondary_approval=bool(request.requires_secondary_approval),
         version=1,
         created_at=actor.now,
@@ -717,6 +783,8 @@ def update_controlled_document(
         row.notes = _normalize_notes(request.notes)
     row.status = status
     row.requires_secondary_approval = bool(request.requires_secondary_approval)
+    if request.confirm_metadata_verification:
+        _apply_metadata_verified(row, actor=actor)
     _touch(row, actor)
     new = _snapshot(row)
     if old == new:
@@ -742,6 +810,81 @@ def update_controlled_document(
     db.flush()
     db.refresh(row, attribute_names=["department"])
     return _out(row, today=site_today(actor.now))
+
+
+def confirm_document_metadata(
+    db: Session,
+    document_id: int,
+    request: ControlledDocumentConfirmMetadata,
+    actor: Actor,
+) -> ControlledDocumentOut:
+    """Mark import metadata as verified. Does not change review compliance."""
+    row = _locked(db, document_id, request.version)
+    if row.status == "archived":
+        raise DocumentRuleError(
+            "document_archived",
+            "Restore the document before confirming metadata.",
+            field="status",
+        )
+    if row.metadata_verification_status == "verified" and not row.metadata_issues:
+        return _out(row, today=site_today(actor.now))
+    old = _snapshot(row)
+    _apply_metadata_verified(row, actor=actor)
+    _touch(row, actor)
+    new = _snapshot(row)
+    new["metadata_verification_confirmed"] = True
+    _audit(
+        db,
+        actor=actor,
+        change_set_id=uuid.uuid4(),
+        action="update",
+        row=row,
+        old_value=old,
+        new_value=new,
+    )
+    db.flush()
+    db.refresh(row, attribute_names=["department"])
+    return _out(row, today=site_today(actor.now))
+
+
+def mark_document_metadata_needs_verification(
+    db: Session,
+    document_id: int,
+    *,
+    metadata_issues: list[str],
+    actor: Actor,
+) -> ControlledDocumentOut:
+    """Set Needs Verification after an exception-approved import update."""
+    row = db.get(ControlledDocument, document_id)
+    if row is None:
+        raise DocumentNotFoundError(document_id)
+    old = _snapshot(row)
+    row.metadata_verification_status = "needs_verification"
+    row.metadata_issues = _normalize_metadata_issues(metadata_issues)
+    row.metadata_verified_at = None
+    row.metadata_verified_by = None
+    _touch(row, actor)
+    new = _snapshot(row)
+    new["metadata_verification_flagged"] = True
+    _audit(
+        db,
+        actor=actor,
+        change_set_id=uuid.uuid4(),
+        action="update",
+        row=row,
+        old_value=old,
+        new_value=new,
+    )
+    db.flush()
+    db.refresh(row, attribute_names=["department", "classification"])
+    return _out(row, today=site_today(actor.now))
+
+
+def _apply_metadata_verified(row: ControlledDocument, *, actor: Actor) -> None:
+    row.metadata_verification_status = "verified"
+    row.metadata_issues = []
+    row.metadata_verified_at = actor.now
+    row.metadata_verified_by = actor.actor_id
 
 
 def archive_controlled_document(

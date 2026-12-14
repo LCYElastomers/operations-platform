@@ -26,6 +26,7 @@ from app.documents.reference import (
     DOCUMENT_STATUSES,
     DOCUMENT_TYPES,
     MAX_DOCUMENT_NOTES,
+    METADATA_EXCEPTION_CODES,
     NONSTANDARD_DOCUMENT_NUMBERS,
     WORKBOOK_GROUP_DEPARTMENTS,
 )
@@ -244,6 +245,7 @@ class _Parsed:
     resolution_reason: str | None = None
     resolved_fields: list[str] | None = None
     nonstandard_acknowledged: bool = False
+    metadata_issues: list[str] | None = None
 
 
 def parse_options(raw: str | None) -> ImportPreviewOptions:
@@ -733,6 +735,7 @@ def _parse_rows(
             resolved_fields,
             resolution_reason,
             nonstandard_acknowledged,
+            metadata_issues,
         ) = _apply_row_resolution(
             departments=departments,
             classifications=classifications,
@@ -775,6 +778,7 @@ def _parse_rows(
                 resolution_reason=resolution_reason,
                 resolved_fields=resolved_fields,
                 nonstandard_acknowledged=nonstandard_acknowledged,
+                metadata_issues=metadata_issues,
             )
         )
     if len(parsed) > MAX_PREVIEW_ROWS:
@@ -878,6 +882,7 @@ def _dispositions(
             and row.notes is not None
             and row.notes != matched_notes
         )
+        metadata_issues = list(row.metadata_issues or [])
         output.append(
             ImportPreviewRowOut(
                 excel_row=row.excel_row,
@@ -913,6 +918,8 @@ def _dispositions(
                 duplicate_in_workbook=duplicate,
                 warnings=warnings,
                 exception_types=exception_types,
+                metadata_issues=metadata_issues,
+                needs_metadata_verification=bool(metadata_issues),
                 resolution_status=resolution_status,  # type: ignore[arg-type]
                 import_ready=import_ready,
                 resolution_reason=row.resolution_reason,
@@ -985,6 +992,7 @@ def _apply_row_resolution(
     list[str],
     str | None,
     bool,
+    list[str],
 ]:
     """Apply session-only per-row corrections and revalidate affected warnings."""
     if resolution is None:
@@ -1000,9 +1008,11 @@ def _apply_row_resolution(
             [],
             None,
             False,
+            [],
         )
 
     resolved_fields: list[str] = []
+    metadata_issues: list[str] = []
     kept = list(warnings)
 
     if resolution.department_code:
@@ -1117,6 +1127,17 @@ def _apply_row_resolution(
         kept = _drop_warnings(kept, {"missing_status", "unsupported_status"})
         resolved_fields.append("status")
 
+    if resolution.accept_metadata_exceptions:
+        present = {item.code for item in kept} & METADATA_EXCEPTION_CODES
+        if present:
+            metadata_issues = sorted(present)
+            if present & {"missing_status", "unsupported_status"}:
+                # Preserve original due dates and leave frequency unset; default
+                # only the document status so the row can import as Active.
+                status = status if status in DOCUMENT_STATUSES else "active"
+            kept = _drop_warnings(kept, set(METADATA_EXCEPTION_CODES))
+            resolved_fields.append("metadata_exceptions")
+
     # Preserve informational nonstandard warnings even after acknowledgment.
     reason = resolution.reason.strip() if resolution.reason else None
     return (
@@ -1131,6 +1152,7 @@ def _apply_row_resolution(
         resolved_fields,
         reason,
         acknowledged,
+        metadata_issues,
     )
 
 

@@ -130,7 +130,7 @@ class ControlledDocumentOut(CamelModel):
     revision: str | None = None
     revision_label: str
     revision_effective_date: dt.date | None = None
-    review_frequency_days: int
+    review_frequency_days: int | None = None
     review_frequency_unit: ReviewFrequencyUnit = "days"
     review_frequency_label: str
     due_next: dt.date | None = None
@@ -142,6 +142,12 @@ class ControlledDocumentOut(CamelModel):
     status_label: str
     source: str
     source_id: str | None = None
+    metadata_verification_status: str = "verified"
+    metadata_verification_status_label: str = "Verified"
+    metadata_issues: list[str] = Field(default_factory=list)
+    metadata_issue_labels: list[str] = Field(default_factory=list)
+    metadata_verified_at: dt.datetime | None = None
+    metadata_verified_by: str | None = None
     requires_secondary_approval: bool = False
     version: int
     review_compliance: str
@@ -164,7 +170,7 @@ class ControlledDocumentCreate(CamelModel):
     classification_id: int | None = Field(default=None, ge=1)
     revision: str | None = Field(default=None, max_length=MAX_DOCUMENT_REVISION)
     revision_effective_date: dt.date | None = None
-    review_frequency_days: int = Field(ge=1, default=365)
+    review_frequency_days: int | None = Field(default=365, ge=1)
     review_frequency_unit: ReviewFrequencyUnit = "days"
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None
@@ -174,6 +180,8 @@ class ControlledDocumentCreate(CamelModel):
     status: str = Field(default="active", max_length=20)
     source: str = Field(default="manual", max_length=20)
     source_id: str | None = Field(default=None, max_length=MAX_SOURCE_ID)
+    metadata_verification_status: str | None = Field(default=None, max_length=32)
+    metadata_issues: list[str] | None = None
     requires_secondary_approval: bool = False
 
 
@@ -186,7 +194,7 @@ class ControlledDocumentUpdate(CamelModel):
     classification_id: int | None = Field(default=None, ge=1)
     revision: str | None = Field(default=None, max_length=MAX_DOCUMENT_REVISION)
     revision_effective_date: dt.date | None = None
-    review_frequency_days: int = Field(ge=1)
+    review_frequency_days: int | None = Field(default=None, ge=1)
     review_frequency_unit: ReviewFrequencyUnit = "days"
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None
@@ -196,6 +204,7 @@ class ControlledDocumentUpdate(CamelModel):
     status: str = Field(min_length=1, max_length=20)
     requires_secondary_approval: bool = False
     schedule_change_reason: str | None = Field(default=None, max_length=MAX_SCHEDULE_CHANGE_REASON)
+    confirm_metadata_verification: bool = False
 
 
 class ControlledDocumentArchive(CamelModel):
@@ -204,6 +213,10 @@ class ControlledDocumentArchive(CamelModel):
 
 
 class ControlledDocumentRestore(CamelModel):
+    version: int = Field(ge=1)
+
+
+class ControlledDocumentConfirmMetadata(CamelModel):
     version: int = Field(ge=1)
 
 
@@ -298,7 +311,7 @@ class DocumentReviewOut(CamelModel):
     assigned_reviewer_name: str
     due_date: dt.date
     started_at: dt.datetime | None = None
-    frequency_days_snapshot: int
+    frequency_days_snapshot: int | None = None
     frequency_unit_snapshot: ReviewFrequencyUnit = "days"
     frequency_label: str = ""
     outcome: str | None = None
@@ -398,7 +411,7 @@ class ReviewTrackerItemOut(CamelModel):
     document_type: str
     department_code: str
     department_name: str
-    review_frequency_days: int
+    review_frequency_days: int | None = None
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None
     review_compliance: str
@@ -470,7 +483,7 @@ class DashboardDocumentItemOut(CamelModel):
     department_id: int
     department_code: str
     department_name: str
-    review_frequency_days: int
+    review_frequency_days: int | None = None
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None
     review_compliance: str
@@ -528,6 +541,7 @@ class ImportRowResolution(CamelModel):
     classification_id: int | None = Field(default=None, ge=1)
     acknowledge_nonstandard: bool = False
     accept_proposed_mapping: bool = False
+    accept_metadata_exceptions: bool = False
     review_frequency_days: int | None = Field(default=None, ge=1)
     review_frequency_unit: ReviewFrequencyUnit | None = None
     confirm_frequency: bool = False
@@ -600,6 +614,8 @@ class ImportPreviewRowOut(CamelModel):
     duplicate_in_workbook: bool = False
     warnings: list[ImportWarningOut] = Field(default_factory=list)
     exception_types: list[str] = Field(default_factory=list)
+    metadata_issues: list[str] = Field(default_factory=list)
+    needs_metadata_verification: bool = False
     resolution_status: Literal["clear", "unresolved", "resolved"] = "clear"
     import_ready: bool = False
     resolution_reason: str | None = None

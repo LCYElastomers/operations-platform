@@ -7,6 +7,8 @@ DOCCTRL-065C adds workbook import approvals, runs, and row lineage.
 DOCCTRL-085 adds the review employee roster and assignment groups.
 DOCCTRL-086 adds review group assignments and frozen employee assignment rows.
 DOCCTRL-090 makes controlled_documents.revision nullable (unverified).
+Exception-approved imports make review_frequency_days nullable and add
+metadata verification fields separate from review compliance.
 """
 
 import datetime as dt
@@ -61,6 +63,7 @@ from app.documents.reference import (
     MAX_REVIEW_NOTES,
     MAX_SHAREPOINT_URL,
     MAX_SOURCE_ID,
+    METADATA_VERIFICATION_STATUSES,
     REVIEW_ACTION_STATUSES,
     REVIEW_ASSIGNMENT_STATUSES,
     REVIEW_FREQUENCY_UNITS,
@@ -212,7 +215,10 @@ class ControlledDocument(Base):
         CheckConstraint(
             _text("revision", MAX_DOCUMENT_REVISION, optional=True), name="revision"
         ),
-        CheckConstraint("review_frequency_days >= 1", name="review_frequency_days"),
+        CheckConstraint(
+            "review_frequency_days IS NULL OR review_frequency_days >= 1",
+            name="review_frequency_days",
+        ),
         CheckConstraint(
             _in("review_frequency_unit", REVIEW_FREQUENCY_UNITS),
             name="review_frequency_unit",
@@ -235,6 +241,10 @@ class ControlledDocument(Base):
         CheckConstraint(_in("status", DOCUMENT_STATUSES), name="status"),
         CheckConstraint(_in("source", DOCUMENT_SOURCES), name="source"),
         CheckConstraint(_text("source_id", MAX_SOURCE_ID, optional=True), name="source_id"),
+        CheckConstraint(
+            _in("metadata_verification_status", METADATA_VERIFICATION_STATUSES),
+            name="metadata_verification_status",
+        ),
         CheckConstraint("version >= 1", name="version"),
         CheckConstraint(
             "(archived_at IS NULL) = (archive_reason IS NULL)",
@@ -253,6 +263,10 @@ class ControlledDocument(Base):
         Index("ix_controlled_documents_due_next", "due_next"),
         Index("ix_controlled_documents_document_type", "document_type"),
         Index("ix_controlled_documents_classification_id", "classification_id"),
+        Index(
+            "ix_controlled_documents_metadata_verification_status",
+            "metadata_verification_status",
+        ),
         {"schema": DOCUMENTS_SCHEMA},
     )
 
@@ -269,7 +283,7 @@ class ControlledDocument(Base):
     )
     revision: Mapped[str | None] = mapped_column(Text)
     revision_effective_date: Mapped[dt.date | None] = mapped_column(Date)
-    review_frequency_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_frequency_days: Mapped[int | None] = mapped_column(Integer)
     review_frequency_unit: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'days'")
     )
@@ -281,6 +295,14 @@ class ControlledDocument(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
     source: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'manual'"))
     source_id: Mapped[str | None] = mapped_column(Text)
+    metadata_verification_status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'verified'")
+    )
+    metadata_issues: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    metadata_verified_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    metadata_verified_by: Mapped[str | None] = mapped_column(Text)
     requires_secondary_approval: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
@@ -318,7 +340,10 @@ class DocumentReview(Base):
             "outcome IS NULL OR " + _in("outcome", REVIEW_OUTCOMES),
             name="outcome",
         ),
-        CheckConstraint("frequency_days_snapshot >= 1", name="frequency_days_snapshot"),
+        CheckConstraint(
+            "frequency_days_snapshot IS NULL OR frequency_days_snapshot >= 1",
+            name="frequency_days_snapshot",
+        ),
         CheckConstraint(
             _in("frequency_unit_snapshot", REVIEW_FREQUENCY_UNITS),
             name="frequency_unit_snapshot",
@@ -360,7 +385,7 @@ class DocumentReview(Base):
     )
     assigned_reviewer_user_id: Mapped[str] = mapped_column(Text, nullable=False)
     due_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
-    frequency_days_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
+    frequency_days_snapshot: Mapped[int | None] = mapped_column(Integer)
     frequency_unit_snapshot: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'days'")
     )

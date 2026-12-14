@@ -550,6 +550,45 @@ def test_row_resolution_frequency_confirmation() -> None:
     assert row.resolution_status == "resolved"
 
 
+def test_row_resolution_accept_metadata_exceptions_keeps_due_date() -> None:
+    due = dt.date(2027, 3, 1)
+    content = _workbook(
+        [
+            _row(
+                frequency="Biannually",
+                due=dt.datetime(2027, 3, 1),
+                status=None,
+            )
+        ]
+    )
+    before = _preview(content)
+    codes_before = {item.code for item in before.rows[0].warnings}
+    assert "frequency_confirmation_required" in codes_before
+    assert "missing_status" in codes_before
+    assert before.rows[0].import_ready is False
+    after = _preview(
+        content,
+        options=ImportPreviewOptions(
+            row_resolutions={
+                "2": ImportRowResolution(
+                    accept_metadata_exceptions=True,
+                    reason="Exception approved; leave frequency unset.",
+                )
+            }
+        ),
+    )
+    row = after.rows[0]
+    assert row.import_ready is True
+    assert row.review_frequency_days is None
+    assert row.due_next == due
+    assert row.status == "active"
+    assert "frequency_confirmation_required" in row.metadata_issues
+    assert "missing_status" in row.metadata_issues
+    assert row.needs_metadata_verification is True
+    assert "frequency_confirmation_required" not in {item.code for item in row.warnings}
+    assert "missing_status" not in {item.code for item in row.warnings}
+
+
 def test_row_resolution_schedule_correction_preserves_unrelated_warnings() -> None:
     content = _workbook([_row(frequency="Annually", due=dt.datetime(2028, 1, 15), owner=None)])
     before = _preview(content)
@@ -732,6 +771,8 @@ def test_seed_catalogs_preserve_foundation_and_add_prefix_rows() -> None:
     assert "n/a" in NONSTANDARD_DOCUMENT_NUMBERS
     assert "MAINT" not in DOCUMENT_PREFIX_MAP
     assert DOCUMENT_PREFIX_MAP["MANT"] == ("MANT", "MAINT")
+    assert DOCUMENT_PREFIX_MAP["IMS"] == ("IMS", "QUAL")
+    assert "IMS" in {code for code, _, _ in PREFIX_CLASSIFICATIONS}
 
 
 def _upload(content: bytes, name: str = "list.xlsx", **extra: object) -> dict[str, object]:

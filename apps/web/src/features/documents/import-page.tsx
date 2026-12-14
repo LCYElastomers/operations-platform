@@ -1075,6 +1075,15 @@ function ResolutionPanel({
     codes.has("missing_status") ||
     codes.has("unsupported_status") ||
     Boolean(resolution.status);
+  const canAcceptMetadataExceptions =
+    codes.has("frequency_confirmation_required") ||
+    codes.has("unrecognized_frequency") ||
+    codes.has("missing_frequency") ||
+    codes.has("schedule_inconsistent") ||
+    codes.has("missing_status") ||
+    codes.has("unsupported_status") ||
+    Boolean(resolution.acceptMetadataExceptions) ||
+    row.needsMetadataVerification;
 
   return (
     <section className={cn(panelClassName, "space-y-4 p-4")}>
@@ -1119,6 +1128,16 @@ function ResolutionPanel({
         <Detail
           label="Exception types"
           value={row.exceptionTypes.length ? row.exceptionTypes.join("; ") : null}
+        />
+        <Detail
+          label="Metadata verification"
+          value={
+            row.needsMetadataVerification
+              ? "Needs Verification after import"
+              : row.metadataIssues?.length
+                ? row.metadataIssues.join("; ")
+                : null
+          }
         />
         <Detail label="Workbook notes" value={row.notes} />
         {row.disposition === "potential_update" ? (
@@ -1293,6 +1312,24 @@ function ResolutionPanel({
             options={[{ value: "", label: "Select status" }, ...STATUS_OPTIONS]}
             onChange={(event) => onChange({ status: event.target.value || null })}
           />
+        ) : null}
+
+        {canAcceptMetadataExceptions ? (
+          <label className="flex items-start gap-2 text-sm md:col-span-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={Boolean(resolution.acceptMetadataExceptions)}
+              onChange={(event) =>
+                onChange({ acceptMetadataExceptions: event.target.checked })
+              }
+            />
+            <span>
+              Exception-approve missing or ambiguous frequency/status metadata. Import keeps
+              original next-review dates, does not invent a frequency, defaults missing status to
+              Active, and marks the document Needs Verification (separate from review compliance).
+            </span>
+          </label>
         ) : null}
 
         <label className="space-y-1 text-sm font-medium md:col-span-2">

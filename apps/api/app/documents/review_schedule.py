@@ -58,7 +58,11 @@ def advance_by_frequency(
     return add_calendar_days(value, interval)
 
 
-def format_frequency_label(interval: int, unit: ReviewFrequencyUnit | str) -> str:
+def format_frequency_label(
+    interval: int | None, unit: ReviewFrequencyUnit | str
+) -> str:
+    if interval is None or not isinstance(interval, int) or isinstance(interval, bool) or interval < 1:
+        return "Not set"
     if unit == "years":
         if interval == 1:
             return "Annual"

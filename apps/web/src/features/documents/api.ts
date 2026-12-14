@@ -83,7 +83,7 @@ export type ControlledDocument = {
   revision: string | null;
   revisionLabel: string;
   revisionEffectiveDate: string | null;
-  reviewFrequencyDays: number;
+  reviewFrequencyDays: number | null;
   reviewFrequencyUnit: ReviewFrequencyUnit | string;
   reviewFrequencyLabel: string;
   dueNext: string | null;
@@ -95,6 +95,12 @@ export type ControlledDocument = {
   statusLabel: string;
   source: string;
   sourceId: string | null;
+  metadataVerificationStatus: "verified" | "needs_verification" | string;
+  metadataVerificationStatusLabel: string;
+  metadataIssues: string[];
+  metadataIssueLabels: string[];
+  metadataVerifiedAt: string | null;
+  metadataVerifiedBy: string | null;
   version: number;
   reviewCompliance: ReviewCompliance | string;
   reviewComplianceLabel: string;
@@ -113,7 +119,7 @@ export type ControlledDocumentCreateInput = {
   classificationId?: number | null;
   revision?: string | null;
   revisionEffectiveDate?: string | null;
-  reviewFrequencyDays: number;
+  reviewFrequencyDays?: number | null;
   reviewFrequencyUnit?: ReviewFrequencyUnit;
   dueNext?: string | null;
   lastCompletedOn?: string | null;
@@ -127,6 +133,7 @@ export type ControlledDocumentCreateInput = {
 export type ControlledDocumentUpdateInput = ControlledDocumentCreateInput & {
   version: number;
   scheduleChangeReason?: string | null;
+  confirmMetadataVerification?: boolean;
 };
 
 export function fetchSetup(): Promise<SetupStatus> {
@@ -635,7 +642,8 @@ export function updateControlledDocument(
     departmentId: body.departmentId,
     documentType: body.documentType,
     revision: body.revision,
-    reviewFrequencyDays: body.reviewFrequencyDays,
+    reviewFrequencyDays: body.reviewFrequencyDays ?? null,
+    reviewFrequencyUnit: body.reviewFrequencyUnit ?? "days",
     dueNext: body.dueNext ?? null,
     lastCompletedOn: body.lastCompletedOn ?? null,
     documentOwner: body.documentOwner,
@@ -643,7 +651,19 @@ export function updateControlledDocument(
     status: body.status ?? "active",
     scheduleChangeReason: body.scheduleChangeReason ?? null,
     requiresSecondaryApproval: body.requiresSecondaryApproval ?? false,
+    confirmMetadataVerification: body.confirmMetadataVerification ?? false,
   });
+}
+
+export function confirmControlledDocumentMetadata(
+  id: number,
+  body: { version: number },
+): Promise<ControlledDocument> {
+  return apiSend<ControlledDocument>(
+    "POST",
+    `/api/v1/documents/controlled-documents/${id}/confirm-metadata`,
+    { version: body.version },
+  );
 }
 
 export type ReviewStatus =
@@ -1058,6 +1078,7 @@ export type ImportRowResolution = {
   classificationId?: number | null;
   acknowledgeNonstandard?: boolean;
   acceptProposedMapping?: boolean;
+  acceptMetadataExceptions?: boolean;
   reviewFrequencyDays?: number | null;
   reviewFrequencyUnit?: "days" | "months" | "years" | null;
   confirmFrequency?: boolean;
@@ -1101,6 +1122,8 @@ export type ImportPreviewRow = {
   duplicateInWorkbook: boolean;
   warnings: ImportWarning[];
   exceptionTypes: string[];
+  metadataIssues: string[];
+  needsMetadataVerification: boolean;
   resolutionStatus: ImportResolutionStatus;
   importReady: boolean;
   resolutionReason: string | null;

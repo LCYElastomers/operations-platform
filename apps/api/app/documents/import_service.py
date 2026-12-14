@@ -28,6 +28,7 @@ from app.documents.register_service import (
     DocumentNotFoundError,
     DocumentRuleError,
     create_controlled_document,
+    mark_document_metadata_needs_verification,
     update_controlled_document,
 )
 from app.documents.schemas import (
@@ -379,10 +380,17 @@ def _assert_rows_importable(rows: list[ImportPreviewRowOut]) -> None:
                 "row_incomplete",
                 f"Excel row {row.excel_row} is missing required mapped fields.",
             )
-        if row.review_frequency_days is None or not row.review_frequency_unit:
+        if row.review_frequency_days is None:
+            # Exception-approved rows may omit frequency; they must carry Needs Verification.
+            if not row.needs_metadata_verification and not row.metadata_issues:
+                raise ImportServiceError(
+                    "row_incomplete",
+                    f"Excel row {row.excel_row} is missing review frequency.",
+                )
+        elif not row.review_frequency_unit:
             raise ImportServiceError(
                 "row_incomplete",
-                f"Excel row {row.excel_row} is missing review frequency.",
+                f"Excel row {row.excel_row} is missing review frequency unit.",
             )
         if not row.revision or not row.owner or not row.document_type or not row.status:
             raise ImportServiceError(
@@ -534,6 +542,8 @@ def _create_row(
     db: Session, row: ImportPreviewRowOut, *, actor: Actor, run_id: uuid.UUID
 ) -> ControlledDocumentOut:
     source_id = f"import:{run_id}:{row.excel_row}"[:200]
+    metadata_issues = list(row.metadata_issues or [])
+    needs_verification = bool(row.needs_metadata_verification or metadata_issues)
     created = create_controlled_document(
         db,
         ControlledDocumentCreate(
@@ -544,7 +554,8 @@ def _create_row(
             classification_id=row.classification_id,
             revision=(row.revision.strip() if row.revision and row.revision.strip() else None),
             revision_effective_date=row.effective_date,
-            review_frequency_days=row.review_frequency_days or 365,
+            # Do not invent a frequency when the workbook left it missing/ambiguous.
+            review_frequency_days=row.review_frequency_days,
             review_frequency_unit=row.review_frequency_unit or "days",  # type: ignore[arg-type]
             due_next=row.due_next,
             last_completed_on=None,
@@ -554,6 +565,10 @@ def _create_row(
             status=row.status or "active",
             source="spreadsheet",
             source_id=source_id,
+            metadata_verification_status=(
+                "needs_verification" if needs_verification else "verified"
+            ),
+            metadata_issues=metadata_issues if needs_verification else [],
             requires_secondary_approval=False,
         ),
         actor,
@@ -579,6 +594,20 @@ def _update_row(
         schedule_reason = SCHEDULE_CHANGE_REASON
     # Empty workbook notes leave existing notes unchanged (never silent overwrite).
     notes = current.notes if row.notes is None else row.notes
+    metadata_issues = list(row.metadata_issues or [])
+    needs_verification = bool(row.needs_metadata_verification or metadata_issues)
+    # Preserve an explicit null frequency from exception-approved rows; otherwise
+    # keep the register value when the workbook did not supply one.
+    if row.review_frequency_days is not None:
+        frequency_days = row.review_frequency_days
+    elif needs_verification and "missing_frequency" in metadata_issues:
+        frequency_days = None
+    elif needs_verification and "frequency_confirmation_required" in metadata_issues:
+        frequency_days = None
+    elif needs_verification and "unrecognized_frequency" in metadata_issues:
+        frequency_days = None
+    else:
+        frequency_days = current.review_frequency_days
     updated = update_controlled_document(
         db,
         current.id,
@@ -595,7 +624,7 @@ def _update_row(
                 else current.revision
             ),
             revision_effective_date=row.effective_date,
-            review_frequency_days=row.review_frequency_days or current.review_frequency_days,
+            review_frequency_days=frequency_days,
             review_frequency_unit=(
                 row.review_frequency_unit or current.review_frequency_unit  # type: ignore[arg-type]
             ),
@@ -607,9 +636,14 @@ def _update_row(
             status=row.status or current.status,
             requires_secondary_approval=current.requires_secondary_approval,
             schedule_change_reason=schedule_reason,
+            confirm_metadata_verification=False,
         ),
         actor,
     )
+    if needs_verification:
+        return mark_document_metadata_needs_verification(
+            db, current.id, metadata_issues=metadata_issues, actor=actor
+        )
     return updated
 
 

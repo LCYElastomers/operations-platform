@@ -217,7 +217,64 @@ def test_successful_import_creates_documents(app: FastAPI, db_session: Session) 
     assert document.due_next == dt.date(2027, 1, 15)
     assert document.review_frequency_unit == "years"
     assert document.review_frequency_days == 1
+    assert document.metadata_verification_status == "verified"
     assert approval.json()["summary"]["approvedCreates"] == 1
+
+
+@requires_postgres
+def test_exception_approved_import_preserves_due_date_and_marks_needs_verification(
+    app: FastAPI, db_session: Session
+) -> None:
+    client = _importer_client(app)
+    content = _workbook(
+        [
+            _row(
+                number="QMS-EXC-1",
+                title="Exception frequency import",
+                frequency="Biannually",
+                due=dt.datetime(2027, 3, 1),
+                status=None,
+            )
+        ]
+    )
+    approval, execute = _approve_and_execute(
+        client,
+        content,
+        resolutions={
+            "2": {
+                "acceptMetadataExceptions": True,
+                "reason": "Exception approved for ambiguous frequency.",
+            }
+        },
+    )
+    assert execute.status_code == 200, execute.text
+    assert execute.json()["createdCount"] == 1
+    document = db_session.scalar(
+        select(ControlledDocument).where(ControlledDocument.document_number == "QMS-EXC-1")
+    )
+    assert document is not None
+    assert document.review_frequency_days is None
+    assert document.due_next == dt.date(2027, 3, 1)
+    assert document.status == "active"
+    assert document.metadata_verification_status == "needs_verification"
+    assert "frequency_confirmation_required" in (document.metadata_issues or [])
+    assert "missing_status" in (document.metadata_issues or [])
+    assert approval.json()["summary"]["approvedCreates"] == 1
+
+    app.dependency_overrides[get_user_principal] = lambda: as_user(
+        P.DOCUMENT_CONTROL_IMPORT, P.DOCUMENT_CONTROL_EDIT
+    )
+    confirm = client.post(
+        f"/api/v1/documents/controlled-documents/{document.id}/confirm-metadata",
+        json={"version": document.version},
+        headers=HEADERS,
+    )
+    assert confirm.status_code == 200, confirm.text
+    body = confirm.json()
+    assert body["metadataVerificationStatus"] == "verified"
+    assert body["metadataIssues"] == []
+    assert body["dueNext"] == "2027-03-01"
+    assert body["reviewCompliance"] in {"current", "due_soon", "overdue", "unscheduled"}
 
 
 @requires_postgres

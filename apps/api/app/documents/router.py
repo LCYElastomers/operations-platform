@@ -50,6 +50,7 @@ from app.documents.schemas import (
     ClassificationUpdate,
     ComplianceDashboardOut,
     ControlledDocumentArchive,
+    ControlledDocumentConfirmMetadata,
     ControlledDocumentCreate,
     ControlledDocumentListOut,
     ControlledDocumentOut,
@@ -724,6 +725,30 @@ def update_controlled_document(
         return _commit(
             db,
             register_service.update_controlled_document(db, document_id, body, _actor(editor)),
+        )
+    except (
+        register_service.DocumentNotFoundError,
+        register_service.DocumentRuleError,
+        register_service.DocumentConflictError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/controlled-documents/{document_id}/confirm-metadata",
+    response_model=ControlledDocumentOut,
+)
+def confirm_controlled_document_metadata(
+    editor: Editor, db: Db, document_id: int, body: ControlledDocumentConfirmMetadata
+) -> ControlledDocumentOut:
+    try:
+        return _commit(
+            db,
+            register_service.confirm_document_metadata(
+                db, document_id, body, _actor(editor)
+            ),
         )
     except (
         register_service.DocumentNotFoundError,
