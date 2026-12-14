@@ -40,6 +40,7 @@ import {
   type ReviewCompliance,
   type ReviewFrequencyUnit,
 } from "./api";
+import { PRODUCTION_DEPARTMENT_CODE, workspaceToDepartmentScope } from "./workspace";
 
 type Draft = {
   documentNumber: string;
@@ -488,9 +489,17 @@ function DocumentListSkeleton() {
 export function DocumentsRegisterPage({
   title,
   description,
+  workspace = "all",
+  defaultDocumentType = "",
+  lockDepartmentScope = false,
 }: {
   title: string;
   description?: string;
+  workspace?: "all" | "production" | "departments";
+  /** When set (e.g. "sop"), seeds the type filter. */
+  defaultDocumentType?: string;
+  /** Hide department filter when the workspace already scopes departments. */
+  lockDepartmentScope?: boolean;
 }) {
   const { has } = usePermissions();
   const queryClient = useQueryClient();
@@ -501,7 +510,7 @@ export function DocumentsRegisterPage({
   const [q, setQ] = useState("");
   const [draftQ, setDraftQ] = useState("");
   const [departmentId, setDepartmentId] = useState("");
-  const [documentType, setDocumentType] = useState("");
+  const [documentType, setDocumentType] = useState(defaultDocumentType);
   const [classificationId, setClassificationId] = useState("");
   const [reviewStatus, setReviewStatus] = useState<ReviewCompliance | "all">("all");
   const [status, setStatus] = useState<DocumentStatus | "all">("active");
@@ -525,16 +534,33 @@ export function DocumentsRegisterPage({
     queryKey: ["documents", "document-types"],
     queryFn: fetchDocumentTypes,
   });
+  const departmentScope = workspaceToDepartmentScope(workspace);
+  const scopedDepartments = (departments.data?.departments ?? []).filter((d) => {
+    if (workspace === "production") return d.code === PRODUCTION_DEPARTMENT_CODE;
+    if (workspace === "departments") return d.code !== PRODUCTION_DEPARTMENT_CODE;
+    return true;
+  });
+
   const documents = useQuery({
     queryKey: [
       "documents",
       "controlled-documents",
-      { q, departmentId, documentType, classificationId, reviewStatus, status },
+      {
+        q,
+        departmentId,
+        departmentScope,
+        documentType,
+        classificationId,
+        reviewStatus,
+        status,
+        workspace,
+      },
     ],
     queryFn: () =>
       fetchControlledDocuments({
         q: q || undefined,
         departmentId: departmentId ? Number(departmentId) : undefined,
+        departmentScope,
         documentType: documentType || undefined,
         classificationId: classificationId ? Number(classificationId) : undefined,
         reviewStatus,
@@ -606,7 +632,7 @@ export function DocumentsRegisterPage({
     setDraftQ("");
     setQ("");
     setDepartmentId("");
-    setDocumentType("");
+    setDocumentType(defaultDocumentType);
     setClassificationId("");
     setReviewStatus("all");
     setStatus("active");
@@ -624,8 +650,16 @@ export function DocumentsRegisterPage({
     status !== "active";
 
   const departmentOptions = [
-    { value: "", label: "All departments" },
-    ...(departments.data?.departments.map((d) => ({
+    {
+      value: "",
+      label:
+        workspace === "production"
+          ? "Production"
+          : workspace === "departments"
+            ? "All non-Production departments"
+            : "All departments",
+    },
+    ...(scopedDepartments.map((d) => ({
       value: String(d.id),
       label: d.name,
     })) ?? []),
@@ -657,12 +691,16 @@ export function DocumentsRegisterPage({
               className="pointer-coarse:h-11"
               onClick={() => {
                 setCreating(true);
+                const preferredDept =
+                  scopedDepartments.find((d) =>
+                    workspace === "production"
+                      ? d.code === PRODUCTION_DEPARTMENT_CODE
+                      : true,
+                  ) ?? scopedDepartments[0];
                 setForm({
                   ...EMPTY_DRAFT,
-                  documentType: types.data?.defaultCode ?? "sop",
-                  departmentId: departments.data?.departments[0]
-                    ? String(departments.data.departments[0].id)
-                    : "",
+                  documentType: defaultDocumentType || types.data?.defaultCode || "sop",
+                  departmentId: preferredDept ? String(preferredDept.id) : "",
                   classificationId: classifications.data?.classifications[0]
                     ? String(classifications.data.classifications[0].id)
                     : "",
@@ -701,13 +739,15 @@ export function DocumentsRegisterPage({
               if (e.key === "Enter") setQ(draftQ.trim());
             }}
           />
-          <FilterSelect
-            label="Department"
-            value={departmentId}
-            options={departmentOptions}
-            placeholder={false}
-            onChange={(e) => setDepartmentId(e.target.value)}
-          />
+          {!lockDepartmentScope || workspace === "departments" ? (
+            <FilterSelect
+              label="Department"
+              value={departmentId}
+              options={departmentOptions}
+              placeholder={false}
+              onChange={(e) => setDepartmentId(e.target.value)}
+            />
+          ) : null}
           <FilterSelect
             label="Review status"
             value={reviewStatus}
@@ -943,7 +983,7 @@ export function DocumentsRegisterPage({
           setForm={setForm}
           error={formError}
           pending={create.isPending}
-          departments={departments.data?.departments ?? []}
+          departments={scopedDepartments}
           classifications={classifications.data?.classifications ?? []}
           types={types.data?.documentTypes ?? []}
           onCancel={() => setCreating(false)}
@@ -971,7 +1011,7 @@ export function DocumentsRegisterPage({
             setForm={setForm}
             error={formError}
             pending={update.isPending}
-            departments={departments.data?.departments ?? []}
+            departments={scopedDepartments}
             classifications={classifications.data?.classifications ?? []}
             types={types.data?.documentTypes ?? []}
             originalDueNext={editing.dueNext}

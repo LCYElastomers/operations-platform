@@ -26,9 +26,10 @@ describe("Review Tracker start-new-review wiring", () => {
     expect(page).toContain("Final signer / assigned reviewer");
   });
 
-  it("deep-links overview Start New Review into the tracker create flow", () => {
+  it("deep-links overview Start New Review into workspace create flows", () => {
     const overview = readFileSync(join(__dirname, "overview-page.tsx"), "utf8");
-    expect(overview).toContain('href="/documents/reviews?start=1"');
+    expect(overview).toContain('"/documents/production/planning?start=1"');
+    expect(overview).toContain('"/documents/departments/reviews?start=1"');
     expect(overview).toContain("Start New Review");
   });
 });

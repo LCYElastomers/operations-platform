@@ -352,27 +352,88 @@ export const navigation: NavSection[] = [
             status: "in-development",
             requires: { all: ["documentControl.view"] },
             description:
-              "Compliance dashboard for active controlled documents: KPIs, charts, and an actionable review list.",
+              "Plant-wide compliance dashboard for all departments: KPIs, charts, and actionable reviews. Opens Production SOP and Department Document workspaces.",
           },
           {
-            id: "document-control-register",
-            label: "Document Register",
-            href: "/documents/register",
-            icon: ClipboardList,
-            status: "in-development",
-            requires: { all: ["documentControl.view"] },
-            description:
-              "Searchable register of controlled documents: ownership, revision, review due dates and SharePoint links.",
+            id: "document-control-production",
+            label: "Production SOPs",
+            children: [
+              {
+                id: "document-control-production-register",
+                label: "SOP Register",
+                href: "/documents/production",
+                exact: true,
+                icon: ClipboardList,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description:
+                  "Production (PROD) SOP register: ownership, revision, review due dates, and SharePoint links.",
+              },
+              {
+                id: "document-control-production-planning",
+                label: "Review Planning",
+                href: "/documents/production/planning",
+                icon: ClipboardCheck,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description:
+                  "Plan and start Production SOP review cycles. Schedule reviews against the Production register.",
+              },
+              {
+                id: "document-control-production-reviews",
+                label: "Review Assignments",
+                href: "/documents/production/reviews",
+                icon: Users,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description:
+                  "Open Production SOP reviews with shift/group assignments, employee completion, and packets.",
+              },
+              {
+                id: "document-control-production-history",
+                label: "Review History",
+                href: "/documents/production/history",
+                icon: ClipboardCheck,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description: "Completed Production SOP review cycles (read-only history).",
+              },
+            ],
           },
           {
-            id: "document-control-reviews",
-            label: "Reviews",
-            href: "/documents/reviews",
-            icon: ClipboardCheck,
-            status: "in-development",
-            requires: { all: ["documentControl.view"] },
-            description:
-              "Review tracker for due and open cycles, plus full review lifecycle from scheduling through sign-off and approval.",
+            id: "document-control-department-docs",
+            label: "Department Documents",
+            children: [
+              {
+                id: "document-control-dept-register",
+                label: "Document Register",
+                href: "/documents/departments/register",
+                icon: ClipboardList,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description:
+                  "Non-Production controlled documents (including plant-wide): ownership, revision, and due dates.",
+              },
+              {
+                id: "document-control-dept-reviews",
+                label: "Reviews",
+                href: "/documents/departments/reviews",
+                icon: ClipboardCheck,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description:
+                  "Review tracker for non-Production documents using the standard assigned-reviewer workflow.",
+              },
+              {
+                id: "document-control-dept-history",
+                label: "Review History",
+                href: "/documents/departments/history",
+                icon: ClipboardCheck,
+                status: "in-development",
+                requires: { all: ["documentControl.view"] },
+                description: "Completed non-Production document review cycles (read-only history).",
+              },
+            ],
           },
           {
             id: "document-control-reports",

@@ -24,8 +24,13 @@ const requiredRoutes = [
   "/safety/psm/reports",
   "/safety/psm/settings",
   "/documents",
-  "/documents/register",
-  "/documents/reviews",
+  "/documents/production",
+  "/documents/production/planning",
+  "/documents/production/reviews",
+  "/documents/production/history",
+  "/documents/departments/register",
+  "/documents/departments/reviews",
+  "/documents/departments/history",
   "/documents/reports",
   "/documents/departments",
   "/environmental",
@@ -188,9 +193,24 @@ describe("navigation config", () => {
         .map((child) => [child.label, child.href]),
     ).toEqual([
       ["Overview", "/documents"],
-      ["Document Register", "/documents/register"],
-      ["Reviews", "/documents/reviews"],
       ["Reports", "/documents/reports"],
+    ]);
+    const production = documents?.children?.find(
+      (child) => child.id === "document-control-production",
+    );
+    expect(production?.children?.map((child) => [child.label, child.href])).toEqual([
+      ["SOP Register", "/documents/production"],
+      ["Review Planning", "/documents/production/planning"],
+      ["Review Assignments", "/documents/production/reviews"],
+      ["Review History", "/documents/production/history"],
+    ]);
+    const deptDocs = documents?.children?.find(
+      (child) => child.id === "document-control-department-docs",
+    );
+    expect(deptDocs?.children?.map((child) => [child.label, child.href])).toEqual([
+      ["Document Register", "/documents/departments/register"],
+      ["Reviews", "/documents/departments/reviews"],
+      ["Review History", "/documents/departments/history"],
     ]);
     const admin = documents?.children?.find((child) => child.id === "document-control-administration");
     expect(admin?.children?.map((child) => [child.label, child.href, child.requires?.all])).toEqual([

@@ -227,6 +227,8 @@ describe("DocumentsOverviewPage", () => {
     expect(container.textContent).not.toContain("SOP-2");
     expect(container.textContent).toContain("Manage Review");
     expect(container.querySelector('a[href="/documents/reviews/9"]')).toBeTruthy();
+    expect(container.querySelector('a[href="/documents/production"]')).toBeTruthy();
+    expect(container.querySelector('a[href="/documents/departments/register"]')).toBeTruthy();
     expect(container.textContent).toContain("View All");
     expect(container.textContent).toContain("Classification");
     expect(container.textContent).toContain("Assigned reviewer");

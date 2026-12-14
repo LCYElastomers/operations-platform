@@ -66,8 +66,9 @@ describe("navigation by permission", () => {
       filterNavigation(navigation, granted("app.view", "documentControl.view")),
     );
     expect(withView).toContain("/documents");
-    expect(withView).toContain("/documents/register");
-    expect(withView).toContain("/documents/reviews");
+    expect(withView).toContain("/documents/production");
+    expect(withView).toContain("/documents/departments/register");
+    expect(withView).toContain("/documents/departments/reviews");
     expect(withView).not.toContain("/documents/reports");
     expect(withView).not.toContain("/documents/departments");
     const withExport = hrefs(

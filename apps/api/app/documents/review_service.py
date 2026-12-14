@@ -31,6 +31,7 @@ from app.documents.reference import (
     REVIEW_COMPLIANCE_LABELS,
     REVIEW_OUTCOMES,
     REVIEW_STATUSES,
+    DepartmentScope,
     format_revision_display,
 )
 from app.documents.register_service import DocumentNotFoundError, review_compliance
@@ -717,7 +718,15 @@ def next_step(review: DocumentReview, *, pending_assignment_count: int = 0) -> N
     )
 
 
-def list_tracker(db: Session, *, today: dt.date | None = None) -> ReviewTrackerOut:
+def list_tracker(
+    db: Session,
+    *,
+    today: dt.date | None = None,
+    department_scope: DepartmentScope = "all",
+) -> ReviewTrackerOut:
+    from app.documents.department_scope import apply_department_scope
+    from app.documents.models import Department
+
     as_of = today or site_today(dt.datetime.now(dt.UTC))
     soon = as_of + dt.timedelta(days=DUE_SOON_DAYS)
     open_review_id_sq = (
@@ -748,6 +757,9 @@ def list_tracker(db: Session, *, today: dt.date | None = None) -> ReviewTrackerO
             ControlledDocument.document_number,
             ControlledDocument.id,
         )
+    )
+    statement = apply_department_scope(
+        statement, department_scope=department_scope, department_code_column=Department.code
     )
     rows = list(db.execute(statement).unique())
     open_ids = [review_id for _doc, review_id in rows if review_id is not None]
@@ -802,6 +814,41 @@ def list_tracker(db: Session, *, today: dt.date | None = None) -> ReviewTrackerO
             )
         )
     return ReviewTrackerOut(items=items)
+
+
+def list_review_history(
+    db: Session,
+    *,
+    department_scope: DepartmentScope = "all",
+    limit: int = 100,
+) -> DocumentReviewListOut:
+    """Completed review cycles for a workspace (read-only history)."""
+    from app.documents.department_scope import apply_department_scope
+    from app.documents.models import Department
+
+    capped = max(1, min(limit, 500))
+    statement = (
+        select(DocumentReview)
+        .join(ControlledDocument, ControlledDocument.id == DocumentReview.document_id)
+        .join(Department, Department.id == ControlledDocument.department_id)
+        .options(
+            joinedload(DocumentReview.document).joinedload(ControlledDocument.department),
+            joinedload(DocumentReview.actions),
+        )
+        .where(DocumentReview.status == "completed")
+        .order_by(
+            DocumentReview.completed_at.desc().nulls_last(),
+            DocumentReview.id.desc(),
+        )
+        .limit(capped)
+    )
+    statement = apply_department_scope(
+        statement, department_scope=department_scope, department_code_column=Department.code
+    )
+    reviews = list(db.scalars(statement).unique())
+    today = site_today(dt.datetime.now(dt.UTC))
+    names = _names_for_reviews(db, reviews)
+    return DocumentReviewListOut(reviews=[_out(row, names=names, today=today) for row in reviews])
 
 
 def list_document_reviews(db: Session, document_id: int) -> DocumentReviewListOut:

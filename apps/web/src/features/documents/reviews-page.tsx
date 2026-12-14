@@ -29,6 +29,11 @@ import {
   type ReviewTrackerItem,
 } from "./api";
 import { ReviewerSelect } from "./reviewer-select";
+import {
+  PRODUCTION_DEPARTMENT_CODE,
+  workspacePaths,
+  workspaceToDepartmentScope,
+} from "./workspace";
 
 /** Matches API EMPLOYEE_REVIEW_WINDOW_DAYS — document anniversary stays separate. */
 const EMPLOYEE_REVIEW_WINDOW_DAYS = 14;
@@ -128,15 +133,25 @@ function AssigneeChecklist({
 export function DocumentsReviewsPage({
   title,
   description,
+  workspace = "all",
+  mode = "tracker",
+  enableGroupAssignment = true,
 }: {
   title: string;
   description?: string;
+  workspace?: "all" | "production" | "departments";
+  /** planning = schedule focus; assignments = open reviews; tracker = full. */
+  mode?: "tracker" | "planning" | "assignments";
+  /** Production shift/group assignment on create (optional for department workspace). */
+  enableGroupAssignment?: boolean;
 }) {
   const { has } = usePermissions();
   const canManageReviews = has("documentControl.manageReviews");
   const queryClient = useQueryClient();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const departmentScope = workspaceToDepartmentScope(workspace);
+  const paths = workspacePaths(workspace);
 
   const [draftQ, setDraftQ] = useState("");
   const [q, setQ] = useState("");
@@ -152,20 +167,20 @@ export function DocumentsReviewsPage({
   });
 
   const tracker = useQuery({
-    queryKey: ["documents", "reviews", "tracker"],
-    queryFn: fetchReviewTracker,
+    queryKey: ["documents", "reviews", "tracker", departmentScope],
+    queryFn: () => fetchReviewTracker({ departmentScope }),
   });
 
   const groups = useQuery({
     queryKey: ["documents", "review-groups", "reference"],
     queryFn: fetchReviewGroupReference,
-    enabled: creating && canManageReviews,
+    enabled: creating && canManageReviews && enableGroupAssignment,
   });
 
   const employees = useQuery({
     queryKey: ["documents", "review-employees", "reference"],
     queryFn: fetchReviewEmployeeReference,
-    enabled: creating && canManageReviews,
+    enabled: creating && canManageReviews && enableGroupAssignment,
   });
 
   const eligibleDocuments = useMemo(() => {
@@ -184,7 +199,7 @@ export function DocumentsReviewsPage({
     setCreating(true);
   };
 
-  // Deep-link from overview: /documents/reviews?start=1 or ?documentId=123
+  // Deep-link: ?start=1 or ?documentId=123 on any workspace tracker/planning URL
   useEffect(() => {
     if (!canManageReviews || !tracker.data) return;
     const start = searchParams.get("start");
@@ -194,7 +209,8 @@ export function DocumentsReviewsPage({
       ? eligibleDocuments.find((item) => String(item.documentId) === documentIdParam)
       : null;
     openCreate(match ?? null);
-    router.replace("/documents/reviews", { scroll: false });
+    const basePath = mode === "planning" ? paths.planning : paths.assignments;
+    router.replace(basePath, { scroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open once when tracker loads
   }, [canManageReviews, tracker.data, searchParams]);
 
@@ -203,14 +219,15 @@ export function DocumentsReviewsPage({
       createDocumentReview(Number(body.documentId), {
         assignedReviewerUserId: body.assignedReviewerUserId.trim(),
         dueDate: body.dueDate || null,
-        groupIds: body.groupIds,
-        employeeIds: body.employeeIds,
+        groupIds: enableGroupAssignment ? body.groupIds : [],
+        employeeIds: enableGroupAssignment ? body.employeeIds : [],
       }),
     onSuccess: (review) => {
       toast("success", "Review started");
       setCreating(false);
       setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ["documents", "reviews"] });
+      // Preserve global review-detail bookmark URL.
       router.push(`/documents/reviews/${review.id}`);
     },
     onError: (error) => setFormError(error),
@@ -228,6 +245,7 @@ export function DocumentsReviewsPage({
     const items = tracker.data?.items ?? [];
     const needle = q.trim().toLowerCase();
     return items.filter((item) => {
+      if (mode === "assignments" && !item.openReviewId) return false;
       if (needle) {
         const hay = `${item.documentNumber} ${item.title}`.toLowerCase();
         if (!hay.includes(needle)) return false;
@@ -239,7 +257,7 @@ export function DocumentsReviewsPage({
       if (reviewCompliance !== "all" && item.reviewCompliance !== reviewCompliance) return false;
       return true;
     });
-  }, [tracker.data?.items, q, departmentId, reviewCompliance, departmentByCode]);
+  }, [tracker.data?.items, q, departmentId, reviewCompliance, departmentByCode, mode]);
 
   const columns = useMemo<DataTableColumn<ReviewTrackerItem>[]>(
     () => [
@@ -341,11 +359,25 @@ export function DocumentsReviewsPage({
   const filtersActive = Boolean(q) || Boolean(departmentId) || reviewCompliance !== "all";
 
   const departmentOptions = [
-    { value: "", label: "All departments" },
-    ...(departments.data?.departments.map((d) => ({
-      value: String(d.id),
-      label: d.name,
-    })) ?? []),
+    {
+      value: "",
+      label:
+        workspace === "production"
+          ? "Production"
+          : workspace === "departments"
+            ? "All non-Production"
+            : "All departments",
+    },
+    ...((departments.data?.departments ?? [])
+      .filter((d) => {
+        if (workspace === "production") return d.code === PRODUCTION_DEPARTMENT_CODE;
+        if (workspace === "departments") return d.code !== PRODUCTION_DEPARTMENT_CODE;
+        return true;
+      })
+      .map((d) => ({
+        value: String(d.id),
+        label: d.name,
+      })) ?? []),
   ];
 
   const selectedDocument = eligibleDocuments.find(
@@ -508,69 +540,78 @@ export function DocumentsReviewsPage({
             onChange={(e) => setCreateForm({ ...createForm, dueDate: e.target.value })}
           />
 
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Shift groups</p>
-            <p className="text-xs text-muted-foreground">
-              Example: A Reaction. Multiple groups are supported. Membership is snapshotted onto
-              the first review round.
-            </p>
-            {groups.isPending ? (
-              <p className="text-sm text-muted-foreground">Loading groups…</p>
-            ) : (
-              <AssigneeChecklist
-                items={(groups.data?.groups ?? [])
-                  .filter((group) => group.active)
-                  .map((group) => ({
-                    id: group.id,
-                    title: group.name,
-                    detail: `${group.code} · ${group.shiftLabel} · ${group.functionLabel}`,
-                  }))}
-                selected={createForm.groupIds}
-                empty="No active review groups are available. Create groups under Assignment Groups first."
-                onToggle={(id, checked) =>
-                  setCreateForm((current) => ({
-                    ...current,
-                    groupIds: checked
-                      ? current.groupIds.filter((row) => row !== id)
-                      : [...current.groupIds, id],
-                  }))
-                }
-              />
-            )}
-            {fieldError(formError, "groupIds") ? (
-              <p className="text-sm text-destructive">{fieldError(formError, "groupIds")}</p>
-            ) : null}
-          </div>
+          {enableGroupAssignment ? (
+            <>
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Shift groups</p>
+                <p className="text-xs text-muted-foreground">
+                  Example: A Reaction. Multiple groups are supported. Membership is snapshotted onto
+                  the first review round.
+                </p>
+                {groups.isPending ? (
+                  <p className="text-sm text-muted-foreground">Loading groups…</p>
+                ) : (
+                  <AssigneeChecklist
+                    items={(groups.data?.groups ?? [])
+                      .filter((group) => group.active)
+                      .map((group) => ({
+                        id: group.id,
+                        title: group.name,
+                        detail: `${group.code} · ${group.shiftLabel} · ${group.functionLabel}`,
+                      }))}
+                    selected={createForm.groupIds}
+                    empty="No active review groups are available. Create groups under Assignment Groups first."
+                    onToggle={(id, checked) =>
+                      setCreateForm((current) => ({
+                        ...current,
+                        groupIds: checked
+                          ? current.groupIds.filter((row) => row !== id)
+                          : [...current.groupIds, id],
+                      }))
+                    }
+                  />
+                )}
+                {fieldError(formError, "groupIds") ? (
+                  <p className="text-sm text-destructive">{fieldError(formError, "groupIds")}</p>
+                ) : null}
+              </div>
 
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Individual employees (optional)</p>
-            {employees.isPending ? (
-              <p className="text-sm text-muted-foreground">Loading employees…</p>
-            ) : (
-              <AssigneeChecklist
-                items={(employees.data?.employees ?? [])
-                  .filter((employee) => employee.active)
-                  .map((employee) => ({
-                    id: employee.id,
-                    title: employee.fullName,
-                    detail: employee.employeeNumber ?? "No employee #",
-                  }))}
-                selected={createForm.employeeIds}
-                empty="No active employees on the roster."
-                onToggle={(id, checked) =>
-                  setCreateForm((current) => ({
-                    ...current,
-                    employeeIds: checked
-                      ? current.employeeIds.filter((row) => row !== id)
-                      : [...current.employeeIds, id],
-                  }))
-                }
-              />
-            )}
-            {fieldError(formError, "employeeIds") ? (
-              <p className="text-sm text-destructive">{fieldError(formError, "employeeIds")}</p>
-            ) : null}
-          </div>
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Individual employees (optional)</p>
+                {employees.isPending ? (
+                  <p className="text-sm text-muted-foreground">Loading employees…</p>
+                ) : (
+                  <AssigneeChecklist
+                    items={(employees.data?.employees ?? [])
+                      .filter((employee) => employee.active)
+                      .map((employee) => ({
+                        id: employee.id,
+                        title: employee.fullName,
+                        detail: employee.employeeNumber ?? "No employee #",
+                      }))}
+                    selected={createForm.employeeIds}
+                    empty="No active employees on the roster."
+                    onToggle={(id, checked) =>
+                      setCreateForm((current) => ({
+                        ...current,
+                        employeeIds: checked
+                          ? current.employeeIds.filter((row) => row !== id)
+                          : [...current.employeeIds, id],
+                      }))
+                    }
+                  />
+                )}
+                {fieldError(formError, "employeeIds") ? (
+                  <p className="text-sm text-destructive">{fieldError(formError, "employeeIds")}</p>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Department document reviews use the standard assigned-reviewer workflow. Production
+              shift/group assignments are not required here.
+            </p>
+          )}
 
           {formError != null &&
             !fieldError(formError, "assignedReviewerUserId") &&

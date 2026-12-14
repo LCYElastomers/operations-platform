@@ -1,18 +1,23 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { getNavItem } from "@/config/navigation";
 import { DocumentsReviewsPage } from "@/features/documents/reviews-page";
 
 const TITLE = "Reviews";
 
 export const metadata: Metadata = { title: TITLE };
 
+/** Legacy plant-wide tracker URL (bookmarks). Prefer workspace routes in nav. */
 export default function DocumentsReviewsRoute() {
-  const item = getNavItem("/documents/reviews");
   return (
     <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading reviews…</div>}>
-      <DocumentsReviewsPage title={TITLE} description={item.description} />
+      <DocumentsReviewsPage
+        title={TITLE}
+        description="Plant-wide review tracker. Prefer Production SOPs or Department Documents workspaces for scoped work. Review detail links remain /documents/reviews/[id]."
+        workspace="all"
+        mode="tracker"
+        enableGroupAssignment
+      />
     </Suspense>
   );
 }

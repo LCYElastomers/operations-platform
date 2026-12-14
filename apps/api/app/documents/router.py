@@ -701,15 +701,28 @@ def list_controlled_documents(
     db: Db,
     q: Annotated[str | None, Query(max_length=200)] = None,
     department_id: Annotated[int | None, Query(ge=1)] = None,
+    department_scope: Annotated[str | None, Query(alias="departmentScope")] = None,
     document_type: Annotated[str | None, Query(max_length=50)] = None,
     classification_id: Annotated[int | None, Query(ge=1)] = None,
     review_status: Annotated[ReviewComplianceFilter, Query()] = "all",
     status_filter: Annotated[DocumentStatusFilter, Query(alias="status")] = "active",
 ) -> ControlledDocumentListOut:
+    from app.documents.department_scope import parse_department_scope
+
+    try:
+        scope = parse_department_scope(department_scope)
+    except ValueError:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "department_scope_invalid",
+            "departmentScope must be all, production, or departments.",
+            field="departmentScope",
+        ) from None
     return register_service.list_controlled_documents(
         db,
         q=q,
         department_id=department_id,
+        department_scope=scope,
         document_type=document_type,
         classification_id=classification_id,
         review_compliance_filter=review_status,
@@ -841,8 +854,44 @@ def _review_write_errors() -> tuple[type[BaseException], ...]:
 
 
 @router.get("/reviews/tracker", response_model=ReviewTrackerOut)
-def get_review_tracker(_viewer: Viewer, db: Db) -> ReviewTrackerOut:
-    return review_service.list_tracker(db)
+def get_review_tracker(
+    _viewer: Viewer,
+    db: Db,
+    department_scope: Annotated[str | None, Query(alias="departmentScope")] = None,
+) -> ReviewTrackerOut:
+    from app.documents.department_scope import parse_department_scope
+
+    try:
+        scope = parse_department_scope(department_scope)
+    except ValueError:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "department_scope_invalid",
+            "departmentScope must be all, production, or departments.",
+            field="departmentScope",
+        ) from None
+    return review_service.list_tracker(db, department_scope=scope)
+
+
+@router.get("/reviews/history", response_model=DocumentReviewListOut)
+def get_review_history(
+    _viewer: Viewer,
+    db: Db,
+    department_scope: Annotated[str | None, Query(alias="departmentScope")] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> DocumentReviewListOut:
+    from app.documents.department_scope import parse_department_scope
+
+    try:
+        scope = parse_department_scope(department_scope)
+    except ValueError:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "department_scope_invalid",
+            "departmentScope must be all, production, or departments.",
+            field="departmentScope",
+        ) from None
+    return review_service.list_review_history(db, department_scope=scope, limit=limit)
 
 
 @router.get("/reviewers", response_model=EligibleReviewerListOut)

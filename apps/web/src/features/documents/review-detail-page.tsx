@@ -590,7 +590,14 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         status={<StatusBadge tone="info">{review.statusLabel}</StatusBadge>}
         actions={
           <span className="flex flex-wrap gap-2">
-            <Link href="/documents/reviews" className={cn(buttonVariants({ variant: "outline" }))}>
+            <Link
+              href={
+                review.departmentCode === "PROD"
+                  ? "/documents/production/reviews"
+                  : "/documents/departments/reviews"
+              }
+              className={cn(buttonVariants({ variant: "outline" }))}
+            >
               Back to tracker
             </Link>
             {canExport ? (
@@ -698,6 +705,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         ) : null}
       </Panel>
 
+      {review.departmentCode === "PROD" || rounds.length > 0 ? (
       <Panel className="space-y-4 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -709,7 +717,10 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             </p>
           </div>
           <span className="flex flex-wrap gap-2">
-            {canManageReviews && !isCompleted && rounds.length === 0 ? (
+            {canManageReviews &&
+            !isCompleted &&
+            rounds.length === 0 &&
+            review.departmentCode === "PROD" ? (
               <Button variant="outline" size="sm" onClick={() => openRoundDialog("create")}>
                 Assign review round
               </Button>
@@ -794,6 +805,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           ))
         )}
       </Panel>
+      ) : null}
 
       {isCompleted ? (
         <Panel className="space-y-3 p-4">

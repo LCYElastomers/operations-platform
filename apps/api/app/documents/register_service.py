@@ -39,6 +39,7 @@ from app.documents.reference import (
     NONSTANDARD_DOCUMENT_NUMBERS,
     REVIEW_COMPLIANCE_LABELS,
     REVIEW_FREQUENCY_UNITS,
+    DepartmentScope,
     ReviewComplianceCode,
     format_revision_display,
 )
@@ -530,12 +531,15 @@ def list_controlled_documents(
     *,
     q: str | None = None,
     department_id: int | None = None,
+    department_scope: DepartmentScope = "all",
     document_type: str | None = None,
     classification_id: int | None = None,
     review_compliance_filter: ReviewComplianceFilter = "all",
     status: DocumentStatusFilter = "active",
     today: dt.date | None = None,
 ) -> ControlledDocumentListOut:
+    from app.documents.department_scope import apply_department_scope
+
     as_of = today or site_today(dt.datetime.now(dt.UTC))
     soon = as_of + dt.timedelta(days=DUE_SOON_DAYS)
     statement = (
@@ -557,6 +561,7 @@ def list_controlled_documents(
         statement = statement.where(ControlledDocument.status == "archived")
     # "all" → no status filter
 
+    statement = apply_department_scope(statement, department_scope=department_scope)
     if department_id is not None:
         statement = statement.where(ControlledDocument.department_id == department_id)
     if document_type:

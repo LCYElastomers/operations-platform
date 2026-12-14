@@ -328,7 +328,11 @@ export function DocumentsOverviewPage({
           if (canManageReviews) {
             return (
               <Link
-                href="/documents/reviews?start=1"
+                href={
+                  item.departmentCode === "PROD"
+                    ? "/documents/production/planning?start=1"
+                    : "/documents/departments/reviews?start=1"
+                }
                 className={cn(
                   buttonVariants({ size: "sm", variant: "outline" }),
                   "whitespace-nowrap",
@@ -356,18 +360,18 @@ export function DocumentsOverviewPage({
         actions={
           <span className="flex flex-wrap gap-2">
             <Link
-              href="/documents/register"
+              href="/documents/production"
               className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
             >
               <ClipboardList />
-              Register
+              Production SOPs
             </Link>
             <Link
-              href="/documents/reviews"
+              href="/documents/departments/register"
               className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-11")}
             >
               <ClipboardCheck />
-              Reviews
+              Department Documents
             </Link>
           </span>
         }
@@ -615,10 +619,16 @@ export function DocumentsOverviewPage({
                   </Button>
                 )}
                 <Link
-                  href="/documents/register"
+                  href="/documents/production"
                   className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
                 >
-                  Open register
+                  Production SOPs
+                </Link>
+                <Link
+                  href="/documents/departments/register"
+                  className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
+                >
+                  Department Docs
                 </Link>
               </div>
             </div>
@@ -859,7 +869,10 @@ function Charts({
       Clear Filters
     </Button>
   ) : (
-    <Link href="/documents/register" className={buttonVariants({ variant: "outline", size: "sm" })}>
+    <Link
+      href="/documents/departments/register"
+      className={buttonVariants({ variant: "outline", size: "sm" })}
+    >
       Open register
     </Link>
   );

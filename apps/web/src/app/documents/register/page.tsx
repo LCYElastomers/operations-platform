@@ -1,13 +1,18 @@
 import type { Metadata } from "next";
 
-import { getNavItem } from "@/config/navigation";
 import { DocumentsRegisterPage } from "@/features/documents/register-page";
 
 const TITLE = "Document Register";
 
 export const metadata: Metadata = { title: TITLE };
 
+/** Legacy plant-wide register URL (bookmarks). Prefer workspace routes in nav. */
 export default function DocumentsRegisterRoute() {
-  const item = getNavItem("/documents/register");
-  return <DocumentsRegisterPage title={TITLE} description={item.description} />;
+  return (
+    <DocumentsRegisterPage
+      title={TITLE}
+      description="Plant-wide controlled-document register. Prefer Production SOPs or Department Documents workspaces for scoped work."
+      workspace="all"
+    />
+  );
 }

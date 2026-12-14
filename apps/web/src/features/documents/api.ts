@@ -587,9 +587,12 @@ export function fetchDocumentTypes(): Promise<{
   );
 }
 
+export type DepartmentScope = "all" | "production" | "departments";
+
 export function fetchControlledDocuments(options?: {
   q?: string;
   departmentId?: number;
+  departmentScope?: DepartmentScope;
   documentType?: string;
   classificationId?: number;
   reviewStatus?: ReviewCompliance | "all";
@@ -598,6 +601,9 @@ export function fetchControlledDocuments(options?: {
   const params = new URLSearchParams();
   if (options?.q?.trim()) params.set("q", options.q.trim());
   if (options?.departmentId) params.set("department_id", String(options.departmentId));
+  if (options?.departmentScope && options.departmentScope !== "all") {
+    params.set("departmentScope", options.departmentScope);
+  }
   if (options?.documentType) params.set("document_type", options.documentType);
   if (options?.classificationId) {
     params.set("classification_id", String(options.classificationId));
@@ -862,8 +868,32 @@ export function fetchEligibleReviewers(
   );
 }
 
-export function fetchReviewTracker(): Promise<{ items: ReviewTrackerItem[] }> {
-  return apiGet<{ items: ReviewTrackerItem[] }>("/api/v1/documents/reviews/tracker");
+export function fetchReviewTracker(options?: {
+  departmentScope?: DepartmentScope;
+}): Promise<{ items: ReviewTrackerItem[] }> {
+  const params = new URLSearchParams();
+  if (options?.departmentScope && options.departmentScope !== "all") {
+    params.set("departmentScope", options.departmentScope);
+  }
+  const query = params.toString();
+  return apiGet<{ items: ReviewTrackerItem[] }>(
+    `/api/v1/documents/reviews/tracker${query ? `?${query}` : ""}`,
+  );
+}
+
+export function fetchReviewHistory(options?: {
+  departmentScope?: DepartmentScope;
+  limit?: number;
+}): Promise<{ reviews: DocumentReview[] }> {
+  const params = new URLSearchParams();
+  if (options?.departmentScope && options.departmentScope !== "all") {
+    params.set("departmentScope", options.departmentScope);
+  }
+  if (options?.limit) params.set("limit", String(options.limit));
+  const query = params.toString();
+  return apiGet<{ reviews: DocumentReview[] }>(
+    `/api/v1/documents/reviews/history${query ? `?${query}` : ""}`,
+  );
 }
 
 export function fetchDocumentReviews(
