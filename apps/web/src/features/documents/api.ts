@@ -1065,7 +1065,12 @@ export async function printReviewRoundPacket(reviewId: number, roundId: number):
 
 export function createDocumentReview(
   documentId: number,
-  body: { assignedReviewerUserId: string; dueDate?: string | null },
+  body: {
+    assignedReviewerUserId: string;
+    dueDate?: string | null;
+    groupIds?: number[];
+    employeeIds?: number[];
+  },
 ): Promise<DocumentReview> {
   return apiSend<DocumentReview>(
     "POST",
@@ -1073,6 +1078,8 @@ export function createDocumentReview(
     {
       assignedReviewerUserId: body.assignedReviewerUserId,
       dueDate: body.dueDate ?? null,
+      groupIds: body.groupIds ?? [],
+      employeeIds: body.employeeIds ?? [],
     },
   );
 }

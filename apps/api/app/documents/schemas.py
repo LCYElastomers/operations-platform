@@ -413,6 +413,9 @@ class DocumentReviewListOut(CamelModel):
 class DocumentReviewCreate(CamelModel):
     assigned_reviewer_user_id: str = Field(min_length=1, max_length=64)
     due_date: dt.date | None = None
+    # Optional initial employee review round (DOCCTRL-086 / rounds).
+    group_ids: list[int] = Field(default_factory=list, max_length=50)
+    employee_ids: list[int] = Field(default_factory=list, max_length=200)
 
 
 class DocumentReviewVersioned(CamelModel):

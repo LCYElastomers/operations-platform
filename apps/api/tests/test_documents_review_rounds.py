@@ -444,7 +444,8 @@ def test_follow_up_preserves_history_and_blocks_signoff(
             )
         )
         assert signed["status"] == "completed"
-        assert signed["dueDate"] == "2026-06-01"
+        # Review-cycle employee window (set at create); anniversary lives on the document.
+        assert signed["dueDate"] == review.due_date.isoformat()
 
         final = _ok(client.get(f"/api/v1/documents/reviews/{review.id}", headers=HEADERS))
         assert _round(final, 1)["generalFindings"] == "Original finding"

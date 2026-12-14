@@ -81,6 +81,9 @@ REVIEW_COMPLIANCE_LABELS: dict[str, str] = {
 
 # OperatorHub-aligned review window (America/Chicago calendar dates).
 DUE_SOON_DAYS = 30
+# Default employee/operator review window for a new review cycle / round.
+# Document anniversary scheduling (due_next / frequency) stays independent.
+EMPLOYEE_REVIEW_WINDOW_DAYS = 14
 DEFAULT_REVIEW_FREQUENCY_DAYS = 365
 
 ReviewFrequencyUnit = Literal["days", "months", "years"]

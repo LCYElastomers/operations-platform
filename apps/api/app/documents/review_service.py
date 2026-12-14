@@ -17,9 +17,11 @@ from app.auth.models import Role, RolePermission, User, UserRole
 from app.core.permissions import Permission
 from app.documents import assignment_service, register_service
 from app.documents import notifications as document_notifications
+from app.documents.assignment_service import AssignmentRuleError
 from app.documents.models import ControlledDocument, DocumentReview, DocumentReviewAction
 from app.documents.reference import (
     DUE_SOON_DAYS,
+    EMPLOYEE_REVIEW_WINDOW_DAYS,
     MAX_DOCUMENT_REVISION,
     MAX_RESOLUTION_NOTES,
     MAX_REVIEW_ACTION_TEXT,
@@ -868,7 +870,16 @@ def create_review(
     except ReviewWorkflowError as error:
         raise _workflow_rule(error) from error
 
-    due_date = body.due_date or document.due_next or site_today(actor.now)
+    today = site_today(actor.now)
+    # Employee review window defaults to 14 days. Document anniversary (due_next)
+    # is unchanged and remains the schedule-compliance signal on the register.
+    due_date = body.due_date or (today + dt.timedelta(days=EMPLOYEE_REVIEW_WINDOW_DAYS))
+    if due_date < today:
+        raise ReviewRuleError(
+            "due_date_in_past",
+            "The review due date cannot be earlier than today.",
+            field="dueDate",
+        )
 
     review = DocumentReview(
         document_id=document.id,
@@ -912,8 +923,48 @@ def create_review(
     )
     document_notifications.notify_review_assigned(db, review=review, actor=actor)
     db.flush()
-    names = _names_for_reviews(db, [review])
-    return _out(review, names=names, today=site_today(actor.now))
+
+    if body.group_ids or body.employee_ids:
+        try:
+            round_row = assignment_service.insert_round(
+                db,
+                review=review,
+                actor=actor,
+                kind="initial",
+                assignment_date=today,
+                due_date=due_date,
+                reused_from_round_id=None,
+            )
+            assignment_service.assign_groups_to_round(
+                db,
+                review_id=review.id,
+                round_row=round_row,
+                group_ids=body.group_ids,
+                actor=actor,
+            )
+            assignment_service.assign_employees_to_round(
+                db,
+                review_id=review.id,
+                round_row=round_row,
+                employee_ids=body.employee_ids,
+                actor=actor,
+            )
+            assignment_service.sync_open_round_feedback(db, review, actor)
+            if assignment_service.round_employee_count(db, round_row.id) < 1:
+                raise ReviewRuleError(
+                    "assignees_required",
+                    "Select at least one employee, or a group with active members.",
+                    field="groupIds",
+                )
+            db.flush()
+        except AssignmentRuleError as error:
+            raise ReviewRuleError(
+                error.error,
+                error.message,
+                field=error.field,
+            ) from error
+
+    return _review_out_with_assignments(db, review, today=today)
 
 
 def update_feedback(

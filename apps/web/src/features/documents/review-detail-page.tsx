@@ -119,9 +119,19 @@ function ReviewProgress({ review }: { review: DocumentReview }) {
   );
 }
 
+/** Matches API EMPLOYEE_REVIEW_WINDOW_DAYS for new rounds / follow-ups. */
+const EMPLOYEE_REVIEW_WINDOW_DAYS = 14;
+
 function todayIso(): string {
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+function defaultEmployeeDueIso(): string {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  local.setDate(local.getDate() + EMPLOYEE_REVIEW_WINDOW_DAYS);
   return local.toISOString().slice(0, 10);
 }
 
@@ -226,7 +236,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   function openRoundDialog(mode: RoundDialog) {
     setRoundDialog(mode);
     setAssignmentDate(todayIso());
-    setRoundDueDate(review?.dueDate ?? todayIso());
+    setRoundDueDate(review?.dueDate ?? defaultEmployeeDueIso());
     setSelectedGroupIds([]);
     setSelectedEmployeeIds([]);
     setReusePrevious(mode === "followup");

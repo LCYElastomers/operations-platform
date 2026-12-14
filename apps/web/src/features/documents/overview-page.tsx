@@ -328,13 +328,13 @@ export function DocumentsOverviewPage({
           if (canManageReviews) {
             return (
               <Link
-                href="/documents/reviews"
+                href="/documents/reviews?start=1"
                 className={cn(
                   buttonVariants({ size: "sm", variant: "outline" }),
                   "whitespace-nowrap",
                 )}
               >
-                Schedule Review
+                Start New Review
               </Link>
             );
           }

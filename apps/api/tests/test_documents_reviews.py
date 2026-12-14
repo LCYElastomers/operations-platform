@@ -568,3 +568,91 @@ def test_eligible_reviewer_search_and_assignment_rules(
         assert forbidden.status_code == 422
         assert forbidden.json()["detail"]["error"] == "reviewer_not_eligible"
     app.dependency_overrides.clear()
+
+
+@requires_postgres
+def test_create_review_defaults_employee_window_not_anniversary(
+    db_session: Session,
+) -> None:
+    from app.documents.reference import EMPLOYEE_REVIEW_WINDOW_DAYS
+    from app.safety.site_calendar import site_today
+
+    doc, actor = _document(db_session)
+    anniversary = doc.due_next
+    assert anniversary == dt.date(2026, 1, 15)
+
+    review = create_review(
+        db_session,
+        doc.id,
+        DocumentReviewCreate(assigned_reviewer_user_id=REVIEWER),
+        actor,
+    )
+    db_session.commit()
+    today = site_today(actor.now)
+    assert review.due_date == today + dt.timedelta(days=EMPLOYEE_REVIEW_WINDOW_DAYS)
+    from app.documents.models import ControlledDocument
+
+    reloaded = db_session.get(ControlledDocument, doc.id)
+    assert reloaded is not None
+    assert reloaded.due_next == anniversary
+
+
+@requires_postgres
+def test_create_review_with_group_opens_initial_round(
+    db_session: Session,
+) -> None:
+    from sqlalchemy import select
+
+    from app.documents.models import ReviewGroup, ReviewGroupMember
+    from app.documents.roster_service import create_employee
+    from app.documents.schemas import ReviewEmployeeCreate
+
+    doc, actor = _document(db_session)
+    employee = create_employee(
+        db_session,
+        ReviewEmployeeCreate(
+            full_name="Create Round Operator",
+            employee_number=f"CR-{uuid.uuid4().hex[:6]}",
+            source_system="MANUAL",
+            shift="A",
+            functional_area="Reaction",
+        ),
+        actor,
+    )
+    group = db_session.scalar(select(ReviewGroup).where(ReviewGroup.code == "A_REACTION"))
+    assert group is not None
+    db_session.add(
+        ReviewGroupMember(
+            group_id=group.id,
+            employee_id=employee.id,
+            active=True,
+            joined_at=actor.now,
+            left_at=None,
+            created_at=actor.now,
+            created_by=actor.actor_id,
+            updated_at=actor.now,
+            updated_by=actor.actor_id,
+        )
+    )
+    db_session.flush()
+
+    review = create_review(
+        db_session,
+        doc.id,
+        DocumentReviewCreate(
+            assigned_reviewer_user_id=REVIEWER,
+            group_ids=[group.id],
+        ),
+        actor,
+    )
+    db_session.commit()
+    assert review.status == "scheduled"
+    assert review.review_rounds
+    assert len(review.review_rounds) == 1
+    round0 = review.review_rounds[0]
+    assert round0.kind == "initial"
+    assert round0.status == "open"
+    assert round0.due_date == review.due_date
+    names = {row.full_name for row in round0.employee_assignments}
+    assert "Create Round Operator" in names
+    assert any(g.group_code == "A_REACTION" for g in round0.group_assignments)
