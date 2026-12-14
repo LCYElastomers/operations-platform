@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, X } from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -109,8 +109,9 @@ type FilterMultiSelectProps = {
 };
 
 /**
- * Compact multiselect: closed trigger shows a summary; open panel uses checkboxes
- * (period-filter popover pattern — bottom sheet on small screens).
+ * Compact multiselect: closed trigger shows a summary; open panel uses explicit
+ * option buttons (not native checkbox+label) to avoid double-activation.
+ * Period-filter popover pattern — bottom sheet on small screens.
  */
 export function FilterMultiSelect({
   label,
@@ -127,9 +128,11 @@ export function FilterMultiSelect({
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const selected = new Set(values);
+  const listRef = useRef<HTMLDivElement>(null);
+  // Normalize to strings so number/string id mismatches never mark every row.
+  const selected = new Set(values.map(String));
   const selectedLabels = options
-    .filter((option) => selected.has(option.value))
+    .filter((option) => selected.has(String(option.value)))
     .map((option) => option.label);
 
   const summary =
@@ -146,7 +149,8 @@ export function FilterMultiSelect({
 
   useEffect(() => {
     if (!open) return;
-    panel.current?.querySelector<HTMLElement>("button, input")?.focus();
+    // Focus the options list — never Select all (that caused accidental select-all).
+    listRef.current?.focus();
     const onPointer = (event: PointerEvent) => {
       if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
     };
@@ -154,11 +158,25 @@ export function FilterMultiSelect({
     return () => document.removeEventListener("pointerdown", onPointer);
   }, [open]);
 
+  const setSelected = (next: string[]) => {
+    // De-dupe while preserving order; always emit string values.
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    for (const value of next) {
+      const key = String(value);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      normalized.push(key);
+    }
+    onChange(normalized);
+  };
+
   const toggle = (value: string) => {
-    if (selected.has(value)) {
-      onChange(values.filter((current) => current !== value));
+    const key = String(value);
+    if (selected.has(key)) {
+      setSelected(values.map(String).filter((current) => current !== key));
     } else {
-      onChange([...values, value]);
+      setSelected([...values.map(String), key]);
     }
   };
 
@@ -216,14 +234,20 @@ export function FilterMultiSelect({
                 <button
                   type="button"
                   className="rounded px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/55 focus-visible:outline-none"
-                  onClick={() => onChange(options.map((option) => option.value))}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setSelected(options.map((option) => String(option.value)));
+                  }}
                 >
                   Select all
                 </button>
                 <button
                   type="button"
                   className="rounded px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/55 focus-visible:outline-none"
-                  onClick={() => onChange([])}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setSelected([]);
+                  }}
                 >
                   Clear
                 </button>
@@ -237,33 +261,54 @@ export function FilterMultiSelect({
                 <X className="size-4" />
               </button>
             </div>
-            <ul className="max-h-60 overflow-y-auto p-1.5" role="presentation">
+            <div
+              ref={listRef}
+              tabIndex={-1}
+              className="max-h-60 overflow-y-auto p-1.5 outline-none"
+              role="presentation"
+            >
               {options.length === 0 ? (
-                <li className="px-2 py-3 text-sm text-muted-foreground">No options</li>
+                <p className="px-2 py-3 text-sm text-muted-foreground">No options</p>
               ) : (
-                options.map((option) => {
-                  const checked = selected.has(option.value);
-                  return (
-                    <li key={option.value} role="option" aria-selected={checked}>
-                      <label
-                        className={cn(
-                          "flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                          "hover:bg-muted focus-within:bg-muted pointer-coarse:min-h-11",
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          className="size-4 shrink-0 accent-primary"
-                          onChange={() => toggle(option.value)}
-                        />
-                        <span className="min-w-0 truncate">{option.label}</span>
-                      </label>
-                    </li>
-                  );
-                })
+                <ul className="space-y-0.5" role="presentation">
+                  {options.map((option) => {
+                    const value = String(option.value);
+                    const checked = selected.has(value);
+                    return (
+                      <li key={value} role="presentation">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={checked}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            toggle(value);
+                          }}
+                          className={cn(
+                            "flex w-full min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm",
+                            "hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/55 focus-visible:outline-none",
+                            "pointer-coarse:min-h-11",
+                            checked && "bg-muted/70",
+                          )}
+                        >
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "grid size-4 shrink-0 place-items-center rounded-sm border border-input",
+                              checked && "border-primary bg-primary text-primary-foreground",
+                            )}
+                          >
+                            {checked ? <Check className="size-3" strokeWidth={3} /> : null}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
-            </ul>
+            </div>
           </div>
         </>
       ) : null}

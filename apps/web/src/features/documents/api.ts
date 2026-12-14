@@ -183,6 +183,7 @@ export type DashboardDocumentItem = {
   departmentId: number;
   departmentCode: string;
   departmentName: string;
+  classificationId?: number | null;
   reviewFrequencyDays: number;
   dueNext: string | null;
   lastCompletedOn: string | null;

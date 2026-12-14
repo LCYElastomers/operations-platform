@@ -76,11 +76,157 @@ const EMPTY_QUERY: ComplianceDashboardQuery = {
   completedMonth: "",
 };
 
+const COMPLIANCE_ORDER: ReviewCompliance[] = [
+  "current",
+  "due_soon",
+  "overdue",
+  "unscheduled",
+];
+
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     return (error.detail?.message as string | undefined) ?? error.message;
   }
   return "Something went wrong.";
+}
+
+/** Apply multiselect filters. Empty array means no restriction on that dimension. */
+export function applyDashboardMultiFilters(
+  items: DashboardDocumentItem[],
+  multi: {
+    departments: string[];
+    classifications: string[];
+    types: string[];
+    statuses: ReviewCompliance[];
+  },
+): DashboardDocumentItem[] {
+  let rows = items;
+  if (multi.departments.length > 0) {
+    const allowed = new Set(multi.departments.map(String));
+    rows = rows.filter((row) => allowed.has(String(row.departmentId)));
+  }
+  if (multi.classifications.length > 0) {
+    const allowed = new Set(multi.classifications.map(String));
+    rows = rows.filter((row) =>
+      row.classificationId != null && allowed.has(String(row.classificationId)),
+    );
+  }
+  if (multi.types.length > 0) {
+    const allowed = new Set(multi.types.map(String));
+    rows = rows.filter((row) => allowed.has(String(row.documentType)));
+  }
+  if (multi.statuses.length > 0) {
+    const allowed = new Set(multi.statuses.map(String));
+    rows = rows.filter((row) => allowed.has(String(row.reviewCompliance)));
+  }
+  return rows;
+}
+
+/** Rebuild KPI / donut / department / upcoming slices from a filtered item set. */
+export function aggregateDashboardItems(
+  items: DashboardDocumentItem[],
+  base: Pick<ComplianceDashboard, "asOf" | "dueSoonDays" | "completionTrend">,
+): ComplianceDashboard {
+  const counts: Record<string, number> = {
+    current: 0,
+    due_soon: 0,
+    overdue: 0,
+    unscheduled: 0,
+  };
+  let awaitingApproval = 0;
+  let awaitingAssignment = 0;
+  const deptBuckets = new Map<
+    number,
+    {
+      departmentId: number;
+      code: string;
+      name: string;
+      current: number;
+      dueSoon: number;
+      overdue: number;
+      unscheduled: number;
+    }
+  >();
+  const upcoming = new Map<string, { year: number; month: number; label: string; count: number }>();
+
+  for (const item of items) {
+    const code = String(item.reviewCompliance);
+    if (code in counts) counts[code] += 1;
+    if (item.openReviewStatus === "pending_approval") awaitingApproval += 1;
+    if (!item.openReviewId) awaitingAssignment += 1;
+
+    const bucket = deptBuckets.get(item.departmentId) ?? {
+      departmentId: item.departmentId,
+      code: item.departmentCode,
+      name: item.departmentName,
+      current: 0,
+      dueSoon: 0,
+      overdue: 0,
+      unscheduled: 0,
+    };
+    if (code === "current") bucket.current += 1;
+    else if (code === "due_soon") bucket.dueSoon += 1;
+    else if (code === "overdue") bucket.overdue += 1;
+    else if (code === "unscheduled") bucket.unscheduled += 1;
+    deptBuckets.set(item.departmentId, bucket);
+
+    if (item.dueNext) {
+      const [yearText, monthText] = item.dueNext.split("-");
+      const year = Number(yearText);
+      const month = Number(monthText);
+      if (year && month) {
+        const key = `${year}-${month}`;
+        const label = new Date(year, month - 1, 1).toLocaleString("en-US", {
+          month: "short",
+          year: "numeric",
+        });
+        const row = upcoming.get(key) ?? { year, month, label, count: 0 };
+        row.count += 1;
+        upcoming.set(key, row);
+      }
+    }
+  }
+
+  const totalActive = items.length;
+  const compliance = COMPLIANCE_ORDER.map((code) => ({
+    code,
+    label:
+      code === "due_soon"
+        ? "Due Soon"
+        : code === "unscheduled"
+          ? "Unscheduled"
+          : code === "overdue"
+            ? "Overdue"
+            : "Current",
+    count: counts[code] ?? 0,
+    percent: totalActive > 0 ? Math.round(((counts[code] ?? 0) * 1000) / totalActive) / 10 : 0,
+  }));
+
+  return {
+    asOf: base.asOf,
+    dueSoonDays: base.dueSoonDays,
+    kpis: {
+      totalActive,
+      current: counts.current,
+      dueSoon: counts.due_soon,
+      overdue: counts.overdue,
+      unscheduled: counts.unscheduled,
+      awaitingApproval,
+      awaitingAssignment,
+    },
+    compliance,
+    upcomingByMonth: [...upcoming.values()].sort(
+      (a, b) => a.year - b.year || a.month - b.month,
+    ),
+    byDepartment: [...deptBuckets.values()]
+      .map((row) => ({
+        ...row,
+        total: row.current + row.dueSoon + row.overdue + row.unscheduled,
+      }))
+      .sort((a, b) => a.code.localeCompare(b.code)),
+    completionTrend: base.completionTrend,
+    items,
+  };
 }
 
 function complianceTone(code: string): "danger" | "warning" | "success" | "neutral" {
@@ -209,12 +355,11 @@ export function DocumentsOverviewPage({
       ...filters,
       q: deferredQ,
       departmentScope,
-      // Single selection still hits the server params; multiple are applied client-side.
-      departmentId: multiDepartments.length === 1 ? multiDepartments[0] : filters.departmentId,
-      classificationId:
-        multiClassifications.length === 1 ? multiClassifications[0] : filters.classificationId,
-      documentType: multiTypes.length === 1 ? multiTypes[0] : filters.documentType,
-      reviewStatus: multiStatuses.length === 1 ? multiStatuses[0] : filters.reviewStatus,
+      // Exactly one selected value → server param. Zero or many → omit (client aggregate).
+      departmentId: multiDepartments.length === 1 ? multiDepartments[0] : "",
+      classificationId: multiClassifications.length === 1 ? multiClassifications[0] : "",
+      documentType: multiTypes.length === 1 ? multiTypes[0] : "",
+      reviewStatus: multiStatuses.length === 1 ? multiStatuses[0] : "all",
     }),
     [
       filters,
@@ -232,9 +377,39 @@ export function DocumentsOverviewPage({
     queryFn: ({ signal }) => fetchComplianceDashboard(dashboardQuery, signal),
   });
 
-  const data = dashboard.data;
+  const multiActive =
+    multiDepartments.length > 0 ||
+    multiClassifications.length > 0 ||
+    multiTypes.length > 0 ||
+    multiStatuses.length > 0;
+
+  const multiNeedsClientAggregate =
+    multiDepartments.length > 1 ||
+    multiClassifications.length > 1 ||
+    multiTypes.length > 1 ||
+    multiStatuses.length > 1;
+
+  const data = useMemo(() => {
+    if (!dashboard.data) return undefined;
+    if (!multiNeedsClientAggregate) return dashboard.data;
+    const filteredItems = applyDashboardMultiFilters(dashboard.data.items, {
+      departments: multiDepartments,
+      classifications: multiClassifications,
+      types: multiTypes,
+      statuses: multiStatuses,
+    });
+    return aggregateDashboardItems(filteredItems, dashboard.data);
+  }, [
+    dashboard.data,
+    multiNeedsClientAggregate,
+    multiDepartments,
+    multiClassifications,
+    multiTypes,
+    multiStatuses,
+  ]);
+
   const loading = dashboard.isPending && !dashboard.isError;
-  const filtered = queryActive(filters);
+  const filtered = queryActive(filters) || multiActive;
 
   const setFilter = (patch: Partial<ComplianceDashboardQuery>) =>
     setFilters((current) => ({ ...current, ...patch }));
@@ -263,29 +438,12 @@ export function DocumentsOverviewPage({
     });
   };
 
-  const multiActive =
-    multiDepartments.length > 0 ||
-    multiClassifications.length > 0 ||
-    multiTypes.length > 0 ||
-    multiStatuses.length > 0;
-
   const listItems = useMemo(() => {
-    let rows = data?.items ?? [];
-    if (multiDepartments.length > 1) {
-      const allowed = new Set(multiDepartments);
-      rows = rows.filter((row) => allowed.has(String(row.departmentId)));
-    }
-    if (multiTypes.length > 1) {
-      const allowed = new Set(multiTypes);
-      rows = rows.filter((row) => allowed.has(row.documentType));
-    }
-    if (multiStatuses.length > 1) {
-      const allowed = new Set(multiStatuses);
-      rows = rows.filter((row) => allowed.has(row.reviewCompliance as ReviewCompliance));
-    }
-    if (viewAll || listAlreadyScoped(filters)) return rows;
+    const rows = data?.items ?? [];
+    if (viewAll || listAlreadyScoped(filters) || multiNeedsClientAggregate) return rows;
+    // Single multi selections are already applied server-side; still honor actionable default.
     return rows.filter(isActionableItem);
-  }, [data?.items, filters, viewAll, multiDepartments, multiTypes, multiStatuses]);
+  }, [data?.items, filters, viewAll, multiNeedsClientAggregate]);
 
   const mondayPlanning = useMemo(() => {
     if (!isProduction || !data) return null;

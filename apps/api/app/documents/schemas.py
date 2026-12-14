@@ -539,6 +539,7 @@ class DashboardDocumentItemOut(CamelModel):
     department_id: int
     department_code: str
     department_name: str
+    classification_id: int | None = None
     review_frequency_days: int | None = None
     due_next: dt.date | None = None
     last_completed_on: dt.date | None = None

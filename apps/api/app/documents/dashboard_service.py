@@ -244,6 +244,7 @@ def build_compliance_dashboard(
             department_id=department.id,
             department_code=department.code,
             department_name=department.name,
+            classification_id=document.classification_id,
             review_frequency_days=document.review_frequency_days,
             due_next=document.due_next,
             last_completed_on=document.last_completed_on,
