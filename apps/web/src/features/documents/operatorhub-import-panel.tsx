@@ -432,10 +432,15 @@ export function OperatorHubImportPanel() {
               </div>
             </dl>
             {preview.destinationDatabase === "operations_platform" ? (
-              <p className="text-sm text-destructive">
-                Live operations_platform is refused. Point DATABASE_URL at operations_platform_dev.
+              <p className="text-sm text-amber-800 dark:text-amber-200">
+                Production Import: You are importing SOP records into the live Operations Platform
+                database. Only approved records will be imported.
               </p>
-            ) : null}
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Development Import: Records will be imported into operations_platform_dev.
+              </p>
+            )}
           </section>
 
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -737,8 +742,7 @@ export function OperatorHubImportPanel() {
                 type="button"
                 disabled={
                   executeMutation.isPending ||
-                  executeConfirmText.trim() !== preview.destinationDatabase ||
-                  preview.destinationDatabase === "operations_platform"
+                  executeConfirmText.trim() !== preview.destinationDatabase
                 }
                 onClick={runExecuteImport}
               >

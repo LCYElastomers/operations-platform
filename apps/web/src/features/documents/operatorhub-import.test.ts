@@ -37,6 +37,23 @@ describe("OperatorHub import UI wiring (DOCCTRL-090C)", () => {
     expect(panel).toContain("Verified database identity");
     expect(panel).toContain("window.confirm(");
     expect(panel).toContain("executeConfirmText.trim() !== preview.destinationDatabase");
+    expect(panel).not.toContain(
+      "Live operations_platform is refused. Point DATABASE_URL at operations_platform_dev.",
+    );
+    expect(panel).toContain(
+      "Production Import: You are importing SOP records into the live Operations Platform",
+    );
+    expect(panel).toContain(
+      "Development Import: Records will be imported into operations_platform_dev.",
+    );
+    // Execute may target production when the backend returns that destination;
+    // do not hard-disable solely because destinationDatabase is operations_platform.
+    expect(panel).toContain(
+      "executeConfirmText.trim() !== preview.destinationDatabase\n                }",
+    );
+    expect(panel).not.toContain(
+      'executeConfirmText.trim() !== preview.destinationDatabase ||\n                  preview.destinationDatabase === "operations_platform"',
+    );
   });
 
   it("keeps Excel workbook endpoints unchanged", () => {
