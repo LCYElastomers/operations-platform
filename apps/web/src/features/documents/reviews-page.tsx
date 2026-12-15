@@ -27,6 +27,7 @@ import {
   fetchReviewEmployeeReference,
   fetchReviewGroupReference,
   fetchReviewTracker,
+  previewReviewAssignmentSelection,
   type ReviewTrackerItem,
 } from "./api";
 import {
@@ -36,6 +37,13 @@ import {
   DocumentRowActions,
   DocumentWorkflowBadge,
 } from "./document-list-shared";
+import {
+  AssignmentSummaryPanel,
+  EMPTY_REVIEWER_SELECTION,
+  ReviewerAssignmentPicker,
+  selectionHasAssignees,
+  type ReviewerAssignmentSelection,
+} from "./reviewer-assignment-picker";
 import { ReviewerSelect } from "./reviewer-select";
 import { DocumentsWorkspaceHeader } from "./workspace-header";
 import {
@@ -73,55 +81,22 @@ type CreateDraft = {
   documentId: string;
   assignedReviewerUserId: string;
   dueDate: string;
-  groupIds: number[];
-  employeeIds: number[];
+  selection: ReviewerAssignmentSelection;
 };
 
 const EMPTY_DRAFT: CreateDraft = {
   documentId: "",
   assignedReviewerUserId: "",
   dueDate: "",
-  groupIds: [],
-  employeeIds: [],
+  selection: EMPTY_REVIEWER_SELECTION,
 };
 
-function AssigneeChecklist({
-  items,
-  selected,
-  empty,
-  onToggle,
-}: {
-  items: { id: number; title: string; detail: string }[];
-  selected: number[];
-  empty: string;
-  onToggle: (id: number, checked: boolean) => void;
-}) {
-  if (items.length === 0) {
-    return <p className="text-sm text-muted-foreground">{empty}</p>;
-  }
-  return (
-    <ul className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-3">
-      {items.map((item) => {
-        const checked = selected.includes(item.id);
-        return (
-          <li key={item.id}>
-            <label className="flex cursor-pointer items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={checked}
-                onChange={() => onToggle(item.id, checked)}
-              />
-              <span>
-                <span className="font-medium">{item.title}</span>
-                <span className="block text-xs text-muted-foreground">{item.detail}</span>
-              </span>
-            </label>
-          </li>
-        );
-      })}
-    </ul>
-  );
+function todayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export function DocumentsReviewsPage({
@@ -186,12 +161,32 @@ export function DocumentsReviewsPage({
       documentId: item ? String(item.documentId) : "",
       assignedReviewerUserId: "",
       dueDate: defaultEmployeeDueIso(),
-      groupIds: [],
-      employeeIds: [],
+      selection: EMPTY_REVIEWER_SELECTION,
     });
     setFormError(null);
     setCreating(true);
   };
+
+  const assignmentPreview = useQuery({
+    queryKey: [
+      "documents",
+      "assignment-preview",
+      createForm.selection,
+      createForm.dueDate,
+    ],
+    queryFn: () =>
+      previewReviewAssignmentSelection({
+        ...createForm.selection,
+        assignmentDate: todayIso(),
+        dueDate: createForm.dueDate || null,
+      }),
+    enabled:
+      creating &&
+      canManageReviews &&
+      enableGroupAssignment &&
+      selectionHasAssignees(createForm.selection),
+    placeholderData: (previous) => previous,
+  });
 
   // Deep-link: ?start=1 or ?documentId=123 on any workspace tracker/planning URL
   useEffect(() => {
@@ -213,11 +208,22 @@ export function DocumentsReviewsPage({
       createDocumentReview(Number(body.documentId), {
         assignedReviewerUserId: body.assignedReviewerUserId.trim(),
         dueDate: body.dueDate || null,
-        groupIds: enableGroupAssignment ? body.groupIds : [],
-        employeeIds: enableGroupAssignment ? body.employeeIds : [],
+        groupIds: enableGroupAssignment ? body.selection.groupIds : [],
+        shifts: enableGroupAssignment ? body.selection.shifts : [],
+        functions: enableGroupAssignment ? body.selection.functions : [],
+        shiftFunctionPairs: enableGroupAssignment
+          ? body.selection.shiftFunctionPairs
+          : [],
+        employeeIds: enableGroupAssignment ? body.selection.employeeIds : [],
+        notify: enableGroupAssignment && selectionHasAssignees(body.selection),
       }),
     onSuccess: (review) => {
-      toast("success", "Review started");
+      toast(
+        "success",
+        enableGroupAssignment && selectionHasAssignees(createForm.selection)
+          ? "Review assignments confirmed"
+          : "Review started",
+      );
       setCreating(false);
       setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ["documents", "reviews"] });
@@ -473,8 +479,12 @@ export function DocumentsReviewsPage({
           setCreating(false);
           setFormError(null);
         }}
-        title="Start New Review"
-        description="Create one open review cycle for a document. Assign shift groups and individuals for the employee review window (default 14 days). Document anniversary scheduling is unchanged."
+        title={
+          selectedDocument
+            ? `${selectedDocument.documentNumber}: Assign Review`
+            : "Assign Review"
+        }
+        description="Choose the review coordinator from authorized users, then assign SOP reviewers from the employee roster. Document anniversary scheduling is unchanged."
       >
         <form
           className="space-y-3"
@@ -512,20 +522,23 @@ export function DocumentsReviewsPage({
             ) : null}
           </label>
 
-          <ReviewerSelect
-            id="start-review-signer"
-            label="Final signer / assigned reviewer"
-            value={createForm.assignedReviewerUserId}
-            required
-            hint="Only this person can start the guided workflow and complete final sign-off (unless reassigned)."
-            error={fieldError(formError, "assignedReviewerUserId")}
-            onChange={(assignedReviewerUserId) =>
-              setCreateForm({ ...createForm, assignedReviewerUserId })
-            }
-          />
+          <div className="space-y-2 rounded-md border border-border/80 p-3">
+            <p className="text-sm font-medium">Review coordinator</p>
+            <ReviewerSelect
+              id="start-review-signer"
+              label="Authorized application user"
+              value={createForm.assignedReviewerUserId}
+              required
+              hint="Manages the review cycle and completes final sign-off. Not replaced by roster employees."
+              error={fieldError(formError, "assignedReviewerUserId")}
+              onChange={(assignedReviewerUserId) =>
+                setCreateForm({ ...createForm, assignedReviewerUserId })
+              }
+            />
+          </div>
 
           <TextField
-            label="Employee review due date"
+            label="Review deadline"
             type="date"
             required
             value={createForm.dueDate}
@@ -535,71 +548,41 @@ export function DocumentsReviewsPage({
           />
 
           {enableGroupAssignment ? (
-            <>
-              <div className="space-y-2">
-                <p className="text-sm font-medium">Shift groups</p>
+            <div className="space-y-3 rounded-md border border-border/80 p-3">
+              <div>
+                <p className="text-sm font-medium">Assigned SOP reviewers</p>
                 <p className="text-xs text-muted-foreground">
-                  Example: A Reaction. Multiple groups are supported. Membership is snapshotted onto
-                  the first review round.
+                  Selected from the Document Control employee roster. Application accounts are not
+                  required.
                 </p>
-                {groups.isPending ? (
-                  <p className="text-sm text-muted-foreground">Loading groups…</p>
-                ) : (
-                  <AssigneeChecklist
-                    items={(groups.data?.groups ?? [])
-                      .filter((group) => group.active)
-                      .map((group) => ({
-                        id: group.id,
-                        title: group.name,
-                        detail: `${group.code} · ${group.shiftLabel} · ${group.functionLabel}`,
-                      }))}
-                    selected={createForm.groupIds}
-                    empty="No active review groups are available. Create groups under Assignment Groups first."
-                    onToggle={(id, checked) =>
-                      setCreateForm((current) => ({
-                        ...current,
-                        groupIds: checked
-                          ? current.groupIds.filter((row) => row !== id)
-                          : [...current.groupIds, id],
-                      }))
-                    }
-                  />
-                )}
-                {fieldError(formError, "groupIds") ? (
-                  <p className="text-sm text-destructive">{fieldError(formError, "groupIds")}</p>
-                ) : null}
               </div>
-
-              <div className="space-y-2">
-                <p className="text-sm font-medium">Individual employees (optional)</p>
-                {employees.isPending ? (
-                  <p className="text-sm text-muted-foreground">Loading employees…</p>
-                ) : (
-                  <AssigneeChecklist
-                    items={(employees.data?.employees ?? [])
-                      .filter((employee) => employee.active)
-                      .map((employee) => ({
-                        id: employee.id,
-                        title: employee.fullName,
-                        detail: employee.employeeNumber ?? "No employee #",
-                      }))}
-                    selected={createForm.employeeIds}
-                    empty="No active employees on the roster."
-                    onToggle={(id, checked) =>
-                      setCreateForm((current) => ({
-                        ...current,
-                        employeeIds: checked
-                          ? current.employeeIds.filter((row) => row !== id)
-                          : [...current.employeeIds, id],
-                      }))
-                    }
-                  />
-                )}
-                {fieldError(formError, "employeeIds") ? (
-                  <p className="text-sm text-destructive">{fieldError(formError, "employeeIds")}</p>
-                ) : null}
-              </div>
-            </>
+              {groups.isPending || employees.isPending ? (
+                <p className="text-sm text-muted-foreground">Loading roster…</p>
+              ) : (
+                <ReviewerAssignmentPicker
+                  groups={groups.data?.groups ?? []}
+                  employees={employees.data?.employees ?? []}
+                  value={createForm.selection}
+                  onChange={(selection) => setCreateForm((current) => ({ ...current, selection }))}
+                />
+              )}
+              {selectionHasAssignees(createForm.selection) ? (
+                <AssignmentSummaryPanel
+                  labels={assignmentPreview.data?.selectionLabels ?? []}
+                  uniqueCount={assignmentPreview.data?.uniqueEmployeeCount ?? 0}
+                  withEmailCount={assignmentPreview.data?.withEmailCount ?? 0}
+                  withoutEmailCount={assignmentPreview.data?.withoutEmailCount ?? 0}
+                  assignmentDate={todayIso()}
+                  dueDate={createForm.dueDate}
+                  loading={assignmentPreview.isFetching && !assignmentPreview.data}
+                />
+              ) : null}
+              {fieldError(formError, "groupIds") || fieldError(formError, "employeeIds") ? (
+                <p className="text-sm text-destructive">
+                  {fieldError(formError, "groupIds") ?? fieldError(formError, "employeeIds")}
+                </p>
+              ) : null}
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground">
               Department document reviews use the standard assigned-reviewer workflow. Production
@@ -631,7 +614,11 @@ export function DocumentsReviewsPage({
                 !createForm.dueDate
               }
             >
-              {create.isPending ? "Starting…" : "Start Review"}
+              {create.isPending
+                ? "Confirming…"
+                : enableGroupAssignment && selectionHasAssignees(createForm.selection)
+                  ? "Confirm Review Assignments"
+                  : "Start Review"}
             </Button>
           </div>
         </form>

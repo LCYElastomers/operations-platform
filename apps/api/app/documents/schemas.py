@@ -385,18 +385,80 @@ class ReviewGroupAssignIn(CamelModel):
     group_ids: list[int] = Field(min_length=1, max_length=50)
 
 
+class ShiftFunctionPairIn(CamelModel):
+    """Dynamic shift × function filter without creating a new review group."""
+
+    shift: str = Field(min_length=1, max_length=8)
+    function: str = Field(min_length=1, max_length=32)
+
+
+class AssignmentSelectionIn(CamelModel):
+    """Roster participants: groups, dynamic filters, and/or individuals."""
+
+    group_ids: list[int] = Field(default_factory=list, max_length=50)
+    shifts: list[str] = Field(default_factory=list, max_length=8)
+    functions: list[str] = Field(default_factory=list, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] = Field(
+        default_factory=list, max_length=50
+    )
+    employee_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class AssignmentPreviewIn(AssignmentSelectionIn):
+    assignment_date: dt.date | None = None
+    due_date: dt.date | None = None
+
+
+class AssignmentPreviewEmployeeOut(CamelModel):
+    id: int
+    full_name: str
+    employee_number: str | None = None
+    shift: str | None = None
+    shift_label: str | None = None
+    functional_area: str | None = None
+    email: str | None = None
+    email_available: bool = False
+    active: bool = True
+
+
+class AssignmentPreviewOut(CamelModel):
+    selection_labels: list[str] = Field(default_factory=list)
+    unique_employee_count: int = 0
+    with_email_count: int = 0
+    without_email_count: int = 0
+    assignment_date: str | None = None
+    due_date: str | None = None
+    employees: list[AssignmentPreviewEmployeeOut] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
+    shifts: list[str] = Field(default_factory=list)
+    functions: list[str] = Field(default_factory=list)
+    employee_ids: list[int] = Field(default_factory=list)
+
+
 class ReviewRoundCreate(CamelModel):
     version: int = Field(ge=1)
     assignment_date: dt.date
     due_date: dt.date
     group_ids: list[int] = Field(default_factory=list, max_length=50)
+    shifts: list[str] = Field(default_factory=list, max_length=8)
+    functions: list[str] = Field(default_factory=list, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] = Field(
+        default_factory=list, max_length=50
+    )
     employee_ids: list[int] = Field(default_factory=list, max_length=200)
+    notify: bool = True
 
 
 class ReviewRoundAssignees(CamelModel):
     version: int = Field(ge=1)
     group_ids: list[int] = Field(default_factory=list, max_length=50)
+    shifts: list[str] = Field(default_factory=list, max_length=8)
+    functions: list[str] = Field(default_factory=list, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] = Field(
+        default_factory=list, max_length=50
+    )
     employee_ids: list[int] = Field(default_factory=list, max_length=200)
+    notify: bool = True
 
 
 class ReviewRoundFollowUp(CamelModel):
@@ -405,7 +467,30 @@ class ReviewRoundFollowUp(CamelModel):
     due_date: dt.date
     reuse_previous: bool = False
     group_ids: list[int] = Field(default_factory=list, max_length=50)
+    shifts: list[str] = Field(default_factory=list, max_length=8)
+    functions: list[str] = Field(default_factory=list, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] = Field(
+        default_factory=list, max_length=50
+    )
     employee_ids: list[int] = Field(default_factory=list, max_length=200)
+    notify: bool = True
+
+
+class ConfirmReviewAssignmentsIn(CamelModel):
+    """Create/expand roster assignments and optionally queue notifications."""
+
+    version: int = Field(ge=1)
+    confirm: bool = False
+    assignment_date: dt.date | None = None
+    due_date: dt.date | None = None
+    group_ids: list[int] = Field(default_factory=list, max_length=50)
+    shifts: list[str] = Field(default_factory=list, max_length=8)
+    functions: list[str] = Field(default_factory=list, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] = Field(
+        default_factory=list, max_length=50
+    )
+    employee_ids: list[int] = Field(default_factory=list, max_length=200)
+    notify: bool = True
 
 
 class ReviewEmployeeAssignmentUpdate(CamelModel):
@@ -423,7 +508,14 @@ class DocumentReviewCreate(CamelModel):
     due_date: dt.date | None = None
     # Optional initial employee review round (DOCCTRL-086 / rounds).
     group_ids: list[int] = Field(default_factory=list, max_length=50)
+    shifts: list[str] = Field(default_factory=list, max_length=8)
+    functions: list[str] = Field(default_factory=list, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] = Field(
+        default_factory=list, max_length=50
+    )
     employee_ids: list[int] = Field(default_factory=list, max_length=200)
+    # When true and assignees are present, queue outbox notifications after assign.
+    notify: bool = True
 
 
 class DocumentReviewVersioned(CamelModel):
@@ -1062,6 +1154,15 @@ class ConfirmAssignmentsNotifyOut(CamelModel):
     sharepoint_valid: bool
     workflow_enabled: bool
     recipients: list[AssignmentNotifyRecipientOut] = Field(default_factory=list)
+
+
+class ConfirmReviewAssignmentsOut(CamelModel):
+    review_id: int
+    round_id: int
+    round_number: int
+    assigned_count: int
+    selection_labels: list[str] = Field(default_factory=list)
+    notification: ConfirmAssignmentsNotifyOut | None = None
 
 
 class ReviewGroupOut(CamelModel):

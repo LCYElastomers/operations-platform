@@ -30,6 +30,7 @@ from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
 from app.documents import (
     assignment_notifications,
+    assignment_selection,
     assignment_service,
     classification_service,
     dashboard_service,
@@ -93,8 +94,12 @@ from app.documents.schemas import (
     OperatorHubRosterPreviewIn,
     OperatorHubRosterPreviewOut,
     AssignmentNotifyRecipientOut,
+    AssignmentPreviewIn,
+    AssignmentPreviewOut,
     ConfirmAssignmentsNotifyIn,
     ConfirmAssignmentsNotifyOut,
+    ConfirmReviewAssignmentsIn,
+    ConfirmReviewAssignmentsOut,
     ReviewComplianceFilter,
     ReviewEmployeeAssignmentUpdate,
     ReviewEmployeeCreate,
@@ -1776,6 +1781,67 @@ def update_review_employee_assignment(
                 "permission_denied",
                 error.message,
             ) from error
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/review-assignment-preview",
+    response_model=AssignmentPreviewOut,
+)
+def preview_review_assignment_selection(
+    manager: ReviewManager,
+    db: Db,
+    body: AssignmentPreviewIn,
+) -> AssignmentPreviewOut:
+    """Preview unique roster employees for groups, shifts, functions, and individuals."""
+    try:
+        return assignment_selection.preview_selection(
+            db,
+            body,
+            assignment_date=body.assignment_date.isoformat() if body.assignment_date else None,
+            due_date=body.due_date.isoformat() if body.due_date else None,
+        )
+    except assignment_selection.SelectionRuleError as error:
+        raise _error(
+            status.HTTP_400_BAD_REQUEST,
+            error.error,
+            error.message,
+            field=error.field,
+        ) from error
+
+
+@router.post(
+    "/reviews/{review_id}/confirm-review-assignments",
+    response_model=ConfirmReviewAssignmentsOut,
+)
+def confirm_review_assignments(
+    manager: ReviewManager,
+    db: Db,
+    review_id: int,
+    body: ConfirmReviewAssignmentsIn,
+) -> ConfirmReviewAssignmentsOut:
+    """Confirm roster selection, freeze assignment snapshots, and queue notifications."""
+    try:
+        result = review_round_service.confirm_review_assignments(
+            db,
+            review_id,
+            body,
+            _actor(manager),
+            lock_review=review_service.lock_review_for_assignment,
+        )
+        return _commit(db, result)
+    except (
+        review_service.ReviewNotFoundError,
+        review_service.ReviewRuleError,
+        review_service.ReviewConflictError,
+        assignment_service.AssignmentRuleError,
+        assignment_selection.SelectionRuleError,
+        assignment_notifications.AssignmentNotifyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+    except Exception as error:
+        db.rollback()
         raise _write_error(error) from error
 
 

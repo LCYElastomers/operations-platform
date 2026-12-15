@@ -32,7 +32,9 @@ from app.documents.reference import (
     REVIEW_ROUND_STATUSES,
     REVIEW_SHIFTS,
 )
+from app.documents.assignment_selection import ResolvedSelection, resolve_selection
 from app.documents.schemas import (
+    AssignmentSelectionIn,
     ReviewAssignmentSummaryOut,
     ReviewEmployeeAssignmentOut,
     ReviewEmployeeAssignmentUpdate,
@@ -832,6 +834,63 @@ def ensure_initial_round(
     )
     sync_open_round_feedback(db, review, actor)
     return created
+
+
+def selection_from_body(body: Any) -> AssignmentSelectionIn:
+    """Build a selection payload from create/round bodies (extra fields ignored)."""
+    pairs = getattr(body, "shift_function_pairs", None) or []
+    return AssignmentSelectionIn(
+        group_ids=list(getattr(body, "group_ids", None) or []),
+        shifts=list(getattr(body, "shifts", None) or []),
+        functions=list(getattr(body, "functions", None) or []),
+        shift_function_pairs=list(pairs),
+        employee_ids=list(getattr(body, "employee_ids", None) or []),
+    )
+
+
+def body_has_assignees(body: Any) -> bool:
+    selection = selection_from_body(body)
+    return bool(
+        selection.group_ids
+        or selection.shifts
+        or selection.functions
+        or selection.shift_function_pairs
+        or selection.employee_ids
+    )
+
+
+def apply_selection_to_round(
+    db: Session,
+    *,
+    review_id: int,
+    round_row: DocumentReviewRound,
+    selection: AssignmentSelectionIn | ResolvedSelection,
+    actor: Actor,
+) -> ResolvedSelection:
+    """Expand selection onto a round: groups snapshotted, employees frozen uniquely."""
+    resolved = (
+        selection
+        if isinstance(selection, ResolvedSelection)
+        else resolve_selection(db, selection)
+    )
+    if resolved.group_ids:
+        assign_groups_to_round(
+            db,
+            review_id=review_id,
+            round_row=round_row,
+            group_ids=resolved.group_ids,
+            actor=actor,
+        )
+    # Assign every resolved employee (group members + filters + individuals).
+    # Existing round rows are skipped inside assign_employees_to_round.
+    assign_employees_to_round(
+        db,
+        review_id=review_id,
+        round_row=round_row,
+        employee_ids=resolved.employee_id_list,
+        actor=actor,
+    )
+    return resolved
 
 
 def assign_employees_to_round(

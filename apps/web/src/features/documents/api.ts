@@ -1020,6 +1020,94 @@ export function confirmReviewAssignmentsNotify(
   );
 }
 
+export type AssignmentSelectionPayload = {
+  groupIds: number[];
+  shifts: string[];
+  functions: string[];
+  shiftFunctionPairs?: { shift: string; function: string }[];
+  employeeIds: number[];
+};
+
+export type AssignmentPreviewEmployee = {
+  id: number;
+  fullName: string;
+  employeeNumber: string | null;
+  shift: string | null;
+  shiftLabel: string | null;
+  functionalArea: string | null;
+  email: string | null;
+  emailAvailable: boolean;
+  active: boolean;
+};
+
+export type AssignmentPreviewOut = {
+  selectionLabels: string[];
+  uniqueEmployeeCount: number;
+  withEmailCount: number;
+  withoutEmailCount: number;
+  assignmentDate: string | null;
+  dueDate: string | null;
+  employees: AssignmentPreviewEmployee[];
+  groupIds: number[];
+  shifts: string[];
+  functions: string[];
+  employeeIds: number[];
+};
+
+export type ConfirmReviewAssignmentsOut = {
+  reviewId: number;
+  roundId: number;
+  roundNumber: number;
+  assignedCount: number;
+  selectionLabels: string[];
+  notification: ConfirmAssignmentsNotifyOut | null;
+};
+
+export function previewReviewAssignmentSelection(
+  body: AssignmentSelectionPayload & {
+    assignmentDate?: string | null;
+    dueDate?: string | null;
+  },
+): Promise<AssignmentPreviewOut> {
+  return apiSend<AssignmentPreviewOut>("POST", "/api/v1/documents/review-assignment-preview", {
+    groupIds: body.groupIds,
+    shifts: body.shifts,
+    functions: body.functions,
+    shiftFunctionPairs: body.shiftFunctionPairs ?? [],
+    employeeIds: body.employeeIds,
+    assignmentDate: body.assignmentDate ?? null,
+    dueDate: body.dueDate ?? null,
+  });
+}
+
+export function confirmReviewAssignments(
+  reviewId: number,
+  body: AssignmentSelectionPayload & {
+    version: number;
+    confirm: true;
+    assignmentDate?: string | null;
+    dueDate?: string | null;
+    notify?: boolean;
+  },
+): Promise<ConfirmReviewAssignmentsOut> {
+  return apiSend<ConfirmReviewAssignmentsOut>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/confirm-review-assignments`,
+    {
+      version: body.version,
+      confirm: body.confirm,
+      assignmentDate: body.assignmentDate ?? null,
+      dueDate: body.dueDate ?? null,
+      groupIds: body.groupIds,
+      shifts: body.shifts,
+      functions: body.functions,
+      shiftFunctionPairs: body.shiftFunctionPairs ?? [],
+      employeeIds: body.employeeIds,
+      notify: body.notify ?? true,
+    },
+  );
+}
+
 export function resendAssignmentNotification(
   reviewId: number,
   assignmentId: number,
@@ -1038,7 +1126,11 @@ export function createReviewRound(
     assignmentDate: string;
     dueDate: string;
     groupIds: number[];
+    shifts?: string[];
+    functions?: string[];
+    shiftFunctionPairs?: { shift: string; function: string }[];
     employeeIds: number[];
+    notify?: boolean;
   },
 ): Promise<DocumentReview> {
   return apiSend<DocumentReview>("POST", `/api/v1/documents/reviews/${reviewId}/rounds`, {
@@ -1046,7 +1138,11 @@ export function createReviewRound(
     assignmentDate: body.assignmentDate,
     dueDate: body.dueDate,
     groupIds: body.groupIds,
+    shifts: body.shifts ?? [],
+    functions: body.functions ?? [],
+    shiftFunctionPairs: body.shiftFunctionPairs ?? [],
     employeeIds: body.employeeIds,
+    notify: body.notify ?? true,
   });
 }
 
@@ -1055,7 +1151,11 @@ export function addReviewRoundAssignees(
   body: {
     version: number;
     groupIds: number[];
+    shifts?: string[];
+    functions?: string[];
+    shiftFunctionPairs?: { shift: string; function: string }[];
     employeeIds: number[];
+    notify?: boolean;
   },
 ): Promise<DocumentReview> {
   return apiSend<DocumentReview>(
@@ -1064,7 +1164,11 @@ export function addReviewRoundAssignees(
     {
       version: body.version,
       groupIds: body.groupIds,
+      shifts: body.shifts ?? [],
+      functions: body.functions ?? [],
+      shiftFunctionPairs: body.shiftFunctionPairs ?? [],
       employeeIds: body.employeeIds,
+      notify: body.notify ?? true,
     },
   );
 }
@@ -1077,7 +1181,11 @@ export function startFollowUpReviewRound(
     dueDate: string;
     reusePrevious: boolean;
     groupIds: number[];
+    shifts?: string[];
+    functions?: string[];
+    shiftFunctionPairs?: { shift: string; function: string }[];
     employeeIds: number[];
+    notify?: boolean;
   },
 ): Promise<DocumentReview> {
   return apiSend<DocumentReview>(
@@ -1089,7 +1197,11 @@ export function startFollowUpReviewRound(
       dueDate: body.dueDate,
       reusePrevious: body.reusePrevious,
       groupIds: body.groupIds,
+      shifts: body.shifts ?? [],
+      functions: body.functions ?? [],
+      shiftFunctionPairs: body.shiftFunctionPairs ?? [],
       employeeIds: body.employeeIds,
+      notify: body.notify ?? true,
     },
   );
 }
@@ -1180,7 +1292,11 @@ export function createDocumentReview(
     assignedReviewerUserId: string;
     dueDate?: string | null;
     groupIds?: number[];
+    shifts?: string[];
+    functions?: string[];
+    shiftFunctionPairs?: { shift: string; function: string }[];
     employeeIds?: number[];
+    notify?: boolean;
   },
 ): Promise<DocumentReview> {
   return apiSend<DocumentReview>(
@@ -1190,7 +1306,11 @@ export function createDocumentReview(
       assignedReviewerUserId: body.assignedReviewerUserId,
       dueDate: body.dueDate ?? null,
       groupIds: body.groupIds ?? [],
+      shifts: body.shifts ?? [],
+      functions: body.functions ?? [],
+      shiftFunctionPairs: body.shiftFunctionPairs ?? [],
       employeeIds: body.employeeIds ?? [],
+      notify: body.notify ?? true,
     },
   );
 }

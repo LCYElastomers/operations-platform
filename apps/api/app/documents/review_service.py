@@ -15,8 +15,10 @@ from app.audit.recorder import AuditChange, record_changes
 from app.auth import people
 from app.auth.models import Role, RolePermission, User, UserRole
 from app.core.permissions import Permission
-from app.documents import assignment_service, register_service
+from app.documents import assignment_notifications, assignment_service, register_service
 from app.documents import notifications as document_notifications
+from app.documents.assignment_notifications import AssignmentNotifyError
+from app.documents.assignment_selection import SelectionRuleError
 from app.documents.assignment_service import AssignmentRuleError
 from app.documents.models import ControlledDocument, DocumentReview, DocumentReviewAction
 from app.documents.reference import (
@@ -971,7 +973,7 @@ def create_review(
     document_notifications.notify_review_assigned(db, review=review, actor=actor)
     db.flush()
 
-    if body.group_ids or body.employee_ids:
+    if assignment_service.body_has_assignees(body):
         try:
             round_row = assignment_service.insert_round(
                 db,
@@ -982,34 +984,37 @@ def create_review(
                 due_date=due_date,
                 reused_from_round_id=None,
             )
-            assignment_service.assign_groups_to_round(
+            assignment_service.apply_selection_to_round(
                 db,
                 review_id=review.id,
                 round_row=round_row,
-                group_ids=body.group_ids,
-                actor=actor,
-            )
-            assignment_service.assign_employees_to_round(
-                db,
-                review_id=review.id,
-                round_row=round_row,
-                employee_ids=body.employee_ids,
+                selection=assignment_service.selection_from_body(body),
                 actor=actor,
             )
             assignment_service.sync_open_round_feedback(db, review, actor)
             if assignment_service.round_employee_count(db, round_row.id) < 1:
                 raise ReviewRuleError(
                     "assignees_required",
-                    "Select at least one employee, or a group with active members.",
+                    "Select at least one employee, or a group/filter with active members.",
                     field="groupIds",
                 )
             db.flush()
-        except AssignmentRuleError as error:
+            if getattr(body, "notify", True):
+                assignment_notifications.confirm_assignments_and_notify(
+                    db,
+                    review_id=review.id,
+                    round_id=round_row.id,
+                    confirm=True,
+                    actor=actor,
+                )
+        except (AssignmentRuleError, SelectionRuleError) as error:
             raise ReviewRuleError(
                 error.error,
                 error.message,
                 field=error.field,
             ) from error
+        except AssignmentNotifyError as error:
+            raise ReviewRuleError(error.error, error.message) from error
 
     return _review_out_with_assignments(db, review, today=today)
 

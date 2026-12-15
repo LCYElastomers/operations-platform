@@ -16,11 +16,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit.recorder import AuditChange, record_changes
-from app.documents import assignment_service
+from app.documents import assignment_notifications, assignment_service
+from app.documents.assignment_notifications import AssignmentNotifyError
+from app.documents.assignment_selection import SelectionRuleError
 from app.documents.assignment_service import AssignmentRuleError
 from app.documents.models import DocumentReview, DocumentReviewAction, DocumentReviewRound
-from app.documents.schemas import ReviewRoundAssignees, ReviewRoundCreate, ReviewRoundFollowUp
+from app.documents.schemas import (
+    ConfirmReviewAssignmentsIn,
+    ConfirmReviewAssignmentsOut,
+    ReviewRoundAssignees,
+    ReviewRoundCreate,
+    ReviewRoundFollowUp,
+)
 from app.documents.service import Actor
+from app.safety.site_calendar import site_today
 
 REVIEW_ENTITY = "documents.document_review"
 
@@ -99,9 +108,51 @@ def _require_assignees(db: Session, round_id: int) -> None:
     if assignment_service.round_employee_count(db, round_id) < 1:
         raise AssignmentRuleError(
             "assignees_required",
-            "Select at least one employee, or a group with active members.",
+            "Select at least one employee, or a group/filter with active members.",
             field="employeeIds",
         )
+
+
+def _maybe_notify(
+    db: Session,
+    *,
+    review_id: int,
+    round_id: int,
+    notify: bool,
+    actor: Actor,
+) -> None:
+    if not notify:
+        return
+    try:
+        assignment_notifications.confirm_assignments_and_notify(
+            db,
+            review_id=review_id,
+            round_id=round_id,
+            confirm=True,
+            actor=actor,
+        )
+    except AssignmentNotifyError as error:
+        raise AssignmentRuleError(error.error, error.message) from error
+
+
+def _apply_body_selection(
+    db: Session,
+    *,
+    review_id: int,
+    round_row: DocumentReviewRound,
+    body: object,
+    actor: Actor,
+):
+    try:
+        return assignment_service.apply_selection_to_round(
+            db,
+            review_id=review_id,
+            round_row=round_row,
+            selection=assignment_service.selection_from_body(body),
+            actor=actor,
+        )
+    except SelectionRuleError as error:
+        raise AssignmentRuleError(error.error, error.message, field=error.field) from error
 
 
 def create_round(
@@ -129,10 +180,10 @@ def create_round(
             "follow_up_required",
             "Start a follow-up review round to assign another pass.",
         )
-    if not body.group_ids and not body.employee_ids:
+    if not assignment_service.body_has_assignees(body):
         raise AssignmentRuleError(
             "assignees_required",
-            "Select individuals, groups, or both.",
+            "Select individuals, groups, shifts, or functions.",
             field="groupIds",
         )
     _validate_dates(body.assignment_date, body.due_date)
@@ -146,23 +197,23 @@ def create_round(
             due_date=body.due_date,
             reused_from_round_id=None,
         )
-        assignment_service.assign_groups_to_round(
+        _apply_body_selection(
             db,
             review_id=review.id,
             round_row=round_row,
-            group_ids=body.group_ids,
-            actor=actor,
-        )
-        assignment_service.assign_employees_to_round(
-            db,
-            review_id=review.id,
-            round_row=round_row,
-            employee_ids=body.employee_ids,
+            body=body,
             actor=actor,
         )
         assignment_service.sync_open_round_feedback(db, review, actor)
         _require_assignees(db, round_row.id)
         db.flush()
+        _maybe_notify(
+            db,
+            review_id=review.id,
+            round_id=round_row.id,
+            notify=bool(getattr(body, "notify", True)),
+            actor=actor,
+        )
     except IntegrityError as error:
         detail = str(getattr(error, "orig", error)).lower()
         if "one_open" not in detail:
@@ -183,10 +234,10 @@ def add_assignees(
 ) -> None:
     review = lock_review(db, review_id, body.version, actor)
     _require_mutable(review)
-    if not body.group_ids and not body.employee_ids:
+    if not assignment_service.body_has_assignees(body):
         raise AssignmentRuleError(
             "assignees_required",
-            "Select individuals, groups, or both.",
+            "Select individuals, groups, shifts, or functions.",
             field="groupIds",
         )
     round_row = assignment_service.open_round(db, review.id, lock=True)
@@ -195,22 +246,22 @@ def add_assignees(
             "round_required",
             "Assign a review round before adding reviewers.",
         )
-    assignment_service.assign_groups_to_round(
+    _apply_body_selection(
         db,
         review_id=review.id,
         round_row=round_row,
-        group_ids=body.group_ids,
-        actor=actor,
-    )
-    assignment_service.assign_employees_to_round(
-        db,
-        review_id=review.id,
-        round_row=round_row,
-        employee_ids=body.employee_ids,
+        body=body,
         actor=actor,
     )
     _require_assignees(db, round_row.id)
     db.flush()
+    _maybe_notify(
+        db,
+        review_id=review.id,
+        round_id=round_row.id,
+        notify=bool(getattr(body, "notify", True)),
+        actor=actor,
+    )
 
 
 def start_follow_up(
@@ -251,16 +302,16 @@ def start_follow_up(
             "round_required",
             "Assign the original review round before starting a follow-up.",
         )
-    if body.reuse_previous and (body.group_ids or body.employee_ids):
+    if body.reuse_previous and assignment_service.body_has_assignees(body):
         raise AssignmentRuleError(
             "reuse_or_selection",
             "Reuse the previous assignment or select new reviewers.",
             field="reusePrevious",
         )
-    if not body.reuse_previous and not body.group_ids and not body.employee_ids:
+    if not body.reuse_previous and not assignment_service.body_has_assignees(body):
         raise AssignmentRuleError(
             "assignees_required",
-            "Select individuals, groups, or both for the follow-up round.",
+            "Select individuals, groups, shifts, or functions for the follow-up round.",
             field="groupIds",
         )
     _validate_dates(body.assignment_date, body.due_date)
@@ -296,18 +347,11 @@ def start_follow_up(
                     "The previous review round has no employees to reuse.",
                 )
         else:
-            assignment_service.assign_groups_to_round(
+            _apply_body_selection(
                 db,
                 review_id=review.id,
                 round_row=round_row,
-                group_ids=body.group_ids,
-                actor=actor,
-            )
-            assignment_service.assign_employees_to_round(
-                db,
-                review_id=review.id,
-                round_row=round_row,
-                employee_ids=body.employee_ids,
+                body=body,
                 actor=actor,
             )
             _require_assignees(db, round_row.id)
@@ -318,7 +362,15 @@ def start_follow_up(
             old_value=before,
             new_value=_review_feedback(review),
         )
+        assignment_service.sync_open_round_feedback(db, review, actor)
         db.flush()
+        _maybe_notify(
+            db,
+            review_id=review.id,
+            round_id=round_row.id,
+            notify=bool(getattr(body, "notify", True)),
+            actor=actor,
+        )
     except IntegrityError as error:
         detail = str(getattr(error, "orig", error)).lower()
         if "one_open" not in detail:
@@ -327,3 +379,97 @@ def start_follow_up(
             "round_already_open",
             "This review already has an open review round.",
         ) from error
+
+
+def confirm_review_assignments(
+    db: Session,
+    review_id: int,
+    body: ConfirmReviewAssignmentsIn,
+    actor: Actor,
+    *,
+    lock_review,
+) -> ConfirmReviewAssignmentsOut:
+    """Confirm roster selection onto the open (or new initial) round and notify."""
+    if not body.confirm:
+        raise AssignmentRuleError(
+            "confirmation_required",
+            "Confirm review assignments before continuing.",
+            field="confirm",
+        )
+    review = lock_review(db, review_id, body.version, actor)
+    _require_mutable(review)
+    if not assignment_service.body_has_assignees(body):
+        raise AssignmentRuleError(
+            "assignees_required",
+            "Select individuals, groups, shifts, or functions.",
+            field="employeeIds",
+        )
+
+    today = site_today(actor.now)
+    assignment_date = body.assignment_date or today
+    due_date = body.due_date or review.due_date
+    _validate_dates(assignment_date, due_date)
+
+    round_row = assignment_service.open_round(db, review.id, lock=True)
+    created_round = False
+    if round_row is None:
+        existing = db.scalar(
+            select(func.count())
+            .select_from(DocumentReviewRound)
+            .where(DocumentReviewRound.review_id == review.id)
+        )
+        if existing:
+            raise AssignmentRuleError(
+                "follow_up_required",
+                "Start a follow-up review round to assign reviewers again.",
+            )
+        round_row = assignment_service.insert_round(
+            db,
+            review=review,
+            actor=actor,
+            kind="initial",
+            assignment_date=assignment_date,
+            due_date=due_date,
+            reused_from_round_id=None,
+        )
+        created_round = True
+    elif body.assignment_date or body.due_date:
+        # Keep open-round dates aligned when the confirm dialog supplies them.
+        round_row.assignment_date = assignment_date
+        round_row.due_date = due_date
+        round_row.updated_at = actor.now
+        round_row.updated_by = actor.actor_id
+
+    resolved = _apply_body_selection(
+        db,
+        review_id=review.id,
+        round_row=round_row,
+        body=body,
+        actor=actor,
+    )
+    assignment_service.sync_open_round_feedback(db, review, actor)
+    _require_assignees(db, round_row.id)
+    db.flush()
+
+    notification = None
+    if body.notify:
+        try:
+            notification = assignment_notifications.confirm_assignments_and_notify(
+                db,
+                review_id=review.id,
+                round_id=round_row.id,
+                confirm=True,
+                actor=actor,
+            )
+        except AssignmentNotifyError as error:
+            raise AssignmentRuleError(error.error, error.message) from error
+
+    _ = created_round
+    return ConfirmReviewAssignmentsOut(
+        review_id=review.id,
+        round_id=round_row.id,
+        round_number=round_row.round_number,
+        assigned_count=len(resolved.employees),
+        selection_labels=resolved.selection_labels,
+        notification=notification,
+    )

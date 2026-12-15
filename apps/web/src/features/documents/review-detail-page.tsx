@@ -29,6 +29,7 @@ import {
   fetchReview,
   fetchReviewEmployeeReference,
   fetchReviewGroupReference,
+  previewReviewAssignmentSelection,
   prepareSignOff,
   printReviewRoundPacket,
   reassignReview,
@@ -47,6 +48,13 @@ import {
   type ReviewRound,
   type ReviewStatus,
 } from "./api";
+import {
+  AssignmentSummaryPanel,
+  EMPTY_REVIEWER_SELECTION,
+  ReviewerAssignmentPicker,
+  selectionHasAssignees,
+  type ReviewerAssignmentSelection,
+} from "./reviewer-assignment-picker";
 import { ReviewerSelect } from "./reviewer-select";
 
 const STATUS_ORDER: ReviewStatus[] = [
@@ -193,8 +201,8 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const [roundDialog, setRoundDialog] = useState<RoundDialog | null>(null);
   const [assignmentDate, setAssignmentDate] = useState("");
   const [roundDueDate, setRoundDueDate] = useState("");
-  const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
-  const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<number[]>([]);
+  const [roundSelection, setRoundSelection] =
+    useState<ReviewerAssignmentSelection>(EMPTY_REVIEWER_SELECTION);
   const [reusePrevious, setReusePrevious] = useState(false);
   const [roundError, setRoundError] = useState<unknown>(null);
   const [excuseTarget, setExcuseTarget] = useState<number | null>(null);
@@ -219,6 +227,24 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
     queryKey: ["documents", "review-employees", "reference"],
     queryFn: () => fetchReviewEmployeeReference(),
     enabled: pickerOpen,
+  });
+  const roundPreview = useQuery({
+    queryKey: [
+      "documents",
+      "assignment-preview",
+      reviewId,
+      roundSelection,
+      assignmentDate,
+      roundDueDate,
+    ],
+    queryFn: () =>
+      previewReviewAssignmentSelection({
+        ...roundSelection,
+        assignmentDate: assignmentDate || null,
+        dueDate: roundDueDate || null,
+      }),
+    enabled: pickerOpen && selectionHasAssignees(roundSelection),
+    placeholderData: (previous) => previous,
   });
 
   const historyQuery = useQuery({
@@ -252,8 +278,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
     setRoundDialog(mode);
     setAssignmentDate(todayIso());
     setRoundDueDate(review?.dueDate ?? defaultEmployeeDueIso());
-    setSelectedGroupIds([]);
-    setSelectedEmployeeIds([]);
+    setRoundSelection(EMPTY_REVIEWER_SELECTION);
     setReusePrevious(mode === "followup");
     setRoundError(null);
   }
@@ -390,8 +415,12 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       if (roundDialog === "add") {
         return addReviewRoundAssignees(reviewId, {
           version: review!.version,
-          groupIds: selectedGroupIds,
-          employeeIds: selectedEmployeeIds,
+          groupIds: roundSelection.groupIds,
+          shifts: roundSelection.shifts,
+          functions: roundSelection.functions,
+          shiftFunctionPairs: roundSelection.shiftFunctionPairs,
+          employeeIds: roundSelection.employeeIds,
+          notify: true,
         });
       }
       if (roundDialog === "followup") {
@@ -400,22 +429,32 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           assignmentDate,
           dueDate: roundDueDate,
           reusePrevious,
-          groupIds: reusePrevious ? [] : selectedGroupIds,
-          employeeIds: reusePrevious ? [] : selectedEmployeeIds,
+          groupIds: reusePrevious ? [] : roundSelection.groupIds,
+          shifts: reusePrevious ? [] : roundSelection.shifts,
+          functions: reusePrevious ? [] : roundSelection.functions,
+          shiftFunctionPairs: reusePrevious ? [] : roundSelection.shiftFunctionPairs,
+          employeeIds: reusePrevious ? [] : roundSelection.employeeIds,
+          notify: true,
         });
       }
       return createReviewRound(reviewId, {
         version: review!.version,
         assignmentDate,
         dueDate: roundDueDate,
-        groupIds: selectedGroupIds,
-        employeeIds: selectedEmployeeIds,
+        groupIds: roundSelection.groupIds,
+        shifts: roundSelection.shifts,
+        functions: roundSelection.functions,
+        shiftFunctionPairs: roundSelection.shiftFunctionPairs,
+        employeeIds: roundSelection.employeeIds,
+        notify: true,
       });
     },
     onSuccess: () => {
       toast(
         "success",
-        roundDialog === "followup" ? "Follow-up round opened" : "Review round assigned",
+        roundDialog === "followup"
+          ? "Follow-up round opened"
+          : "Review assignments confirmed",
       );
       setRoundDialog(null);
       setRoundError(null);
@@ -677,7 +716,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             ) : null}
             {canManageReviews && !isCompleted ? (
               <Button variant="outline" onClick={() => setReassignOpen(true)}>
-                Reassign reviewer
+                Reassign coordinator
               </Button>
             ) : null}
           </span>
@@ -730,7 +769,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             <dd>{review.dueDate}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Assigned reviewer</dt>
+            <dt className="text-muted-foreground">Review coordinator</dt>
             <dd>{review.assignedReviewerName}</dd>
           </div>
           {review.requiresSecondaryApproval ? (
@@ -1261,7 +1300,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           setReassignOpen(false);
           setReassignError(null);
         }}
-        title="Reassign reviewer"
+        title="Reassign review coordinator"
       >
         <form
           className="space-y-3"
@@ -1272,11 +1311,11 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         >
           <ReviewerSelect
             id="reassign-reviewer"
-            label="New reviewer"
+            label="New review coordinator"
             value={reassignUserId}
             selectedLabel={review.assignedReviewerName}
             required
-            hint="Search active users who can perform Document Control reviews."
+            hint="Authorized application user who manages and closes the review."
             error={fieldError(reassignError, "assignedReviewerUserId")}
             onChange={setReassignUserId}
           />
@@ -1320,7 +1359,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           onSubmit={(e) => {
             e.preventDefault();
             const needsSelection = !(roundDialog === "followup" && reusePrevious);
-            if (needsSelection && selectedGroupIds.length + selectedEmployeeIds.length === 0) {
+            if (needsSelection && !selectionHasAssignees(roundSelection)) {
               return;
             }
             saveRound.mutate();
@@ -1337,7 +1376,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
                 onChange={(e) => setAssignmentDate(e.target.value)}
               />
               <TextField
-                label="Due date"
+                label="Review deadline"
                 type="date"
                 required
                 value={roundDueDate}
@@ -1359,61 +1398,48 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           ) : null}
           {!(roundDialog === "followup" && reusePrevious) ? (
             <>
-              <p className="text-sm font-medium">Groups</p>
-              {groupChoices.isPending ? (
-                <p className="text-sm text-muted-foreground">Loading groups…</p>
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Assigned SOP reviewers</p>
+                <p className="text-xs text-muted-foreground">
+                  Roster employees and groups only. The review coordinator stays an authorized
+                  application user.
+                </p>
+              </div>
+              {groupChoices.isPending || employeeChoices.isPending ? (
+                <p className="text-sm text-muted-foreground">Loading roster…</p>
               ) : (
-                <AssigneeChecklist
-                  items={(groupChoices.data?.groups ?? [])
-                    .filter(
-                      (group) =>
-                        roundDialog !== "add" ||
-                        !openRound?.groupAssignments.some(
-                          (assigned) => assigned.active && assigned.groupId === group.id,
-                        ),
-                    )
-                    .map((group) => ({
-                      id: group.id,
-                      title: group.name,
-                      detail: `${group.code} · ${group.shiftLabel} · ${group.functionLabel}`,
-                    }))}
-                  selected={selectedGroupIds}
-                  empty="No additional active groups are available."
-                  onToggle={(id, checked) =>
-                    setSelectedGroupIds((current) =>
-                      checked ? current.filter((row) => row !== id) : [...current, id],
-                    )
+                <ReviewerAssignmentPicker
+                  groups={groupChoices.data?.groups ?? []}
+                  employees={employeeChoices.data?.employees ?? []}
+                  value={roundSelection}
+                  onChange={setRoundSelection}
+                  excludeGroupIds={
+                    roundDialog === "add"
+                      ? (openRound?.groupAssignments ?? [])
+                          .filter((assigned) => assigned.active)
+                          .map((assigned) => assigned.groupId)
+                      : undefined
+                  }
+                  excludeEmployeeIds={
+                    roundDialog === "add"
+                      ? (openRound?.employeeAssignments ?? []).map(
+                          (assigned) => assigned.employeeId,
+                        )
+                      : undefined
                   }
                 />
               )}
-              <p className="text-sm font-medium">Individuals</p>
-              {employeeChoices.isPending ? (
-                <p className="text-sm text-muted-foreground">Loading employees…</p>
-              ) : (
-                <AssigneeChecklist
-                  items={(employeeChoices.data?.employees ?? [])
-                    .filter(
-                      (employee) =>
-                        employee.active &&
-                        (roundDialog !== "add" ||
-                          !openRound?.employeeAssignments.some(
-                            (assigned) => assigned.employeeId === employee.id,
-                          )),
-                    )
-                    .map((employee) => ({
-                      id: employee.id,
-                      title: employee.fullName,
-                      detail: employee.employeeNumber ?? "No employee #",
-                    }))}
-                  selected={selectedEmployeeIds}
-                  empty="No additional active employees are available."
-                  onToggle={(id, checked) =>
-                    setSelectedEmployeeIds((current) =>
-                      checked ? current.filter((row) => row !== id) : [...current, id],
-                    )
-                  }
+              {selectionHasAssignees(roundSelection) ? (
+                <AssignmentSummaryPanel
+                  labels={roundPreview.data?.selectionLabels ?? []}
+                  uniqueCount={roundPreview.data?.uniqueEmployeeCount ?? 0}
+                  withEmailCount={roundPreview.data?.withEmailCount ?? 0}
+                  withoutEmailCount={roundPreview.data?.withoutEmailCount ?? 0}
+                  assignmentDate={assignmentDate || null}
+                  dueDate={roundDueDate || null}
+                  loading={roundPreview.isFetching && !roundPreview.data}
                 />
-              )}
+              ) : null}
             </>
           ) : (
             <p className="text-sm text-muted-foreground">
@@ -1438,10 +1464,14 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
                 saveRound.isPending ||
                 (roundDialog !== "add" && (!assignmentDate || !roundDueDate)) ||
                 (!(roundDialog === "followup" && reusePrevious) &&
-                  selectedGroupIds.length + selectedEmployeeIds.length === 0)
+                  !selectionHasAssignees(roundSelection))
               }
             >
-              {roundDialog === "followup" ? "Start follow-up" : "Assign"}
+              {saveRound.isPending
+                ? "Confirming…"
+                : roundDialog === "followup"
+                  ? "Confirm Review Assignments"
+                  : "Confirm Review Assignments"}
             </Button>
           </div>
         </form>
@@ -1550,45 +1580,6 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         </form>
       </Dialog>
     </div>
-  );
-}
-
-function AssigneeChecklist({
-  items,
-  selected,
-  empty,
-  onToggle,
-}: {
-  items: { id: number; title: string; detail: string }[];
-  selected: number[];
-  empty: string;
-  onToggle: (id: number, checked: boolean) => void;
-}) {
-  if (items.length === 0) {
-    return <p className="text-sm text-muted-foreground">{empty}</p>;
-  }
-  return (
-    <ul className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-3">
-      {items.map((item) => {
-        const checked = selected.includes(item.id);
-        return (
-          <li key={item.id}>
-            <label className="flex cursor-pointer items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={checked}
-                onChange={() => onToggle(item.id, checked)}
-              />
-              <span>
-                <span className="font-medium">{item.title}</span>
-                <span className="block text-xs text-muted-foreground">{item.detail}</span>
-              </span>
-            </label>
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 

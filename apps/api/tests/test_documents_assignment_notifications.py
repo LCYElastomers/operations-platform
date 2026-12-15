@@ -197,6 +197,8 @@ def _seed(
             assigned_reviewer_user_id=REVIEWER_ID,
             due_date=dt.date.today() + dt.timedelta(days=14),
             employee_ids=[emp.id],
+            # Exercise confirm-notify separately; create still freezes assignments.
+            notify=False,
         ),
         actor,
     )
