@@ -104,8 +104,14 @@ type FilterMultiSelectProps = {
   onChange: (values: string[]) => void;
   /** Shown when nothing is selected. */
   emptyLabel?: string;
+  /**
+   * Plural noun for multi-select summaries, e.g. "shifts" → "2 shifts selected".
+   * Single selections still show the option label.
+   */
+  unitLabel?: string;
   className?: string;
   id?: string;
+  disabled?: boolean;
 };
 
 /**
@@ -119,8 +125,10 @@ export function FilterMultiSelect({
   options,
   onChange,
   emptyLabel = "All",
+  unitLabel,
   className,
   id,
+  disabled,
 }: FilterMultiSelectProps) {
   const [open, setOpen] = useState(false);
   const reactId = useId();
@@ -140,7 +148,9 @@ export function FilterMultiSelect({
       ? emptyLabel
       : selectedLabels.length === 1
         ? selectedLabels[0]
-        : `${selectedLabels.length} selected`;
+        : unitLabel
+          ? `${selectedLabels.length} ${unitLabel} selected`
+          : `${selectedLabels.length} selected`;
 
   const close = (refocus = true) => {
     setOpen(false);
@@ -189,12 +199,20 @@ export function FilterMultiSelect({
         ref={trigger}
         type="button"
         id={rootId}
+        disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? `${reactId}-panel` : undefined}
         aria-labelledby={`${rootId}-label ${rootId}-value`}
-        onClick={() => setOpen((current) => !current)}
-        className={cn(controlClasses, "flex items-center gap-2 text-left")}
+        onClick={() => {
+          if (disabled) return;
+          setOpen((current) => !current);
+        }}
+        className={cn(
+          controlClasses,
+          "flex items-center gap-2 text-left",
+          disabled && "cursor-not-allowed opacity-60",
+        )}
       >
         <span id={`${rootId}-value`} className="min-w-0 flex-1 truncate">
           {summary}

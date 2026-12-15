@@ -564,10 +564,13 @@ export function DocumentsReviewsPage({
                   employees={employees.data?.employees ?? []}
                   value={createForm.selection}
                   onChange={(selection) => setCreateForm((current) => ({ ...current, selection }))}
+                  preview={assignmentPreview.data ?? null}
+                  previewLoading={assignmentPreview.isFetching}
                 />
               )}
               {selectionHasAssignees(createForm.selection) ? (
                 <AssignmentSummaryPanel
+                  selection={createForm.selection}
                   labels={assignmentPreview.data?.selectionLabels ?? []}
                   uniqueCount={assignmentPreview.data?.uniqueEmployeeCount ?? 0}
                   withEmailCount={assignmentPreview.data?.withEmailCount ?? 0}

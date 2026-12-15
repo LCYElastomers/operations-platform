@@ -1425,6 +1425,8 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
                   employees={employeeChoices.data?.employees ?? []}
                   value={roundSelection}
                   onChange={setRoundSelection}
+                  preview={roundPreview.data ?? null}
+                  previewLoading={roundPreview.isFetching}
                   excludeGroupIds={
                     roundDialog === "add"
                       ? (openRound?.groupAssignments ?? [])
@@ -1443,6 +1445,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
               )}
               {selectionHasAssignees(roundSelection) ? (
                 <AssignmentSummaryPanel
+                  selection={roundSelection}
                   labels={roundPreview.data?.selectionLabels ?? []}
                   uniqueCount={roundPreview.data?.uniqueEmployeeCount ?? 0}
                   withEmailCount={roundPreview.data?.withEmailCount ?? 0}

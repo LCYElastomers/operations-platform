@@ -264,8 +264,7 @@ def _selection_labels(
         labels.append(f"All {REVIEW_GROUP_FUNCTIONS.get(function, function)}")
     for shift, function in pairs:
         labels.append(
-            f"{REVIEW_SHIFTS.get(shift, shift)} · "
-            f"{REVIEW_GROUP_FUNCTIONS.get(function, function)}"
+            f"Shift {shift} - {REVIEW_GROUP_FUNCTIONS.get(function, function)}"
         )
     for group in groups:
         labels.append(group.name)
