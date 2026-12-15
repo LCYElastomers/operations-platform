@@ -24,6 +24,7 @@ from app.documents.models import (
     ReviewGroup,
     ReviewGroupAssignment,
     ReviewGroupMember,
+    ReviewRoundSopCopy,
 )
 from app.documents.reference import (
     MAX_EXCUSED_REASON,
@@ -43,6 +44,7 @@ from app.documents.schemas import (
     ReviewGroupAssignIn,
     ReviewGroupAssignmentOut,
     ReviewRoundOut,
+    ReviewRoundSopCopyOut,
 )
 from app.documents.service import Actor
 from app.safety.site_calendar import site_today
@@ -1230,8 +1232,30 @@ def load_rounds(db: Session, review_id: int) -> tuple[list[ReviewRoundOut], int 
             .order_by(ReviewEmployeeAssignment.full_name, ReviewEmployeeAssignment.id)
         )
     )
+    sop_rows = list(
+        db.scalars(select(ReviewRoundSopCopy).where(ReviewRoundSopCopy.round_id.in_(round_ids)))
+    )
     groups_by_round: dict[int, list[ReviewGroupAssignment]] = {row.id: [] for row in rounds}
     employees_by_round: dict[int, list[ReviewEmployeeAssignment]] = {row.id: [] for row in rounds}
+    sop_by_round: dict[int, ReviewRoundSopCopyOut] = {
+        row.round_id: ReviewRoundSopCopyOut(
+            id=row.id,
+            review_id=row.review_id,
+            round_id=row.round_id,
+            original_filename=row.original_filename,
+            content_type=row.content_type,
+            file_extension=row.file_extension,
+            byte_size=row.byte_size,
+            user_confirmed_revision=row.user_confirmed_revision,
+            status=row.status,
+            error_message=row.error_message,
+            uploaded_at=row.uploaded_at,
+            uploaded_by=row.uploaded_by,
+            complete_packet_ready=row.status == "ready"
+            and (row.file_extension == "pdf" or bool(row.converted_pdf_relpath)),
+        )
+        for row in sop_rows
+    }
     for group in groups:
         groups_by_round.setdefault(group.round_id, []).append(group)
     for employee in employees:
@@ -1278,6 +1302,7 @@ def load_rounds(db: Session, review_id: int) -> tuple[list[ReviewRoundOut], int 
                     for employee in round_employees
                 ],
                 assignment_summary=_summary(round_employees),
+                sop_copy=sop_by_round.get(row.id),
             )
         )
     return outputs, current_id

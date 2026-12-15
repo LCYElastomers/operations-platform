@@ -118,6 +118,13 @@ class Settings(BaseSettings):
     email_outbox_lock_seconds: Annotated[int, Field(ge=30, le=3600)] = 300
     email_outbox_max_attempts: Annotated[int, Field(ge=1, le=20)] = 5
 
+    # Document Control packet evidence (SOP uploads). Absolute or relative path
+    # to a directory the API can write. Binaries are never stored in PostgreSQL.
+    # Empty / unset refuses uploads until configured.
+    documents_evidence_dir: Annotated[str, Field(max_length=500)] | None = None
+    documents_sop_upload_max_bytes: Annotated[int, Field(ge=1024, le=50_000_000)] = 20_000_000
+    documents_docx_convert_timeout_seconds: Annotated[int, Field(ge=5, le=300)] = 60
+
     @field_validator(
         "smtp_host",
         "smtp_username",
@@ -127,6 +134,7 @@ class Settings(BaseSettings):
         "email_from_name",
         "email_from_address",
         "email_reply_to",
+        "documents_evidence_dir",
         mode="before",
     )
     @classmethod

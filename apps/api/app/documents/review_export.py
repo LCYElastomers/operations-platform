@@ -228,6 +228,27 @@ def render_review_pdf_export(
             filename=production.filename,
             is_draft=False,
         )
+    if pdf_type == "complete-packet":
+        from app.documents import packet_evidence_service
+
+        if round_id is None:
+            raise packet_evidence_service.PacketEvidenceError(
+                "round_required",
+                "A review round is required to assemble the complete packet.",
+                field="roundId",
+            )
+        complete = packet_evidence_service.render_complete_packet(
+            db,
+            review_id=review_id,
+            round_id=round_id,
+            principal=principal,
+            extra_feedback_pages=extra_feedback_pages,
+        )
+        return ReviewPdfResult(
+            body=complete.body,
+            filename=complete.filename,
+            is_draft=False,
+        )
 
     del principal  # authenticated caller; kept for a stable export signature
     review = db.get(
@@ -297,7 +318,7 @@ def audit_review_pdf_export(
                         *([f"roundId: {round_id}"] if round_id is not None else []),
                         *(
                             [f"extraFeedbackPages: {extra_feedback_pages}"]
-                            if pdf_type == "production-forms"
+                            if pdf_type in {"production-forms", "complete-packet"}
                             else []
                         ),
                     ],

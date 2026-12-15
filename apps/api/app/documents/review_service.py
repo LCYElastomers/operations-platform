@@ -930,11 +930,13 @@ def create_review(
             field="dueDate",
         )
 
+    assignment_notes = _optional_notes(body.additional_notes, field="additionalNotes")
     review = DocumentReview(
         document_id=document.id,
         status="scheduled",
         assigned_reviewer_user_id=reviewer_id,
         due_date=due_date,
+        additional_notes=assignment_notes,
         frequency_days_snapshot=document.review_frequency_days,
         frequency_unit_snapshot=document.review_frequency_unit or "days",
         requires_secondary_approval=document.requires_secondary_approval,

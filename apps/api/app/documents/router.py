@@ -38,6 +38,7 @@ from app.documents import (
     import_service,
     operatorhub_import,
     operatorhub_roster_import,
+    packet_evidence_service,
     packet_template_service,
     register_service,
     review_export,
@@ -126,6 +127,8 @@ from app.documents.schemas import (
     ReviewRoundAssignees,
     ReviewRoundCreate,
     ReviewRoundFollowUp,
+    ReviewRoundSopCopyOut,
+    ReviewRoundSopUploadIn,
     ReviewTrackerOut,
     SetupOut,
 )
@@ -248,6 +251,7 @@ def _write_error(error: Exception) -> HTTPException:
             roster_service.RosterRuleError,
             assignment_service.AssignmentRuleError,
             packet_template_service.PacketTemplateRuleError,
+            packet_evidence_service.PacketEvidenceError,
         ),
     ):
         return _error(
@@ -1165,10 +1169,11 @@ def download_review_pdf(
     ] = 0,
     disposition: Annotated[str, Query()] = "attachment",
 ) -> Response:
-    """Review sheet, change form, complete packet, or Production printable forms.
+    """Review sheet, change form, Production forms, or complete packet (forms + SOP).
 
     ``roundId`` selects the employee review round printed in the packet.
     ``production-forms`` uses the round assignment snapshot for signature lines.
+    ``complete-packet`` merges those forms with the retained SOP PDF for the round.
     ``extraFeedbackPages`` adds blank handwritten feedback pages (0–10).
     ``disposition=inline`` supports browser preview; default is download.
     The response is generated on demand and is not stored. SharePoint is not modified.
@@ -1179,7 +1184,8 @@ def download_review_pdf(
         raise _error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "invalid_pdf_type",
-            "Export type must be review-sheet, change-form, packet, or production-forms.",
+            "Export type must be review-sheet, change-form, packet, "
+            "production-forms, or complete-packet.",
         )
     disp = disposition.strip().lower()
     if disp not in {"attachment", "inline"}:
@@ -1225,6 +1231,13 @@ def download_review_pdf(
             error.error,
             error.message,
         ) from error
+    except packet_evidence_service.PacketEvidenceError as error:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            error.error,
+            error.message,
+            field=error.field,
+        ) from error
     except SQLAlchemyError:
         logger.exception("event=report_export result=error report=document-review-%s", pdf_type)
         raise _database_unavailable() from None
@@ -1237,6 +1250,86 @@ def download_review_pdf(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get(
+    "/reviews/{review_id}/rounds/{round_id}/sop-copy",
+    response_model=ReviewRoundSopCopyOut,
+)
+def get_review_round_sop_copy(
+    _viewer: Viewer, db: Db, review_id: int, round_id: int
+) -> ReviewRoundSopCopyOut:
+    """Return retained SOP copy metadata for a review round (view permission)."""
+    try:
+        row = packet_evidence_service.get_sop_copy(db, round_id=round_id)
+        if row is None or row.review_id != review_id:
+            raise packet_evidence_service.PacketEvidenceError(
+                "sop_not_found",
+                "No SOP copy has been uploaded for this review round.",
+            )
+        return packet_evidence_service.sop_copy_out(row)
+    except packet_evidence_service.PacketEvidenceError as error:
+        if error.error == "sop_not_found":
+            raise _error(
+                status.HTTP_404_NOT_FOUND, error.error, error.message, field=error.field
+            ) from error
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/reviews/{review_id}/rounds/{round_id}/sop-copy",
+    response_model=ReviewRoundSopCopyOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_review_round_sop_copy(
+    manager: ReviewManager,
+    db: Db,
+    review_id: int,
+    round_id: int,
+    body: ReviewRoundSopUploadIn,
+) -> ReviewRoundSopCopyOut:
+    """Upload a current SOP PDF/DOCX for complete-packet assembly (manageReviews)."""
+    try:
+        content = base64.b64decode(body.file_base64, validate=True)
+    except Exception as error:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_file_encoding",
+            "The uploaded file could not be decoded.",
+            field="fileBase64",
+        ) from error
+    try:
+        result = packet_evidence_service.upload_sop_copy(
+            db,
+            review_id=review_id,
+            round_id=round_id,
+            filename=body.file_name,
+            content=content,
+            confirmed_current_copy=body.confirmed_current_copy,
+            user_confirmed_revision=body.user_confirmed_revision,
+            actor=_actor(manager),
+        )
+        db.commit()
+        if result.status != "ready" or not result.complete_packet_ready:
+            raise _error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "docx_conversion_failed",
+                result.error_message
+                or "The SOP copy was stored but could not be prepared for the complete packet.",
+                field="file",
+            )
+        return result
+    except packet_evidence_service.PacketEvidenceError as error:
+        db.rollback()
+        if error.error == "round_not_found":
+            raise _error(
+                status.HTTP_404_NOT_FOUND, error.error, error.message, field=error.field
+            ) from error
+        raise _write_error(error) from error
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("event=sop_upload result=error review=%s round=%s", review_id, round_id)
+        raise _database_unavailable() from None
 
 
 @router.post("/reviews/{review_id}/start", response_model=DocumentReviewOut)

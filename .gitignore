@@ -8,6 +8,9 @@
 *.p12
 *.pfx
 
+# Local Document Control packet evidence (SOP binaries)
+.data/
+
 # OS / editor
 .DS_Store
 Thumbs.db

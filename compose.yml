@@ -48,11 +48,16 @@ services:
       EMAIL_REPLY_TO: ${EMAIL_REPLY_TO:-}
       EMAIL_OUTBOX_LOCK_SECONDS: ${EMAIL_OUTBOX_LOCK_SECONDS:-300}
       EMAIL_OUTBOX_MAX_ATTEMPTS: ${EMAIL_OUTBOX_MAX_ATTEMPTS:-5}
+      DOCUMENTS_EVIDENCE_DIR: ${DOCUMENTS_EVIDENCE_DIR:-/var/lib/operations-platform/documents-evidence}
+      DOCUMENTS_SOP_UPLOAD_MAX_BYTES: ${DOCUMENTS_SOP_UPLOAD_MAX_BYTES:-20000000}
+      DOCUMENTS_DOCX_CONVERT_TIMEOUT_SECONDS: ${DOCUMENTS_DOCX_CONVERT_TIMEOUT_SECONDS:-60}
     extra_hosts:
       # Lets the API reach the host-managed PostgreSQL server.
       - "host.docker.internal:host-gateway"
     tmpfs:
       - /tmp
+    volumes:
+      - documents_evidence:/var/lib/operations-platform/documents-evidence
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     healthcheck:
@@ -92,6 +97,9 @@ services:
       timeout: 5s
       start_period: 20s
       retries: 3
+
+volumes:
+  documents_evidence:
 
 networks:
   app:

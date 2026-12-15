@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCheck, Download, ExternalLink, Printer } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/components/common/data-table";
@@ -26,14 +27,11 @@ import {
   createReviewRound,
   downloadReviewPdf,
   fetchDocumentReviews,
-  fetchProductionPacketTemplate,
   fetchReview,
   fetchReviewEmployeeReference,
   fetchReviewGroupReference,
   previewReviewAssignmentSelection,
-  previewReviewPdf,
   prepareSignOff,
-  printReviewRoundPacket,
   reassignReview,
   removeReviewGroupAssignment,
   resendAssignmentNotification,
@@ -41,6 +39,8 @@ import {
   signOffReview,
   startFollowUpReviewRound,
   startReview,
+  fileToBase64,
+  uploadReviewRoundSopCopy,
   updateReviewEmployeeAssignment,
   updateReviewFeedback,
   type DocumentReview,
@@ -50,6 +50,7 @@ import {
   type ReviewRound,
   type ReviewStatus,
 } from "./api";
+import { ReviewPacketPanel } from "./review-packet-panel";
 import {
   AssignmentSummaryPanel,
   EMPTY_REVIEWER_SELECTION,
@@ -58,6 +59,7 @@ import {
   type ReviewerAssignmentSelection,
 } from "./reviewer-assignment-picker";
 import { ReviewerSelect } from "./reviewer-select";
+import { isValidHttpsSharepointUrl } from "./sharepoint-link";
 
 const STATUS_ORDER: ReviewStatus[] = [
   "scheduled",
@@ -171,7 +173,10 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const canManageReviews = has("documentControl.manageReviews");
   const canExport = has("documentControl.view") && has("documentControl.export");
   const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  const highlightPacket = searchParams.get("packet") === "1";
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [packetPanelRoundId, setPacketPanelRoundId] = useState<number | null>(null);
 
   const changesRef = useRef<HTMLElement>(null);
   const signoffRef = useRef<HTMLElement>(null);
@@ -211,18 +216,13 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const [excuseReason, setExcuseReason] = useState("");
   const [excuseError, setExcuseError] = useState<unknown>(null);
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
+  const [sopUploadOpen, setSopUploadOpen] = useState(false);
+  const [sopFile, setSopFile] = useState<File | null>(null);
+  const [sopConfirmed, setSopConfirmed] = useState(false);
+  const [sopRevisionNote, setSopRevisionNote] = useState("");
+  const [sopUploading, setSopUploading] = useState(false);
   const [notifyError, setNotifyError] = useState<unknown>(null);
   const [resendBusyId, setResendBusyId] = useState<number | null>(null);
-  const [packetRoundId, setPacketRoundId] = useState<number | null>(null);
-  const [extraFeedbackPages, setExtraFeedbackPages] = useState(0);
-  const [packetBusy, setPacketBusy] = useState<string | null>(null);
-
-  const packetTemplate = useQuery({
-    queryKey: ["documents", "review-packet-template", "production"],
-    queryFn: fetchProductionPacketTemplate,
-    enabled: canExport,
-  });
-
   const reviewQuery = useQuery({
     queryKey: ["documents", "reviews", reviewId],
     queryFn: () => fetchReview(reviewId),
@@ -304,6 +304,22 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       setSignOffRevision(review.revisionAtSignOff ?? review.documentRevision ?? "");
     }
   }, [review]);
+
+  useEffect(() => {
+    if (packetPanelRoundId != null && rounds.some((row) => row.id === packetPanelRoundId)) {
+      return;
+    }
+    setPacketPanelRoundId(openRound?.id ?? rounds[0]?.id ?? null);
+  }, [openRound?.id, packetPanelRoundId, rounds]);
+
+  useEffect(() => {
+    if (!highlightPacket) return;
+    const node = document.getElementById("review-packet-panel");
+    node?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [highlightPacket, review?.id, packetPanelRoundId]);
+
+  const packetPanelRound =
+    rounds.find((row) => row.id === packetPanelRoundId) ?? openRound ?? rounds[0] ?? null;
 
   const invalidateReview = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["documents", "reviews", reviewId] });
@@ -794,7 +810,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             </div>
           ) : null}
         </dl>
-        {review.sharepointUrl ? (
+        {isValidHttpsSharepointUrl(review.sharepointUrl) && review.sharepointUrl ? (
           <a
             href={review.sharepointUrl}
             target="_blank"
@@ -805,11 +821,34 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             Open SOP in SharePoint
           </a>
         ) : (
-          <p className="mt-2 text-xs text-muted-foreground">
-            No SharePoint link on this controlled document. Print the SOP separately when available.
+          <p className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+            SharePoint Link Missing
           </p>
         )}
       </Panel>
+
+      {review.departmentCode === "PROD" || rounds.length > 0 ? (
+        <ReviewPacketPanel
+          review={review}
+          round={packetPanelRound}
+          rounds={rounds}
+          canExport={canExport}
+          canManage={canManageReviews}
+          highlighted={highlightPacket}
+          sopUploaded={packetPanelRound?.sopCopy?.completePacketReady === true}
+          onRoundChange={setPacketPanelRoundId}
+          onUploadSop={
+            canManageReviews && packetPanelRound
+              ? () => {
+                  setSopFile(null);
+                  setSopConfirmed(false);
+                  setSopRevisionNote(review.documentRevision ?? "");
+                  setSopUploadOpen(true);
+                }
+              : undefined
+          }
+        />
+      ) : null}
 
       {review.departmentCode === "PROD" || rounds.length > 0 ? (
       <Panel className="space-y-4 p-4">
@@ -894,19 +933,17 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
               canRemoveGroups={
                 canManageReviews && !isCompleted && Boolean(openRound && round.id === openRound.id)
               }
-              canPreparePacket={canExport}
               statusBusy={setAssignmentStatus.isPending || removeGroup.isPending}
               resendBusyId={resendBusyId}
               onResendNotify={(assignmentId) => {
                 setResendBusyId(assignmentId);
                 resendNotify.mutate(assignmentId);
               }}
-              onPreparePacket={() => {
-                setPacketRoundId(round.id);
-                setExtraFeedbackPages(
-                  packetTemplate.data?.defaultExtraFeedbackPages ?? 0,
-                );
-                setPacketBusy(null);
+              onFocusPacket={() => {
+                setPacketPanelRoundId(round.id);
+                document
+                  .getElementById("review-packet-panel")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
               }}
               onRemoveGroup={(groupId) => removeGroup.mutate(groupId)}
               onComplete={(assignmentId) =>
@@ -1494,159 +1531,6 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       </Dialog>
 
       <Dialog
-        open={packetRoundId !== null}
-        onClose={() => {
-          if (packetBusy) return;
-          setPacketRoundId(null);
-          setPacketBusy(null);
-        }}
-        title="Prepare Review Packet"
-        description="Generate printable Annual Operating Procedure Review cover and feedback forms from this round’s assignment snapshot. The controlled SOP is opened separately in SharePoint."
-      >
-        {(() => {
-          const packetRound = rounds.find((row) => row.id === packetRoundId) ?? null;
-          const assigneeCount = packetRound?.employeeAssignments.length ?? 0;
-          return (
-            <div className="space-y-4">
-              <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-muted-foreground">Review round</dt>
-                  <dd className="font-medium">
-                    {packetRound
-                      ? `Round ${packetRound.roundNumber} · ${packetRound.kindLabel}`
-                      : "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Assigned employees</dt>
-                  <dd className="font-medium tabular-nums">{assigneeCount}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Date issued</dt>
-                  <dd className="font-medium">{packetRound?.assignmentDate ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Date due</dt>
-                  <dd className="font-medium">{packetRound?.dueDate ?? "—"}</dd>
-                </div>
-              </dl>
-              <label className="block space-y-1 text-sm">
-                <span className="text-muted-foreground">Additional feedback pages</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={10}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2"
-                  value={extraFeedbackPages}
-                  disabled={packetBusy !== null}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setExtraFeedbackPages(
-                      Number.isFinite(next) ? Math.min(10, Math.max(0, Math.trunc(next))) : 0,
-                    );
-                  }}
-                />
-                <span className="block text-xs text-muted-foreground">
-                  One feedback page is always included. Add 0–10 more blank pages for handwriting.
-                </span>
-              </label>
-              <p className="text-xs text-muted-foreground">
-                Forms are generated on demand and are not stored. Printing opens your browser’s
-                printer dialog so you can choose the printer, copies, and duplex options.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {review.sharepointUrl ? (
-                  <a
-                    href={review.sharepointUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={cn(buttonVariants({ size: "sm", variant: "outline" }), "inline-flex")}
-                  >
-                    <ExternalLink className="size-3.5" />
-                    Open SOP in SharePoint
-                  </a>
-                ) : null}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={packetBusy !== null || packetRoundId == null}
-                  onClick={() => {
-                    if (packetRoundId == null) return;
-                    setPacketBusy("preview");
-                    void previewReviewPdf(reviewId, "production-forms", {
-                      roundId: packetRoundId,
-                      extraFeedbackPages,
-                    })
-                      .then(() => toast("success", "Preview opened"))
-                      .catch((error) => toast("error", describeError(error)))
-                      .finally(() => setPacketBusy(null));
-                  }}
-                >
-                  {packetBusy === "preview" ? "Preparing…" : "Preview Review Forms"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={packetBusy !== null || packetRoundId == null}
-                  onClick={() => {
-                    if (packetRoundId == null) return;
-                    setPacketBusy("download");
-                    void downloadReviewPdf(reviewId, "production-forms", {
-                      roundId: packetRoundId,
-                      extraFeedbackPages,
-                    })
-                      .then((name) => toast("success", "Review forms ready", name))
-                      .catch((error) => toast("error", describeError(error)))
-                      .finally(() => setPacketBusy(null));
-                  }}
-                >
-                  <Download className="size-3.5" />
-                  {packetBusy === "download" ? "Preparing…" : "Download Review Forms"}
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={packetBusy !== null || packetRoundId == null}
-                  onClick={() => {
-                    if (packetRoundId == null) return;
-                    setPacketBusy("print");
-                    void printReviewRoundPacket(reviewId, packetRoundId, {
-                      extraFeedbackPages,
-                      type: "production-forms",
-                    })
-                      .then(() =>
-                        toast(
-                          "success",
-                          "Printer dialog opened",
-                          "Choose a printer. The SharePoint document is not changed.",
-                        ),
-                      )
-                      .catch((error) => toast("error", describeError(error)))
-                      .finally(() => setPacketBusy(null));
-                  }}
-                >
-                  <Printer className="size-3.5" />
-                  {packetBusy === "print" ? "Preparing…" : "Print Review Forms"}
-                </Button>
-              </div>
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={packetBusy !== null}
-                  onClick={() => {
-                    setPacketRoundId(null);
-                    setPacketBusy(null);
-                  }}
-                >
-                  Close
-                </Button>
-              </div>
-            </div>
-          );
-        })()}
-      </Dialog>
-
-      <Dialog
         open={notifyDialogOpen}
         onClose={() => {
           setNotifyDialogOpen(false);
@@ -1710,6 +1594,86 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             {confirmNotify.isPending ? "Confirming…" : "Confirm & notify"}
           </Button>
         </div>
+      </Dialog>
+
+      <Dialog
+        open={sopUploadOpen}
+        onClose={() => {
+          if (sopUploading) return;
+          setSopUploadOpen(false);
+        }}
+        title="Upload SOP copy"
+        description="Upload the current SharePoint SOP as PDF or DOCX. The file is retained as packet evidence for this review round only."
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!packetPanelRound || !sopFile || !sopConfirmed || sopUploading) return;
+            void (async () => {
+              setSopUploading(true);
+              try {
+                const fileBase64 = await fileToBase64(sopFile);
+                await uploadReviewRoundSopCopy(reviewId, packetPanelRound.id, {
+                  fileName: sopFile.name,
+                  fileBase64,
+                  confirmedCurrentCopy: true,
+                  userConfirmedRevision: sopRevisionNote.trim() || null,
+                });
+                setSopUploadOpen(false);
+                onMutationSuccess("SOP copy retained for complete packet");
+              } catch (error) {
+                toast("error", describeError(error));
+              } finally {
+                setSopUploading(false);
+              }
+            })();
+          }}
+        >
+          <label className="block space-y-1 text-sm">
+            <span className="text-muted-foreground">SOP file (.pdf or .docx)</span>
+            <input
+              type="file"
+              accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              className="block w-full text-sm"
+              disabled={sopUploading}
+              onChange={(e) => setSopFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          <TextField
+            label="Confirmed revision (optional)"
+            value={sopRevisionNote}
+            maxLength={80}
+            disabled={sopUploading}
+            onChange={(e) => setSopRevisionNote(e.target.value)}
+          />
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={sopConfirmed}
+              disabled={sopUploading}
+              onChange={(e) => setSopConfirmed(e.target.checked)}
+            />
+            <span>
+              I confirm this is the current SOP copy intended for this review round (downloaded from
+              SharePoint or equivalent controlled source).
+            </span>
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={sopUploading}
+              onClick={() => setSopUploadOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={sopUploading || !sopFile || !sopConfirmed}>
+              {sopUploading ? "Uploading…" : "Upload SOP copy"}
+            </Button>
+          </div>
+        </form>
       </Dialog>
 
       <Dialog
@@ -1790,10 +1754,9 @@ function ReviewRoundCard({
   editable,
   canRemoveGroups,
   canResendNotify,
-  canPreparePacket,
   statusBusy,
   resendBusyId,
-  onPreparePacket,
+  onFocusPacket,
   onRemoveGroup,
   onResendNotify,
   onComplete,
@@ -1804,10 +1767,9 @@ function ReviewRoundCard({
   editable: boolean;
   canRemoveGroups: boolean;
   canResendNotify: boolean;
-  canPreparePacket: boolean;
   statusBusy: boolean;
   resendBusyId: number | null;
-  onPreparePacket: () => void;
+  onFocusPacket: () => void;
   onRemoveGroup: (groupId: number) => void;
   onResendNotify: (assignmentId: number) => void;
   onComplete: (assignmentId: number) => void;
@@ -1838,10 +1800,10 @@ function ReviewRoundCard({
           <StatusBadge tone={round.status === "open" ? "info" : "neutral"}>
             {round.assignmentSummary.pending} pending
           </StatusBadge>
-          {canPreparePacket ? (
-            <Button size="sm" variant="outline" onClick={onPreparePacket}>
+          {round.employeeAssignments.length > 0 ? (
+            <Button size="sm" variant="outline" onClick={onFocusPacket}>
               <Printer className="size-3.5" />
-              Prepare Review Packet
+              Review Packet
             </Button>
           ) : null}
         </span>

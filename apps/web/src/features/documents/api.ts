@@ -859,6 +859,10 @@ export function fetchControlledDocuments(options?: {
   );
 }
 
+export function fetchControlledDocument(id: number): Promise<ControlledDocument> {
+  return apiGet<ControlledDocument>(`/api/v1/documents/controlled-documents/${id}`);
+}
+
 export function createControlledDocument(
   body: ControlledDocumentCreateInput,
 ): Promise<ControlledDocument> {
@@ -1036,6 +1040,22 @@ export type ReviewAssignmentSummary = {
   total: number;
 };
 
+export type ReviewRoundSopCopy = {
+  id: number;
+  reviewId: number;
+  roundId: number;
+  originalFilename: string;
+  contentType: string;
+  fileExtension: string;
+  byteSize: number;
+  userConfirmedRevision: string | null;
+  status: "ready" | "converting" | "failed" | string;
+  errorMessage: string | null;
+  uploadedAt: string;
+  uploadedBy: string;
+  completePacketReady: boolean;
+};
+
 export type ReviewRound = {
   id: number;
   reviewId: number;
@@ -1056,6 +1076,7 @@ export type ReviewRound = {
   groupAssignments: ReviewGroupAssignment[];
   employeeAssignments: ReviewEmployeeAssignment[];
   assignmentSummary: ReviewAssignmentSummary;
+  sopCopy?: ReviewRoundSopCopy | null;
 };
 
 export type DocumentReview = {
@@ -1438,7 +1459,8 @@ export type ReviewPdfType =
   | "review-sheet"
   | "change-form"
   | "packet"
-  | "production-forms";
+  | "production-forms"
+  | "complete-packet";
 
 const PDF_FILENAME = /filename="([^"]+)"/;
 
@@ -1565,6 +1587,7 @@ export function createDocumentReview(
   body: {
     assignedReviewerUserId: string;
     dueDate?: string | null;
+    additionalNotes?: string | null;
     groupIds?: number[];
     shifts?: string[];
     functions?: string[];
@@ -1579,6 +1602,7 @@ export function createDocumentReview(
     {
       assignedReviewerUserId: body.assignedReviewerUserId,
       dueDate: body.dueDate ?? null,
+      additionalNotes: body.additionalNotes ?? null,
       groupIds: body.groupIds ?? [],
       shifts: body.shifts ?? [],
       functions: body.functions ?? [],
@@ -2191,4 +2215,30 @@ export function fileToBase64(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error("The file could not be read."));
     reader.readAsDataURL(file);
   });
+}
+
+export function uploadReviewRoundSopCopy(
+  reviewId: number,
+  roundId: number,
+  body: {
+    fileName: string;
+    fileBase64: string;
+    confirmedCurrentCopy: boolean;
+    userConfirmedRevision?: string | null;
+  },
+): Promise<ReviewRoundSopCopy> {
+  return apiSend<ReviewRoundSopCopy>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/rounds/${roundId}/sop-copy`,
+    body,
+  );
+}
+
+export function fetchReviewRoundSopCopy(
+  reviewId: number,
+  roundId: number,
+): Promise<ReviewRoundSopCopy> {
+  return apiGet<ReviewRoundSopCopy>(
+    `/api/v1/documents/reviews/${reviewId}/rounds/${roundId}/sop-copy`,
+  );
 }

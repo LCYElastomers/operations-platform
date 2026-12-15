@@ -310,6 +310,33 @@ class ReviewAssignmentSummaryOut(CamelModel):
     total: int = 0
 
 
+class ReviewRoundSopCopyOut(CamelModel):
+    """Metadata for a manually uploaded SOP copy retained for one review round."""
+
+    id: int
+    review_id: int
+    round_id: int
+    original_filename: str
+    content_type: str
+    file_extension: str
+    byte_size: int
+    user_confirmed_revision: str | None = None
+    status: str
+    error_message: str | None = None
+    uploaded_at: dt.datetime
+    uploaded_by: str
+    complete_packet_ready: bool = False
+
+
+class ReviewRoundSopUploadIn(CamelModel):
+    """In-memory SOP upload. Bytes are written to the evidence directory, not PostgreSQL."""
+
+    file_name: str = Field(min_length=1, max_length=255)
+    file_base64: str = Field(min_length=1)
+    confirmed_current_copy: bool
+    user_confirmed_revision: str | None = Field(default=None, max_length=80)
+
+
 class ReviewRoundOut(CamelModel):
     id: int
     review_id: int
@@ -332,6 +359,7 @@ class ReviewRoundOut(CamelModel):
     assignment_summary: ReviewAssignmentSummaryOut = Field(
         default_factory=ReviewAssignmentSummaryOut
     )
+    sop_copy: ReviewRoundSopCopyOut | None = None
 
 
 class DocumentReviewOut(CamelModel):
@@ -516,6 +544,8 @@ class DocumentReviewListOut(CamelModel):
 class DocumentReviewCreate(CamelModel):
     assigned_reviewer_user_id: str = Field(min_length=1, max_length=64)
     due_date: dt.date | None = None
+    # Optional assignment instructions shown to coordinators / retained on the review.
+    additional_notes: str | None = Field(default=None, max_length=5000)
     # Optional initial employee review round (DOCCTRL-086 / rounds).
     group_ids: list[int] = Field(default_factory=list, max_length=50)
     shifts: list[str] = Field(default_factory=list, max_length=8)

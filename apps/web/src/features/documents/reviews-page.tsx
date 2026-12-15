@@ -24,10 +24,7 @@ import { cn } from "@/lib/utils";
 import {
   createDocumentReview,
   fetchDepartmentReference,
-  fetchReviewEmployeeReference,
-  fetchReviewGroupReference,
   fetchReviewTracker,
-  previewReviewAssignmentSelection,
   type ReviewTrackerItem,
 } from "./api";
 import {
@@ -38,11 +35,14 @@ import {
   DocumentWorkflowBadge,
 } from "./document-list-shared";
 import {
-  AssignmentSummaryPanel,
+  EMPTY_PRODUCTION_START_DRAFT,
+  EMPLOYEE_REVIEW_WINDOW_DAYS,
+  ProductionReviewStartDialog,
+  type ProductionReviewStartDraft,
+} from "./production-review-start-dialog";
+import {
   EMPTY_REVIEWER_SELECTION,
-  ReviewerAssignmentPicker,
   selectionHasAssignees,
-  type ReviewerAssignmentSelection,
 } from "./reviewer-assignment-picker";
 import { ReviewerSelect } from "./reviewer-select";
 import { DocumentsWorkspaceHeader } from "./workspace-header";
@@ -51,9 +51,6 @@ import {
   workspacePaths,
   workspaceToDepartmentScope,
 } from "./workspace";
-
-/** Matches API EMPLOYEE_REVIEW_WINDOW_DAYS — document anniversary stays separate. */
-const EMPLOYEE_REVIEW_WINDOW_DAYS = 14;
 
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -77,27 +74,9 @@ function defaultEmployeeDueIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-type CreateDraft = {
-  documentId: string;
-  assignedReviewerUserId: string;
-  dueDate: string;
-  selection: ReviewerAssignmentSelection;
-};
+type CreateDraft = ProductionReviewStartDraft;
 
-const EMPTY_DRAFT: CreateDraft = {
-  documentId: "",
-  assignedReviewerUserId: "",
-  dueDate: "",
-  selection: EMPTY_REVIEWER_SELECTION,
-};
-
-function todayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
+const EMPTY_DRAFT: CreateDraft = EMPTY_PRODUCTION_START_DRAFT;
 
 export function DocumentsReviewsPage({
   title,
@@ -140,18 +119,6 @@ export function DocumentsReviewsPage({
     queryFn: () => fetchReviewTracker({ departmentScope }),
   });
 
-  const groups = useQuery({
-    queryKey: ["documents", "review-groups", "reference"],
-    queryFn: fetchReviewGroupReference,
-    enabled: creating && canManageReviews && enableGroupAssignment,
-  });
-
-  const employees = useQuery({
-    queryKey: ["documents", "review-employees", "reference"],
-    queryFn: fetchReviewEmployeeReference,
-    enabled: creating && canManageReviews && enableGroupAssignment,
-  });
-
   const eligibleDocuments = useMemo(() => {
     return (tracker.data?.items ?? []).filter((item) => !item.openReviewId);
   }, [tracker.data?.items]);
@@ -161,32 +128,12 @@ export function DocumentsReviewsPage({
       documentId: item ? String(item.documentId) : "",
       assignedReviewerUserId: "",
       dueDate: defaultEmployeeDueIso(),
+      additionalNotes: "",
       selection: EMPTY_REVIEWER_SELECTION,
     });
     setFormError(null);
     setCreating(true);
   };
-
-  const assignmentPreview = useQuery({
-    queryKey: [
-      "documents",
-      "assignment-preview",
-      createForm.selection,
-      createForm.dueDate,
-    ],
-    queryFn: () =>
-      previewReviewAssignmentSelection({
-        ...createForm.selection,
-        assignmentDate: todayIso(),
-        dueDate: createForm.dueDate || null,
-      }),
-    enabled:
-      creating &&
-      canManageReviews &&
-      enableGroupAssignment &&
-      selectionHasAssignees(createForm.selection),
-    placeholderData: (previous) => previous,
-  });
 
   // Deep-link: ?start=1 or ?documentId=123 on any workspace tracker/planning URL
   useEffect(() => {
@@ -208,6 +155,7 @@ export function DocumentsReviewsPage({
       createDocumentReview(Number(body.documentId), {
         assignedReviewerUserId: body.assignedReviewerUserId.trim(),
         dueDate: body.dueDate || null,
+        additionalNotes: body.additionalNotes.trim() || null,
         groupIds: enableGroupAssignment ? body.selection.groupIds : [],
         shifts: enableGroupAssignment ? body.selection.shifts : [],
         functions: enableGroupAssignment ? body.selection.functions : [],
@@ -218,17 +166,24 @@ export function DocumentsReviewsPage({
         notify: enableGroupAssignment && selectionHasAssignees(body.selection),
       }),
     onSuccess: (review) => {
+      const withAssignees =
+        enableGroupAssignment && selectionHasAssignees(createForm.selection);
       toast(
         "success",
-        enableGroupAssignment && selectionHasAssignees(createForm.selection)
-          ? "Review assignments confirmed"
-          : "Review started",
+        withAssignees ? "Review assignments confirmed" : "Review started",
+        withAssignees
+          ? "Review forms are ready on the detail page. Upload a SOP copy later for a complete packet."
+          : undefined,
       );
       setCreating(false);
       setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ["documents", "reviews"] });
-      // Preserve global review-detail bookmark URL.
-      router.push(`/documents/reviews/${review.id}`);
+      // Preserve global review-detail bookmark URL; highlight packet panel.
+      router.push(
+        withAssignees
+          ? `/documents/reviews/${review.id}?packet=1`
+          : `/documents/reviews/${review.id}`,
+      );
     },
     onError: (error) => setFormError(error),
   });
@@ -473,162 +428,132 @@ export function DocumentsReviewsPage({
         </DocumentListShell>
       )}
 
-      <Dialog
-        open={creating}
-        onClose={() => {
-          setCreating(false);
-          setFormError(null);
-        }}
-        title={
-          selectedDocument
-            ? `${selectedDocument.documentNumber}: Assign Review`
-            : "Assign Review"
-        }
-        description="Choose the review coordinator from authorized users, then assign SOP reviewers from the employee roster. Document anniversary scheduling is unchanged."
-      >
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
+      {enableGroupAssignment ? (
+        <ProductionReviewStartDialog
+          open={creating}
+          onClose={() => {
+            setCreating(false);
+            setFormError(null);
+          }}
+          eligibleDocuments={eligibleDocuments}
+          draft={createForm}
+          onDraftChange={setCreateForm}
+          formError={formError}
+          submitting={create.isPending}
+          onSubmit={() => {
             if (!createForm.documentId || !createForm.assignedReviewerUserId.trim()) return;
+            if (!selectionHasAssignees(createForm.selection)) return;
             create.mutate(createForm);
           }}
+        />
+      ) : (
+        <Dialog
+          open={creating}
+          onClose={() => {
+            setCreating(false);
+            setFormError(null);
+          }}
+          title={
+            selectedDocument
+              ? `${selectedDocument.documentNumber}: Assign Review`
+              : "Assign Review"
+          }
+          description="Choose the review coordinator from authorized users. Document anniversary scheduling is unchanged."
         >
-          <label className="block space-y-1 text-sm">
-            <span className="text-muted-foreground">Document</span>
-            <select
-              className="w-full rounded-md border border-border bg-background px-3 py-2"
-              required
-              value={createForm.documentId}
-              onChange={(e) => setCreateForm({ ...createForm, documentId: e.target.value })}
-            >
-              <option value="">Select a document without an open review…</option>
-              {eligibleDocuments.map((item) => (
-                <option key={item.documentId} value={item.documentId}>
-                  {item.documentNumber} — {item.title}
-                </option>
-              ))}
-            </select>
-            {selectedDocument ? (
-              <span className="block text-xs text-muted-foreground">
-                Schedule next due {selectedDocument.dueNext ?? "—"} ·{" "}
-                {selectedDocument.reviewComplianceLabel}
-              </span>
-            ) : null}
-            {fieldError(formError, "documentId") ? (
-              <span className="block text-sm text-destructive">
-                {fieldError(formError, "documentId")}
-              </span>
-            ) : null}
-          </label>
-
-          <div className="space-y-2 rounded-md border border-border/80 p-3">
-            <p className="text-sm font-medium">Review coordinator</p>
-            <ReviewerSelect
-              id="start-review-signer"
-              label="Authorized application user"
-              value={createForm.assignedReviewerUserId}
-              required
-              hint="Manages the review cycle and completes final sign-off. Not replaced by roster employees."
-              error={fieldError(formError, "assignedReviewerUserId")}
-              onChange={(assignedReviewerUserId) =>
-                setCreateForm({ ...createForm, assignedReviewerUserId })
-              }
-            />
-          </div>
-
-          <TextField
-            label="Review deadline"
-            type="date"
-            required
-            value={createForm.dueDate}
-            hint={`Defaults to ${EMPLOYEE_REVIEW_WINDOW_DAYS} days from today. Anniversary / next-due on the register is not changed.`}
-            error={fieldError(formError, "dueDate")}
-            onChange={(e) => setCreateForm({ ...createForm, dueDate: e.target.value })}
-          />
-
-          {enableGroupAssignment ? (
-            <div className="space-y-3 rounded-md border border-border/80 p-3">
-              <div>
-                <p className="text-sm font-medium">Assigned SOP reviewers</p>
-                <p className="text-xs text-muted-foreground">
-                  Selected from the Document Control employee roster. Application accounts are not
-                  required.
-                </p>
-              </div>
-              {groups.isPending || employees.isPending ? (
-                <p className="text-sm text-muted-foreground">Loading roster…</p>
-              ) : (
-                <ReviewerAssignmentPicker
-                  groups={groups.data?.groups ?? []}
-                  employees={employees.data?.employees ?? []}
-                  value={createForm.selection}
-                  onChange={(selection) => setCreateForm((current) => ({ ...current, selection }))}
-                  preview={assignmentPreview.data ?? null}
-                  previewLoading={assignmentPreview.isFetching}
-                />
-              )}
-              {selectionHasAssignees(createForm.selection) ? (
-                <AssignmentSummaryPanel
-                  selection={createForm.selection}
-                  labels={assignmentPreview.data?.selectionLabels ?? []}
-                  uniqueCount={assignmentPreview.data?.uniqueEmployeeCount ?? 0}
-                  withEmailCount={assignmentPreview.data?.withEmailCount ?? 0}
-                  withoutEmailCount={assignmentPreview.data?.withoutEmailCount ?? 0}
-                  unverifiedGeneratedCount={
-                    assignmentPreview.data?.unverifiedGeneratedCount ?? 0
-                  }
-                  assignmentDate={todayIso()}
-                  dueDate={createForm.dueDate}
-                  loading={assignmentPreview.isFetching && !assignmentPreview.data}
-                />
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!createForm.documentId || !createForm.assignedReviewerUserId.trim()) return;
+              create.mutate(createForm);
+            }}
+          >
+            <label className="block space-y-1 text-sm">
+              <span className="text-muted-foreground">Document</span>
+              <select
+                className="w-full rounded-md border border-border bg-background px-3 py-2"
+                required
+                value={createForm.documentId}
+                onChange={(e) => setCreateForm({ ...createForm, documentId: e.target.value })}
+              >
+                <option value="">Select a document without an open review…</option>
+                {eligibleDocuments.map((item) => (
+                  <option key={item.documentId} value={item.documentId}>
+                    {item.documentNumber} — {item.title}
+                  </option>
+                ))}
+              </select>
+              {selectedDocument ? (
+                <span className="block text-xs text-muted-foreground">
+                  Schedule next due {selectedDocument.dueNext ?? "—"} ·{" "}
+                  {selectedDocument.reviewComplianceLabel}
+                </span>
               ) : null}
-              {fieldError(formError, "groupIds") || fieldError(formError, "employeeIds") ? (
-                <p className="text-sm text-destructive">
-                  {fieldError(formError, "groupIds") ?? fieldError(formError, "employeeIds")}
-                </p>
+              {fieldError(formError, "documentId") ? (
+                <span className="block text-sm text-destructive">
+                  {fieldError(formError, "documentId")}
+                </span>
               ) : null}
+            </label>
+
+            <div className="space-y-2 rounded-md border border-border/80 p-3">
+              <p className="text-sm font-medium">Review coordinator</p>
+              <ReviewerSelect
+                id="start-review-signer"
+                label="Authorized application user"
+                value={createForm.assignedReviewerUserId}
+                required
+                hint="Manages the review cycle and completes final sign-off."
+                error={fieldError(formError, "assignedReviewerUserId")}
+                onChange={(assignedReviewerUserId) =>
+                  setCreateForm({ ...createForm, assignedReviewerUserId })
+                }
+              />
             </div>
-          ) : (
+
+            <TextField
+              label="Review deadline"
+              type="date"
+              required
+              value={createForm.dueDate}
+              hint={`Defaults to ${EMPLOYEE_REVIEW_WINDOW_DAYS} days from today. Anniversary / next-due on the register is not changed.`}
+              error={fieldError(formError, "dueDate")}
+              onChange={(e) => setCreateForm({ ...createForm, dueDate: e.target.value })}
+            />
+
             <p className="text-sm text-muted-foreground">
               Department document reviews use the standard assigned-reviewer workflow. Production
               shift/group assignments are not required here.
             </p>
-          )}
 
-          {formError != null &&
-            !fieldError(formError, "assignedReviewerUserId") &&
-            !fieldError(formError, "dueDate") &&
-            !fieldError(formError, "documentId") &&
-            !fieldError(formError, "groupIds") &&
-            !fieldError(formError, "employeeIds") && (
-              <p role="alert" className="text-sm text-destructive">
-                {describeError(formError)}
-              </p>
-            )}
+            {formError != null &&
+              !fieldError(formError, "assignedReviewerUserId") &&
+              !fieldError(formError, "dueDate") &&
+              !fieldError(formError, "documentId") && (
+                <p role="alert" className="text-sm text-destructive">
+                  {describeError(formError)}
+                </p>
+              )}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setCreating(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                create.isPending ||
-                !createForm.documentId ||
-                !createForm.assignedReviewerUserId.trim() ||
-                !createForm.dueDate
-              }
-            >
-              {create.isPending
-                ? "Confirming…"
-                : enableGroupAssignment && selectionHasAssignees(createForm.selection)
-                  ? "Confirm Review Assignments"
-                  : "Start Review"}
-            </Button>
-          </div>
-        </form>
-      </Dialog>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" onClick={() => setCreating(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={
+                  create.isPending ||
+                  !createForm.documentId ||
+                  !createForm.assignedReviewerUserId.trim() ||
+                  !createForm.dueDate
+                }
+              >
+                {create.isPending ? "Confirming…" : "Start Review"}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
     </div>
   );
 }

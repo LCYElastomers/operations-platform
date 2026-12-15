@@ -1011,6 +1011,66 @@ class DocumentReviewRound(Base):
     employee_assignments: Mapped[list["ReviewEmployeeAssignment"]] = relationship(
         back_populates="review_round"
     )
+    sop_copy: Mapped["ReviewRoundSopCopy | None"] = relationship(
+        back_populates="review_round", uselist=False
+    )
+
+
+class ReviewRoundSopCopy(Base):
+    """Manually uploaded SOP copy retained as complete-packet evidence for one round.
+
+    Binary files are stored under the configured evidence directory
+    (``DOCUMENTS_EVIDENCE_DIR``). PostgreSQL keeps metadata and relative paths only.
+    """
+
+    __tablename__ = "review_round_sop_copies"
+    __table_args__ = (
+        UniqueConstraint("round_id", name="uq_review_round_sop_copies_round"),
+        CheckConstraint(
+            "char_length(btrim(original_filename)) BETWEEN 1 AND 255",
+            name="original_filename",
+        ),
+        CheckConstraint("file_extension IN ('pdf', 'docx')", name="file_extension"),
+        CheckConstraint("byte_size > 0", name="byte_size"),
+        CheckConstraint("status IN ('ready', 'converting', 'failed')", name="status"),
+        CheckConstraint("confirmed_current_copy = true", name="confirmed_current_copy"),
+        Index("ix_review_round_sop_copies_review_id", "review_id"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    review_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    round_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_review_rounds.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    original_filename: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    file_extension: Mapped[str] = mapped_column(Text, nullable=False)
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    confirmed_current_copy: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    user_confirmed_revision: Mapped[str | None] = mapped_column(Text)
+    storage_relpath: Mapped[str] = mapped_column(Text, nullable=False)
+    converted_pdf_relpath: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    uploaded_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    uploaded_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    review_round: Mapped[DocumentReviewRound] = relationship(back_populates="sop_copy")
 
 
 class ReviewGroupAssignment(Base):
