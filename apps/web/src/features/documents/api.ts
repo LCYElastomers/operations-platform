@@ -1290,17 +1290,32 @@ export function startFollowUpReviewRound(
   );
 }
 
-export type ReviewPdfType = "review-sheet" | "change-form" | "packet";
+export type ReviewPdfType =
+  | "review-sheet"
+  | "change-form"
+  | "packet"
+  | "production-forms";
 
 const PDF_FILENAME = /filename="([^"]+)"/;
 
-/** Downloads a review PDF packet and triggers a browser save. */
-export async function downloadReviewPdf(
+async function fetchReviewPdfBlob(
   reviewId: number,
-  type: ReviewPdfType,
-): Promise<string> {
+  options: {
+    type: ReviewPdfType;
+    roundId?: number;
+    extraFeedbackPages?: number;
+    disposition?: "attachment" | "inline";
+  },
+): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams();
+  params.set("type", options.type);
+  if (options.roundId != null) params.set("roundId", String(options.roundId));
+  if (options.extraFeedbackPages != null) {
+    params.set("extraFeedbackPages", String(options.extraFeedbackPages));
+  }
+  if (options.disposition) params.set("disposition", options.disposition);
   const response = await fetch(
-    `/api/v1/documents/reviews/${reviewId}/pdf?type=${encodeURIComponent(type)}`,
+    `/api/v1/documents/reviews/${reviewId}/pdf?${params.toString()}`,
     { headers: { Accept: "application/pdf", ...APP_HEADER } },
   );
   if (!response.ok) {
@@ -1316,7 +1331,22 @@ export async function downloadReviewPdf(
   const blob = await response.blob();
   const filename =
     PDF_FILENAME.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ??
-    `review-${reviewId}-${type}.pdf`;
+    `review-${reviewId}-${options.type}.pdf`;
+  return { blob, filename };
+}
+
+/** Downloads a review PDF packet and triggers a browser save. */
+export async function downloadReviewPdf(
+  reviewId: number,
+  type: ReviewPdfType,
+  options?: { roundId?: number; extraFeedbackPages?: number },
+): Promise<string> {
+  const { blob, filename } = await fetchReviewPdfBlob(reviewId, {
+    type,
+    roundId: options?.roundId,
+    extraFeedbackPages: options?.extraFeedbackPages,
+    disposition: "attachment",
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -1329,26 +1359,42 @@ export async function downloadReviewPdf(
   return filename;
 }
 
+/** Opens the generated PDF in a new tab for on-screen preview. */
+export async function previewReviewPdf(
+  reviewId: number,
+  type: ReviewPdfType,
+  options?: { roundId?: number; extraFeedbackPages?: number },
+): Promise<void> {
+  const { blob } = await fetchReviewPdfBlob(reviewId, {
+    type,
+    roundId: options?.roundId,
+    extraFeedbackPages: options?.extraFeedbackPages,
+    disposition: "inline",
+  });
+  const url = URL.createObjectURL(blob);
+  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    URL.revokeObjectURL(url);
+    throw new ApiError(0, "Pop-up blocked. Allow pop-ups to preview the review forms.");
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 /**
- * Opens the browser printer dialog for one review round.
+ * Opens the browser printer dialog for Production review forms.
  * The user chooses the printer. SharePoint files are not changed.
  */
-export async function printReviewRoundPacket(reviewId: number, roundId: number): Promise<void> {
-  const response = await fetch(
-    `/api/v1/documents/reviews/${reviewId}/pdf?type=packet&roundId=${roundId}`,
-    { headers: { Accept: "application/pdf", ...APP_HEADER } },
-  );
-  if (!response.ok) {
-    let detail: { error?: string; message?: string } | undefined;
-    try {
-      const body = (await response.json()) as { detail?: { error?: string; message?: string } };
-      detail = body.detail;
-    } catch {
-      detail = undefined;
-    }
-    throw new ApiError(response.status, `GET review PDF failed: ${response.status}`, detail);
-  }
-  const blob = await response.blob();
+export async function printReviewRoundPacket(
+  reviewId: number,
+  roundId: number,
+  options?: { extraFeedbackPages?: number; type?: ReviewPdfType },
+): Promise<void> {
+  const { blob } = await fetchReviewPdfBlob(reviewId, {
+    type: options?.type ?? "production-forms",
+    roundId,
+    extraFeedbackPages: options?.extraFeedbackPages ?? 0,
+    disposition: "inline",
+  });
   const url = URL.createObjectURL(blob);
   const frame = document.createElement("iframe");
   frame.title = "Review packet print";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardCheck, Download, ExternalLink } from "lucide-react";
+import { ClipboardCheck, Download, ExternalLink, Printer } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -30,6 +30,7 @@ import {
   fetchReviewEmployeeReference,
   fetchReviewGroupReference,
   previewReviewAssignmentSelection,
+  previewReviewPdf,
   prepareSignOff,
   printReviewRoundPacket,
   reassignReview,
@@ -211,6 +212,9 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
   const [notifyError, setNotifyError] = useState<unknown>(null);
   const [resendBusyId, setResendBusyId] = useState<number | null>(null);
+  const [packetRoundId, setPacketRoundId] = useState<number | null>(null);
+  const [extraFeedbackPages, setExtraFeedbackPages] = useState(0);
+  const [packetBusy, setPacketBusy] = useState<string | null>(null);
 
   const reviewQuery = useQuery({
     queryKey: ["documents", "reviews", reviewId],
@@ -791,9 +795,13 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             className={cn(buttonVariants({ size: "sm", variant: "outline" }), "mt-2 inline-flex")}
           >
             <ExternalLink className="size-3.5" />
-            Open Document
+            Open SOP in SharePoint
           </a>
-        ) : null}
+        ) : (
+          <p className="mt-2 text-xs text-muted-foreground">
+            No SharePoint link on this controlled document. Print the SOP separately when available.
+          </p>
+        )}
       </Panel>
 
       {review.departmentCode === "PROD" || rounds.length > 0 ? (
@@ -879,26 +887,17 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
               canRemoveGroups={
                 canManageReviews && !isCompleted && Boolean(openRound && round.id === openRound.id)
               }
-              canPrint={canExport}
-              printBusy={pdfBusy === `round-${round.id}`}
+              canPreparePacket={canExport}
               statusBusy={setAssignmentStatus.isPending || removeGroup.isPending}
               resendBusyId={resendBusyId}
               onResendNotify={(assignmentId) => {
                 setResendBusyId(assignmentId);
                 resendNotify.mutate(assignmentId);
               }}
-              onPrint={() => {
-                setPdfBusy(`round-${round.id}`);
-                void printReviewRoundPacket(reviewId, round.id)
-                  .then(() =>
-                    toast(
-                      "success",
-                      "Printer dialog opened",
-                      "Choose a printer. The SharePoint document is not changed.",
-                    ),
-                  )
-                  .catch((error) => toast("error", describeError(error)))
-                  .finally(() => setPdfBusy(null));
+              onPreparePacket={() => {
+                setPacketRoundId(round.id);
+                setExtraFeedbackPages(0);
+                setPacketBusy(null);
               }}
               onRemoveGroup={(groupId) => removeGroup.mutate(groupId)}
               onComplete={(assignmentId) =>
@@ -1483,6 +1482,159 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       </Dialog>
 
       <Dialog
+        open={packetRoundId !== null}
+        onClose={() => {
+          if (packetBusy) return;
+          setPacketRoundId(null);
+          setPacketBusy(null);
+        }}
+        title="Prepare Review Packet"
+        description="Generate printable Annual Operating Procedure Review cover and feedback forms from this round’s assignment snapshot. The controlled SOP is opened separately in SharePoint."
+      >
+        {(() => {
+          const packetRound = rounds.find((row) => row.id === packetRoundId) ?? null;
+          const assigneeCount = packetRound?.employeeAssignments.length ?? 0;
+          return (
+            <div className="space-y-4">
+              <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-muted-foreground">Review round</dt>
+                  <dd className="font-medium">
+                    {packetRound
+                      ? `Round ${packetRound.roundNumber} · ${packetRound.kindLabel}`
+                      : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Assigned employees</dt>
+                  <dd className="font-medium tabular-nums">{assigneeCount}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Date issued</dt>
+                  <dd className="font-medium">{packetRound?.assignmentDate ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Date due</dt>
+                  <dd className="font-medium">{packetRound?.dueDate ?? "—"}</dd>
+                </div>
+              </dl>
+              <label className="block space-y-1 text-sm">
+                <span className="text-muted-foreground">Additional feedback pages</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2"
+                  value={extraFeedbackPages}
+                  disabled={packetBusy !== null}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setExtraFeedbackPages(
+                      Number.isFinite(next) ? Math.min(10, Math.max(0, Math.trunc(next))) : 0,
+                    );
+                  }}
+                />
+                <span className="block text-xs text-muted-foreground">
+                  One feedback page is always included. Add 0–10 more blank pages for handwriting.
+                </span>
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Forms are generated on demand and are not stored. Printing opens your browser’s
+                printer dialog so you can choose the printer, copies, and duplex options.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {review.sharepointUrl ? (
+                  <a
+                    href={review.sharepointUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={cn(buttonVariants({ size: "sm", variant: "outline" }), "inline-flex")}
+                  >
+                    <ExternalLink className="size-3.5" />
+                    Open SOP in SharePoint
+                  </a>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={packetBusy !== null || packetRoundId == null}
+                  onClick={() => {
+                    if (packetRoundId == null) return;
+                    setPacketBusy("preview");
+                    void previewReviewPdf(reviewId, "production-forms", {
+                      roundId: packetRoundId,
+                      extraFeedbackPages,
+                    })
+                      .then(() => toast("success", "Preview opened"))
+                      .catch((error) => toast("error", describeError(error)))
+                      .finally(() => setPacketBusy(null));
+                  }}
+                >
+                  {packetBusy === "preview" ? "Preparing…" : "Preview Review Forms"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={packetBusy !== null || packetRoundId == null}
+                  onClick={() => {
+                    if (packetRoundId == null) return;
+                    setPacketBusy("download");
+                    void downloadReviewPdf(reviewId, "production-forms", {
+                      roundId: packetRoundId,
+                      extraFeedbackPages,
+                    })
+                      .then((name) => toast("success", "Review forms ready", name))
+                      .catch((error) => toast("error", describeError(error)))
+                      .finally(() => setPacketBusy(null));
+                  }}
+                >
+                  <Download className="size-3.5" />
+                  {packetBusy === "download" ? "Preparing…" : "Download Review Forms"}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={packetBusy !== null || packetRoundId == null}
+                  onClick={() => {
+                    if (packetRoundId == null) return;
+                    setPacketBusy("print");
+                    void printReviewRoundPacket(reviewId, packetRoundId, {
+                      extraFeedbackPages,
+                      type: "production-forms",
+                    })
+                      .then(() =>
+                        toast(
+                          "success",
+                          "Printer dialog opened",
+                          "Choose a printer. The SharePoint document is not changed.",
+                        ),
+                      )
+                      .catch((error) => toast("error", describeError(error)))
+                      .finally(() => setPacketBusy(null));
+                  }}
+                >
+                  <Printer className="size-3.5" />
+                  {packetBusy === "print" ? "Preparing…" : "Print Review Forms"}
+                </Button>
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={packetBusy !== null}
+                  onClick={() => {
+                    setPacketRoundId(null);
+                    setPacketBusy(null);
+                  }}
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+      </Dialog>
+
+      <Dialog
         open={notifyDialogOpen}
         onClose={() => {
           setNotifyDialogOpen(false);
@@ -1626,11 +1778,10 @@ function ReviewRoundCard({
   editable,
   canRemoveGroups,
   canResendNotify,
-  canPrint,
-  printBusy,
+  canPreparePacket,
   statusBusy,
   resendBusyId,
-  onPrint,
+  onPreparePacket,
   onRemoveGroup,
   onResendNotify,
   onComplete,
@@ -1641,11 +1792,10 @@ function ReviewRoundCard({
   editable: boolean;
   canRemoveGroups: boolean;
   canResendNotify: boolean;
-  canPrint: boolean;
-  printBusy: boolean;
+  canPreparePacket: boolean;
   statusBusy: boolean;
   resendBusyId: number | null;
-  onPrint: () => void;
+  onPreparePacket: () => void;
   onRemoveGroup: (groupId: number) => void;
   onResendNotify: (assignmentId: number) => void;
   onComplete: (assignmentId: number) => void;
@@ -1676,9 +1826,10 @@ function ReviewRoundCard({
           <StatusBadge tone={round.status === "open" ? "info" : "neutral"}>
             {round.assignmentSummary.pending} pending
           </StatusBadge>
-          {canPrint ? (
-            <Button size="sm" variant="outline" disabled={printBusy} onClick={onPrint}>
-              {printBusy ? "Preparing…" : "Print packet"}
+          {canPreparePacket ? (
+            <Button size="sm" variant="outline" onClick={onPreparePacket}>
+              <Printer className="size-3.5" />
+              Prepare Review Packet
             </Button>
           ) : null}
         </span>

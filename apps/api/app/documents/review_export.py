@@ -24,6 +24,13 @@ from app.documents.reference import (
     REVIEW_ROUND_KINDS,
     REVIEW_ROUND_STATUSES,
 )
+from app.documents.production_review_pdf import (
+    MAX_EXTRA_FEEDBACK_PAGES,
+    ProductionFormContext,
+    ProductionPdfResult,
+    dedupe_assignees,
+    render_production_review_forms,
+)
 from app.documents.review_pdf import (
     ReviewPdfResult,
     ReviewPdfType,
@@ -33,6 +40,15 @@ from app.documents.review_pdf import (
 from app.documents.review_service import ReviewNotFoundError
 
 ENTITY_TYPE = "core.report_export"
+
+
+class ProductionFormsRoundRequiredError(ValueError):
+    """Production forms require an employee review round."""
+
+    def __init__(self) -> None:
+        super().__init__("A review round is required to prepare production review forms.")
+        self.error = "round_required"
+        self.message = "A review round is required to prepare production review forms."
 
 
 def _round_context(
@@ -101,6 +117,90 @@ def _round_context(
     return context, explicit_round
 
 
+def _resolve_round(
+    db: Session, review_id: int, round_id: int | None
+) -> DocumentReviewRound:
+    if round_id is not None:
+        row = db.get(DocumentReviewRound, round_id)
+        if row is None or row.review_id != review_id:
+            raise RoundNotFoundError(round_id)
+        return row
+    row = db.scalar(
+        select(DocumentReviewRound)
+        .where(
+            DocumentReviewRound.review_id == review_id,
+            DocumentReviewRound.status == "open",
+        )
+        .limit(1)
+    )
+    if row is None:
+        row = db.scalar(
+            select(DocumentReviewRound)
+            .where(DocumentReviewRound.review_id == review_id)
+            .order_by(DocumentReviewRound.round_number.desc())
+            .limit(1)
+        )
+    if row is None:
+        raise ProductionFormsRoundRequiredError()
+    return row
+
+
+def render_production_forms_export(
+    db: Session,
+    review_id: int,
+    principal: UserPrincipal,
+    *,
+    round_id: int | None = None,
+    extra_feedback_pages: int = 0,
+) -> ProductionPdfResult:
+    """Render printable Production cover + feedback forms from a round snapshot."""
+    del principal
+    review = db.get(
+        DocumentReview,
+        review_id,
+        options=(joinedload(DocumentReview.document),),
+    )
+    if review is None:
+        raise ReviewNotFoundError(review_id)
+    document = review.document
+    if document is None:
+        document = db.get(ControlledDocument, review.document_id)
+    if document is None:
+        raise ReviewNotFoundError(review_id)
+
+    review_round = _resolve_round(db, review_id, round_id)
+    employees = list(
+        db.scalars(
+            select(ReviewEmployeeAssignment)
+            .where(ReviewEmployeeAssignment.round_id == review_round.id)
+            .order_by(ReviewEmployeeAssignment.id)
+        )
+    )
+    assignees = dedupe_assignees(
+        [
+            (
+                row.employee_id,
+                row.shift,
+                row.full_name,
+                row.employee_number,
+            )
+            for row in employees
+        ]
+    )
+    extra = max(0, min(int(extra_feedback_pages), MAX_EXTRA_FEEDBACK_PAGES))
+    ctx = ProductionFormContext(
+        document_number=document.document_number,
+        document_title=document.title,
+        revision=document.revision,
+        date_issued=review_round.assignment_date,
+        date_due=review_round.due_date,
+        round_number=review_round.round_number,
+        assignees=assignees,
+        extra_feedback_pages=extra,
+    )
+    return render_production_review_forms(ctx)
+
+
 def render_review_pdf_export(
     db: Session,
     review_id: int,
@@ -108,8 +208,23 @@ def render_review_pdf_export(
     principal: UserPrincipal,
     *,
     round_id: int | None = None,
+    extra_feedback_pages: int = 0,
 ) -> ReviewPdfResult:
     """Load the review and render the PDF. Does not write audit events."""
+    if pdf_type == "production-forms":
+        production = render_production_forms_export(
+            db,
+            review_id,
+            principal,
+            round_id=round_id,
+            extra_feedback_pages=extra_feedback_pages,
+        )
+        return ReviewPdfResult(
+            body=production.body,
+            filename=production.filename,
+            is_draft=False,
+        )
+
     del principal  # authenticated caller; kept for a stable export signature
     review = db.get(
         DocumentReview,
@@ -148,6 +263,7 @@ def audit_review_pdf_export(
     principal: UserPrincipal,
     result: ReviewPdfResult,
     round_id: int | None = None,
+    extra_feedback_pages: int = 0,
 ) -> None:
     """Record a successful review-PDF export. Caller commits the session."""
     now = dt.datetime.now(dt.UTC)
@@ -175,6 +291,11 @@ def audit_review_pdf_export(
                         f"type: {pdf_type}",
                         f"draft: {result.is_draft}",
                         *([f"roundId: {round_id}"] if round_id is not None else []),
+                        *(
+                            [f"extraFeedbackPages: {extra_feedback_pages}"]
+                            if pdf_type == "production-forms"
+                            else []
+                        ),
                     ],
                     "exportedAt": now.isoformat(),
                 },

@@ -31,8 +31,13 @@ from app.documents.review_schedule import format_frequency_label
 from app.reports import theme
 from app.safety.site_calendar import SITE_TIME_ZONE
 
-ReviewPdfType = Literal["review-sheet", "change-form", "packet"]
-REVIEW_PDF_TYPES: tuple[ReviewPdfType, ...] = ("review-sheet", "change-form", "packet")
+ReviewPdfType = Literal["review-sheet", "change-form", "packet", "production-forms"]
+REVIEW_PDF_TYPES: tuple[ReviewPdfType, ...] = (
+    "review-sheet",
+    "change-form",
+    "packet",
+    "production-forms",
+)
 
 ACCENT = HexColor("#1e3a5f")
 INK = HexColor(theme.INK)

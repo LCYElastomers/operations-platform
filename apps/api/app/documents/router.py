@@ -1034,12 +1034,18 @@ def download_review_pdf(
     review_id: int,
     type: Annotated[str, Query(alias="type")] = "review-sheet",
     round_id: Annotated[int | None, Query(alias="roundId")] = None,
+    extra_feedback_pages: Annotated[
+        int, Query(alias="extraFeedbackPages", ge=0, le=10)
+    ] = 0,
+    disposition: Annotated[str, Query()] = "attachment",
 ) -> Response:
-    """Review sheet, change form, or complete packet PDF for one review cycle.
+    """Review sheet, change form, complete packet, or Production printable forms.
 
     ``roundId`` selects the employee review round printed in the packet.
-    The response is a file the user prints from the browser. SharePoint
-    documents are not modified.
+    ``production-forms`` uses the round assignment snapshot for signature lines.
+    ``extraFeedbackPages`` adds blank handwritten feedback pages (0–10).
+    ``disposition=inline`` supports browser preview; default is download.
+    The response is generated on demand and is not stored. SharePoint is not modified.
     """
     ensure(exporter, Permission.DOCUMENT_CONTROL_VIEW, Permission.DOCUMENT_CONTROL_EXPORT)
     pdf_type = type.strip().lower()
@@ -1047,7 +1053,14 @@ def download_review_pdf(
         raise _error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "invalid_pdf_type",
-            "Export type must be review-sheet, change-form, or packet.",
+            "Export type must be review-sheet, change-form, packet, or production-forms.",
+        )
+    disp = disposition.strip().lower()
+    if disp not in {"attachment", "inline"}:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_disposition",
+            "Disposition must be attachment or inline.",
         )
     try:
         # Render first; audit in a dedicated session so a failed audit cannot imply success.
@@ -1057,6 +1070,7 @@ def download_review_pdf(
             pdf_type,
             exporter,  # type: ignore[arg-type]
             round_id=round_id,
+            extra_feedback_pages=extra_feedback_pages,
         )
         with sessions() as audit_db:
             review_export.audit_review_pdf_export(
@@ -1066,6 +1080,7 @@ def download_review_pdf(
                 principal=exporter,
                 result=result,
                 round_id=round_id,
+                extra_feedback_pages=extra_feedback_pages,
             )
             audit_db.commit()
         logger.info(
@@ -1078,6 +1093,12 @@ def download_review_pdf(
         raise _write_error(error) from error
     except assignment_service.RoundNotFoundError as error:
         raise _write_error(error) from error
+    except review_export.ProductionFormsRoundRequiredError as error:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            error.error,
+            error.message,
+        ) from error
     except SQLAlchemyError:
         logger.exception("event=report_export result=error report=document-review-%s", pdf_type)
         raise _database_unavailable() from None
@@ -1085,7 +1106,7 @@ def download_review_pdf(
         content=result.body,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="{result.filename}"',
+            "Content-Disposition": f'{disp}; filename="{result.filename}"',
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },
