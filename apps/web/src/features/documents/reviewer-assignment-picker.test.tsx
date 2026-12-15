@@ -12,8 +12,46 @@ import type { ReviewEmployee, ReviewGroup } from "./api";
 
 const groups: ReviewGroup[] = [];
 
+function employeeFixture(
+  overrides: Partial<ReviewEmployee> &
+    Pick<
+      ReviewEmployee,
+      | "id"
+      | "employeeId"
+      | "employeeNumber"
+      | "fullName"
+      | "firstName"
+      | "lastName"
+      | "shift"
+      | "functionalArea"
+      | "email"
+      | "emailAvailable"
+      | "emailOrigin"
+      | "emailVerified"
+      | "notificationEligible"
+    >,
+): ReviewEmployee {
+  return {
+    originalImportedName: null,
+    nameOrigin: "manual",
+    nameOriginLabel: "Manual",
+    nameParseStatus: "ok",
+    nameParseStatusLabel: "OK",
+    employmentOrganization: null,
+    sourceSystem: "MANUAL",
+    sourceSystemLabel: "Manual",
+    externalSourceId: null,
+    active: true,
+    emailOriginLabel: overrides.emailOrigin ? "Manual" : null,
+    emailVerificationLabel: overrides.emailVerified ? "Verified" : "Unverified",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
 const employees: ReviewEmployee[] = [
-  {
+  employeeFixture({
     id: 1,
     employeeId: "11111111-1111-1111-1111-111111111111",
     employeeNumber: "1001",
@@ -27,12 +65,8 @@ const employees: ReviewEmployee[] = [
     emailOrigin: "manual",
     emailVerified: true,
     notificationEligible: true,
-    active: true,
-    sourceSystem: "MANUAL",
-    sourceSystemLabel: "Manual",
-    employmentOrganization: null,
-  },
-  {
+  }),
+  employeeFixture({
     id: 2,
     employeeId: "22222222-2222-2222-2222-222222222222",
     employeeNumber: "1002",
@@ -46,11 +80,7 @@ const employees: ReviewEmployee[] = [
     emailOrigin: null,
     emailVerified: false,
     notificationEligible: false,
-    active: true,
-    sourceSystem: "MANUAL",
-    sourceSystemLabel: "Manual",
-    employmentOrganization: null,
-  },
+  }),
 ];
 
 describe("ReviewerAssignmentPicker", () => {
