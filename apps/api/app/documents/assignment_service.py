@@ -120,7 +120,28 @@ def _group_assignment_out(
     )
 
 
-def _employee_assignment_out(row: ReviewEmployeeAssignment) -> ReviewEmployeeAssignmentOut:
+def _live_emails_for_assignments(
+    db: Session, rows: list[ReviewEmployeeAssignment]
+) -> dict[int, str | None]:
+    ids = [row.employee_id for row in rows]
+    if not ids:
+        return {}
+    return {
+        employee_id: email
+        for employee_id, email in db.execute(
+            select(ReviewEmployee.id, ReviewEmployee.email).where(ReviewEmployee.id.in_(ids))
+        ).all()
+    }
+
+
+def _employee_assignment_out(
+    row: ReviewEmployeeAssignment,
+    *,
+    live_email: str | None = None,
+) -> ReviewEmployeeAssignmentOut:
+    from app.documents.reference import ASSIGNMENT_NOTIFICATION_STATUSES
+
+    email = live_email
     return ReviewEmployeeAssignmentOut(
         id=row.id,
         review_id=row.review_id,
@@ -142,6 +163,15 @@ def _employee_assignment_out(row: ReviewEmployeeAssignment) -> ReviewEmployeeAss
         excused_reason=row.excused_reason,
         completed_at=row.completed_at,
         status_changed_at=row.status_changed_at,
+        email=email,
+        email_available=bool(email),
+        notification_status=row.notification_status,
+        notification_status_label=ASSIGNMENT_NOTIFICATION_STATUSES.get(
+            row.notification_status, row.notification_status
+        ),
+        notified_email=row.notified_email,
+        notified_at=row.notified_at,
+        notification_error=row.notification_error,
     )
 
 
@@ -216,6 +246,7 @@ def load_assignments(
             .order_by(ReviewEmployeeAssignment.full_name, ReviewEmployeeAssignment.id)
         )
     )
+    email_by_id = _live_emails_for_assignments(db, employees)
     expanded_counts: dict[int, int] = {}
     for employee in employees:
         if employee.group_assignment_id is not None:
@@ -230,7 +261,10 @@ def load_assignments(
             _group_assignment_out(row, expanded_member_count=expanded_counts.get(row.id, 0))
             for row in groups
         ],
-        [_employee_assignment_out(row) for row in employees],
+        [
+            _employee_assignment_out(row, live_email=email_by_id.get(row.employee_id))
+            for row in employees
+        ],
         ReviewAssignmentSummaryOut(
             pending=pending,
             completed=completed,
@@ -1115,6 +1149,7 @@ def load_rounds(db: Session, review_id: int) -> tuple[list[ReviewRoundOut], int 
         groups_by_round.setdefault(group.round_id, []).append(group)
     for employee in employees:
         employees_by_round.setdefault(employee.round_id, []).append(employee)
+    email_by_id = _live_emails_for_assignments(db, employees)
     current_id = next((row.id for row in rounds if row.status == "open"), None)
     outputs: list[ReviewRoundOut] = []
     for row in rounds:
@@ -1150,7 +1185,10 @@ def load_rounds(db: Session, review_id: int) -> tuple[list[ReviewRoundOut], int 
                     for group in groups_by_round.get(row.id, [])
                 ],
                 employee_assignments=[
-                    _employee_assignment_out(employee) for employee in round_employees
+                    _employee_assignment_out(
+                        employee, live_email=email_by_id.get(employee.employee_id)
+                    )
+                    for employee in round_employees
                 ],
                 assignment_summary=_summary(round_employees),
             )

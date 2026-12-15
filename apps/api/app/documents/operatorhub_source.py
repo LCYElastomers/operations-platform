@@ -69,6 +69,7 @@ class OperatorHubEmployeeRow:
     last_name: str
     display_name: str | None
     preferred_name: str | None
+    email: str | None
     shift: str | None
     team: str | None
     production_area: str | None
@@ -442,6 +443,7 @@ def extract_employees(*, url: str | None = None) -> list[OperatorHubEmployeeRow]
           e."lastName" AS last_name,
           e."displayName" AS display_name,
           e."preferredName" AS preferred_name,
+          e."email" AS email,
           e."shift" AS shift,
           e."team" AS team,
           e."productionArea"::text AS production_area,
@@ -460,6 +462,7 @@ def extract_employees(*, url: str | None = None) -> list[OperatorHubEmployeeRow]
     with source_connection(url=url, tables=EMPLOYEE_REQUIRED_TABLES) as connection:
         for row in connection.execute(query).mappings():
             number = str(row["employee_number"] or "").strip()
+            raw_email = str(row["email"]).strip() if row["email"] else None
             rows.append(
                 OperatorHubEmployeeRow(
                     id=str(row["id"]),
@@ -470,6 +473,7 @@ def extract_employees(*, url: str | None = None) -> list[OperatorHubEmployeeRow]
                     preferred_name=(
                         str(row["preferred_name"]).strip() if row["preferred_name"] else None
                     ),
+                    email=raw_email or None,
                     shift=(str(row["shift"]).strip() if row["shift"] else None),
                     team=(str(row["team"]).strip() if row["team"] else None),
                     production_area=(

@@ -336,6 +336,24 @@ REVIEW_GROUP_CODE_PATTERN = r"^[A-Z][A-Z0-9_]{1,31}$"
 MAX_EMPLOYEE_FULL_NAME = 200
 MAX_EMPLOYEE_NUMBER = 64
 MAX_EMPLOYEE_ORGANIZATION = 200
+MAX_EMPLOYEE_EMAIL = 320
+
+# Origin of roster email addresses (nullable when email is null).
+EMPLOYEE_EMAIL_ORIGINS: dict[str, str] = {
+    "operatorhub": "OperatorHub",
+    "manual": "Manual",
+}
+
+# Assignment notification delivery status (not review completion).
+ASSIGNMENT_NOTIFICATION_STATUSES: dict[str, str] = {
+    "not_requested": "Not requested",
+    "queued": "Queued",
+    "skipped_no_email": "Needs paper (no email)",
+    "skipped_inactive": "Skipped (inactive)",
+    "skipped_invalid_link": "Skipped (invalid SharePoint link)",
+    "failed": "Failed",
+    "notified": "Notified",
+}
 MAX_EXTERNAL_SOURCE_ID = 200
 MAX_FUNCTIONAL_AREA = 64
 MAX_REVIEW_GROUP_NAME = 200

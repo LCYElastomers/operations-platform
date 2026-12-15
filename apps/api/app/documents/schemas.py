@@ -20,6 +20,7 @@ from app.documents.reference import (
     MAX_DOCUMENT_OWNER,
     MAX_DOCUMENT_REVISION,
     MAX_DOCUMENT_TITLE,
+    MAX_EMPLOYEE_EMAIL,
     MAX_EMPLOYEE_FULL_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_EMPLOYEE_ORGANIZATION,
@@ -287,6 +288,13 @@ class ReviewEmployeeAssignmentOut(CamelModel):
     excused_reason: str | None = None
     completed_at: dt.datetime | None = None
     status_changed_at: dt.datetime
+    email: str | None = None
+    email_available: bool = False
+    notification_status: str = "not_requested"
+    notification_status_label: str = "Not requested"
+    notified_email: str | None = None
+    notified_at: dt.datetime | None = None
+    notification_error: str | None = None
 
 
 class ReviewAssignmentSummaryOut(CamelModel):
@@ -894,6 +902,7 @@ class OperatorHubRosterRowResolution(CamelModel):
     proposed_group_code: str | None = Field(default=None, max_length=32)
     apply_group_membership: bool = True
     confirm_group_change: bool = False
+    confirm_email_overwrite: bool = False
     active: bool | None = None
     reason: str | None = Field(default=None, max_length=1000)
 
@@ -912,6 +921,11 @@ class OperatorHubRosterPreviewRowOut(CamelModel):
     active: bool = True
     shift: str | None = None
     functional_area: str | None = None
+    email: str | None = None
+    current_email: str | None = None
+    current_email_origin: str | None = None
+    email_change: bool = False
+    email_overwrite_requires_review: bool = False
     supervisor_designation: bool = False
     proposed_group_code: str | None = None
     proposed_group_id: int | None = None
@@ -940,6 +954,9 @@ class OperatorHubRosterPreviewSummaryOut(CamelModel):
     duplicate_employee_numbers: int
     preserve_manual: int
     group_changes_requiring_review: int
+    email_changes: int = 0
+    email_overwrites_requiring_review: int = 0
+    missing_email: int = 0
 
 
 class OperatorHubRosterPreviewOut(CamelModel):
@@ -980,6 +997,10 @@ class ReviewEmployeeOut(CamelModel):
     active: bool
     shift: str | None = None
     functional_area: str | None = None
+    email: str | None = None
+    email_origin: str | None = None
+    email_origin_label: str | None = None
+    email_available: bool = False
     created_at: dt.datetime
     updated_at: dt.datetime
 
@@ -996,6 +1017,7 @@ class ReviewEmployeeCreate(CamelModel):
     external_source_id: str | None = Field(default=None, max_length=MAX_EXTERNAL_SOURCE_ID)
     shift: str | None = Field(default=None, max_length=8)
     functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
+    email: str | None = Field(default=None, max_length=MAX_EMPLOYEE_EMAIL)
 
 
 class ReviewEmployeeUpdate(CamelModel):
@@ -1005,6 +1027,41 @@ class ReviewEmployeeUpdate(CamelModel):
     external_source_id: str | None = Field(default=None, max_length=MAX_EXTERNAL_SOURCE_ID)
     shift: str | None = Field(default=None, max_length=8)
     functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
+    email: str | None = Field(default=None, max_length=MAX_EMPLOYEE_EMAIL)
+
+
+class ConfirmAssignmentsNotifyIn(CamelModel):
+    """Explicit confirmation before queueing SOP assignment notifications."""
+
+    confirm: bool = False
+    round_id: int | None = Field(default=None, alias="roundId")
+
+
+class AssignmentNotifyRecipientOut(CamelModel):
+    assignment_id: int
+    employee_id: int
+    full_name: str
+    email: str | None = None
+    shift: str | None = None
+    functional_area: str | None = None
+    outcome: str
+    outcome_label: str
+    detail: str | None = None
+
+
+class ConfirmAssignmentsNotifyOut(CamelModel):
+    review_id: int
+    round_id: int
+    round_number: int
+    selected_count: int
+    with_email_count: int
+    paper_distribution_count: int
+    queued_count: int
+    skipped_count: int
+    sharepoint_url: str | None = None
+    sharepoint_valid: bool
+    workflow_enabled: bool
+    recipients: list[AssignmentNotifyRecipientOut] = Field(default_factory=list)
 
 
 class ReviewGroupOut(CamelModel):

@@ -16,8 +16,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit.recorder import AuditChange, record_changes
+from app.documents.email_util import normalize_email
 from app.documents.models import ReviewEmployee, ReviewGroup, ReviewGroupMember
 from app.documents.reference import (
+    EMPLOYEE_EMAIL_ORIGINS,
     EMPLOYEE_SOURCE_SYSTEMS,
     MAX_EMPLOYEE_FULL_NAME,
     MAX_EMPLOYEE_NUMBER,
@@ -190,6 +192,8 @@ def _employee_snapshot(row: ReviewEmployee) -> dict[str, Any]:
         "active": row.active,
         "shift": row.shift,
         "functional_area": row.functional_area,
+        "email": row.email,
+        "email_origin": row.email_origin,
     }
 
 
@@ -217,7 +221,26 @@ def _member_snapshot(row: ReviewGroupMember) -> dict[str, Any]:
     }
 
 
+def _parse_email(value: str | None, *, field: str = "email") -> str | None:
+    try:
+        return normalize_email(value)
+    except ValueError as error:
+        code = str(error)
+        if code == "email_too_long":
+            raise RosterRuleError(
+                "email_too_long",
+                "Email address is too long.",
+                field=field,
+            ) from error
+        raise RosterRuleError(
+            "email_invalid",
+            "Enter a valid email address, or leave the field blank.",
+            field=field,
+        ) from error
+
+
 def _employee_out(row: ReviewEmployee) -> ReviewEmployeeOut:
+    origin = row.email_origin
     return ReviewEmployeeOut(
         id=row.id,
         employee_id=row.employee_id,
@@ -230,6 +253,10 @@ def _employee_out(row: ReviewEmployee) -> ReviewEmployeeOut:
         active=row.active,
         shift=row.shift,
         functional_area=row.functional_area,
+        email=row.email,
+        email_origin=origin,
+        email_origin_label=EMPLOYEE_EMAIL_ORIGINS.get(origin, origin) if origin else None,
+        email_available=bool(row.email),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -375,6 +402,7 @@ def create_employee(db: Session, request: ReviewEmployeeCreate, actor: Actor) ->
         max_length=MAX_FUNCTIONAL_AREA,
         too_long="functional_area_too_long",
     )
+    email = _parse_email(request.email)
 
     if external_source_id is not None:
         existing = db.scalar(
@@ -400,6 +428,8 @@ def create_employee(db: Session, request: ReviewEmployeeCreate, actor: Actor) ->
         active=True,
         shift=shift,
         functional_area=functional_area,
+        email=email,
+        email_origin="manual" if email else None,
         created_at=actor.now,
         created_by=actor.actor_id,
         updated_at=actor.now,
@@ -462,6 +492,7 @@ def update_employee(
         max_length=MAX_FUNCTIONAL_AREA,
         too_long="functional_area_too_long",
     )
+    email = _parse_email(request.email)
 
     if external_source_id is not None:
         conflict = db.scalar(
@@ -485,6 +516,8 @@ def update_employee(
     row.external_source_id = external_source_id
     row.shift = shift
     row.functional_area = functional_area
+    row.email = email
+    row.email_origin = "manual" if email else None
     row.updated_at = actor.now
     row.updated_by = actor.actor_id
     new = _employee_snapshot(row)

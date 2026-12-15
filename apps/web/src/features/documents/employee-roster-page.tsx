@@ -34,6 +34,7 @@ type Draft = {
   externalSourceId: string;
   shift: string;
   functionalArea: string;
+  email: string;
 };
 
 const EMPTY_DRAFT: Draft = {
@@ -44,6 +45,7 @@ const EMPTY_DRAFT: Draft = {
   externalSourceId: "",
   shift: "",
   functionalArea: "",
+  email: "",
 };
 
 const SOURCE_OPTIONS = [
@@ -169,6 +171,20 @@ export function DocumentsEmployeeRosterPage({
         cell: ({ row }) => row.original.functionalArea ?? "—",
       },
       {
+        id: "email",
+        header: "Email",
+        cell: ({ row }) => (
+          <span className="flex flex-col gap-1">
+            <span className="text-sm">{row.original.email ?? "—"}</span>
+            {row.original.emailAvailable ? (
+              <StatusBadge tone="success">Has email</StatusBadge>
+            ) : (
+              <StatusBadge tone="warning">Needs paper</StatusBadge>
+            )}
+          </span>
+        ),
+      },
+      {
         accessorKey: "active",
         header: "Status",
         cell: ({ row }) =>
@@ -197,6 +213,7 @@ export function DocumentsEmployeeRosterPage({
                   externalSourceId: row.original.externalSourceId ?? "",
                   shift: row.original.shift ?? "",
                   functionalArea: row.original.functionalArea ?? "",
+                  email: row.original.email ?? "",
                 });
                 setFormError(null);
               }}
@@ -382,6 +399,7 @@ export function DocumentsEmployeeRosterPage({
               externalSourceId: form.externalSourceId || null,
               shift: form.shift || null,
               functionalArea: form.functionalArea || null,
+              email: form.email.trim() || null,
             })
           }
         />
@@ -403,6 +421,7 @@ export function DocumentsEmployeeRosterPage({
         {editing && (
           <EmployeeForm
             mode="edit"
+            editing={editing}
             form={form}
             setForm={setForm}
             error={formError}
@@ -418,6 +437,7 @@ export function DocumentsEmployeeRosterPage({
                   externalSourceId: form.externalSourceId || null,
                   shift: form.shift || null,
                   functionalArea: form.functionalArea || null,
+                  email: form.email.trim() || null,
                 },
               })
             }
@@ -430,6 +450,7 @@ export function DocumentsEmployeeRosterPage({
 
 function EmployeeForm({
   mode,
+  editing,
   form,
   setForm,
   error,
@@ -438,6 +459,7 @@ function EmployeeForm({
   onSubmit,
 }: {
   mode: "create" | "edit";
+  editing?: ReviewEmployee | null;
   form: Draft;
   setForm: (next: Draft) => void;
   error: unknown;
@@ -526,10 +548,24 @@ function EmployeeForm({
         error={fieldError(error, "functionalArea")}
         onChange={(e) => setForm({ ...form, functionalArea: e.target.value })}
       />
+      <TextField
+        label="Email"
+        type="email"
+        value={form.email}
+        maxLength={254}
+        hint={
+          mode === "edit" && editing?.emailOriginLabel
+            ? `Current source: ${editing.emailOriginLabel}. Leave blank if this employee needs paper distribution only.`
+            : "Optional. Leave blank if this employee needs paper distribution only."
+        }
+        error={fieldError(error, "email")}
+        onChange={(e) => setForm({ ...form, email: e.target.value })}
+      />
       {error != null &&
         !fieldError(error, "fullName") &&
         !fieldError(error, "employeeNumber") &&
-        !fieldError(error, "externalSourceId") && (
+        !fieldError(error, "externalSourceId") &&
+        !fieldError(error, "email") && (
           <p role="alert" className="text-sm text-destructive">
             {describeError(error)}
           </p>

@@ -379,6 +379,10 @@ export type ReviewEmployee = {
   active: boolean;
   shift: ReviewShift | string | null;
   functionalArea: string | null;
+  email: string | null;
+  emailOrigin: string | null;
+  emailOriginLabel: string | null;
+  emailAvailable: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -391,6 +395,7 @@ export type ReviewEmployeeCreateInput = {
   externalSourceId?: string | null;
   shift?: string | null;
   functionalArea?: string | null;
+  email?: string | null;
 };
 
 export type ReviewEmployeeUpdateInput = {
@@ -400,6 +405,7 @@ export type ReviewEmployeeUpdateInput = {
   externalSourceId?: string | null;
   shift?: string | null;
   functionalArea?: string | null;
+  email?: string | null;
 };
 
 export type ReviewGroup = {
@@ -489,6 +495,7 @@ export function createReviewEmployee(body: ReviewEmployeeCreateInput): Promise<R
     externalSourceId: body.externalSourceId ?? null,
     shift: body.shift ?? null,
     functionalArea: body.functionalArea ?? null,
+    email: body.email ?? null,
   });
 }
 
@@ -503,6 +510,7 @@ export function updateReviewEmployee(
     externalSourceId: body.externalSourceId ?? null,
     shift: body.shift ?? null,
     functionalArea: body.functionalArea ?? null,
+    email: body.email ?? null,
   });
 }
 
@@ -743,6 +751,7 @@ export type ReviewGroupAssignment = {
 export type ReviewEmployeeAssignment = {
   id: number;
   reviewId: number;
+  roundId?: number;
   groupAssignmentId: number | null;
   sourceGroupId: number | null;
   employeeId: number;
@@ -760,6 +769,40 @@ export type ReviewEmployeeAssignment = {
   excusedReason: string | null;
   completedAt: string | null;
   statusChangedAt: string;
+  email: string | null;
+  emailAvailable: boolean;
+  notificationStatus: string;
+  notificationStatusLabel: string;
+  notifiedEmail: string | null;
+  notifiedAt: string | null;
+  notificationError: string | null;
+};
+
+export type AssignmentNotifyRecipient = {
+  assignmentId: number;
+  employeeId: number;
+  fullName: string;
+  email: string | null;
+  shift: string | null;
+  functionalArea: string | null;
+  outcome: string;
+  outcomeLabel: string;
+  detail: string | null;
+};
+
+export type ConfirmAssignmentsNotifyOut = {
+  reviewId: number;
+  roundId: number;
+  roundNumber: number;
+  selectedCount: number;
+  withEmailCount: number;
+  paperDistributionCount: number;
+  queuedCount: number;
+  skippedCount: number;
+  sharepointUrl: string | null;
+  sharepointValid: boolean;
+  workflowEnabled: boolean;
+  recipients: AssignmentNotifyRecipient[];
 };
 
 export type ReviewAssignmentSummary = {
@@ -960,6 +1003,31 @@ export function updateReviewEmployeeAssignment(
       status: body.status,
       excusedReason: body.excusedReason ?? null,
     },
+  );
+}
+
+export function confirmReviewAssignmentsNotify(
+  reviewId: number,
+  body: { confirm: true; roundId?: number },
+): Promise<ConfirmAssignmentsNotifyOut> {
+  return apiSend<ConfirmAssignmentsNotifyOut>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/confirm-assignments-notify`,
+    {
+      confirm: body.confirm,
+      roundId: body.roundId ?? null,
+    },
+  );
+}
+
+export function resendAssignmentNotification(
+  reviewId: number,
+  assignmentId: number,
+): Promise<AssignmentNotifyRecipient> {
+  return apiSend<AssignmentNotifyRecipient>(
+    "POST",
+    `/api/v1/documents/reviews/${reviewId}/employee-assignments/${assignmentId}/resend-notification`,
+    {},
   );
 }
 
@@ -1597,6 +1665,7 @@ export type OperatorHubRosterRowResolution = {
   proposedGroupCode?: string | null;
   applyGroupMembership?: boolean;
   confirmGroupChange?: boolean;
+  confirmEmailOverwrite?: boolean;
   active?: boolean | null;
   reason?: string | null;
 };
@@ -1611,6 +1680,11 @@ export type OperatorHubRosterPreviewRow = {
   active: boolean;
   shift: string | null;
   functionalArea: string | null;
+  email: string | null;
+  currentEmail: string | null;
+  currentEmailOrigin: string | null;
+  emailChange: boolean;
+  emailOverwriteRequiresReview: boolean;
   supervisorDesignation: boolean;
   proposedGroupCode: string | null;
   proposedGroupId: number | null;
@@ -1648,6 +1722,9 @@ export type OperatorHubRosterPreview = {
     duplicateEmployeeNumbers: number;
     preserveManual: number;
     groupChangesRequiringReview: number;
+    emailChanges: number;
+    emailOverwritesRequiringReview: number;
+    missingEmail: number;
   };
   rows: OperatorHubRosterPreviewRow[];
   persisted: boolean;

@@ -34,6 +34,7 @@ from app.documents.models import (
     ReviewGroup,
     ReviewGroupMember,
 )
+from app.documents.email_util import normalize_email
 from app.documents.operatorhub_source import (
     OperatorHubEmployeeRow,
     OperatorHubSourceError,
@@ -634,6 +635,27 @@ def _preview_row(
     if resolution and resolution.active is not None:
         active = resolution.active
 
+    proposed_email: str | None = None
+    try:
+        proposed_email = normalize_email(employee.email)
+    except ValueError:
+        warnings.append(
+            ImportWarningOut(
+                code="invalid_source_email",
+                message="OperatorHub email is present but not a valid address; it will be ignored.",
+            )
+        )
+        exception_types.append("invalid_source_email")
+
+    if not proposed_email:
+        warnings.append(
+            ImportWarningOut(
+                code="missing_email",
+                message="No email on the OperatorHub employee record (paper distribution may be required).",
+            )
+        )
+        exception_types.append("missing_email")
+
     proposed_group = proposed_review_group_code(shift, function_code)
     apply_group = True if resolution is None else resolution.apply_group_membership
     if resolution and resolution.proposed_group_code is not None:
@@ -739,17 +761,52 @@ def _preview_row(
     disposition = "new_employee"
     current_group_codes: list[str] = []
     matched_employee_id: int | None = None
+    current_email: str | None = None
+    current_email_origin: str | None = None
+    email_change = False
+    email_overwrite_requires_review = False
 
     if matched is not None:
         disposition = "potential_update"
         match_via = "external_source_id"
         matched_employee_id = matched.id
+        current_email = matched.email
+        current_email_origin = matched.email_origin
         group_id_to_code = {group.id: group.code for group in groups_by_code.values()}
         current_group_codes = [
             group_id_to_code[membership.group_id]
             for membership in memberships_by_employee.get(matched.id, [])
             if membership.group_id in group_id_to_code
         ]
+        email_change = (proposed_email or None) != (current_email or None)
+        if (
+            email_change
+            and proposed_email
+            and current_email
+            and current_email_origin == "manual"
+            and proposed_email != current_email
+        ):
+            email_overwrite_requires_review = True
+            warnings.append(
+                ImportWarningOut(
+                    code="email_overwrite_requires_review",
+                    message=(
+                        f"Manually maintained email {current_email} would be replaced by "
+                        f"OperatorHub {proposed_email}. Confirm before importing."
+                    ),
+                )
+            )
+            exception_types.append("email_overwrite_requires_review")
+        elif email_change and proposed_email:
+            warnings.append(
+                ImportWarningOut(
+                    code="email_change",
+                    message=(
+                        f"Email will change from {current_email or '(none)'} to {proposed_email}."
+                    ),
+                )
+            )
+            exception_types.append("email_change")
 
     number_matches = by_number.get(employee_number, []) if employee_number else []
     manual_conflicts = [
@@ -832,8 +889,14 @@ def _preview_row(
             unresolved.add("group_change_requires_review")
         elif confirmed:
             unresolved.discard("group_change_requires_review")
+    if email_overwrite_requires_review:
+        confirmed_email = bool(resolution and resolution.confirm_email_overwrite)
+        if not confirmed_email:
+            unresolved.add("email_overwrite_requires_review")
+        else:
+            unresolved.discard("email_overwrite_requires_review")
 
-    # Missing shift/function are informational unless a group is forced.
+    # Missing shift/function/email are informational unless overwrite confirmation is required.
     # Incomplete mapping → no group proposal; employee can still import.
 
     resolution_status: str
@@ -861,6 +924,12 @@ def _preview_row(
         active=active,
         shift=shift,
         functional_area=functional_area,
+        email=proposed_email,
+        current_email=current_email,
+        current_email_origin=current_email_origin,
+        email_change=email_change,
+        email_overwrite_requires_review=email_overwrite_requires_review
+        and not bool(resolution and resolution.confirm_email_overwrite),
         supervisor_designation=function_code == "SUPERVISOR",
         proposed_group_code=proposed_group,
         proposed_group_id=proposed_group_id,
@@ -904,6 +973,11 @@ def _summary(rows: list[OperatorHubRosterPreviewRowOut]) -> OperatorHubRosterPre
         group_changes_requiring_review=sum(
             1 for row in rows if "group_change_requires_review" in row.exception_types
         ),
+        email_changes=sum(1 for row in rows if row.email_change),
+        email_overwrites_requiring_review=sum(
+            1 for row in rows if row.email_overwrite_requires_review
+        ),
+        missing_email=sum(1 for row in rows if "missing_email" in row.exception_types),
     )
 
 
@@ -923,6 +997,8 @@ def _create_employee(
         active=row.active,
         shift=row.shift,
         functional_area=row.functional_area,
+        email=row.email,
+        email_origin="operatorhub" if row.email else None,
         created_at=actor.now,
         created_by=actor.actor_id,
         updated_at=actor.now,
@@ -961,6 +1037,11 @@ def _update_employee(
     employee.active = row.active
     employee.shift = row.shift
     employee.functional_area = row.functional_area
+    # Apply OperatorHub email when present. Never clear a roster email when OH is blank.
+    # Manual overwrite requires confirm_email_overwrite (enforced via import_ready).
+    if row.email:
+        employee.email = row.email
+        employee.email_origin = "operatorhub"
     employee.updated_at = actor.now
     employee.updated_by = actor.actor_id
     db.flush()

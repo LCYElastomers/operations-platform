@@ -29,6 +29,7 @@ from app.core.authorization import (
 from app.core.permissions import Permission
 from app.db.session import DatabaseNotConfiguredError, get_sessionmaker
 from app.documents import (
+    assignment_notifications,
     assignment_service,
     classification_service,
     dashboard_service,
@@ -91,6 +92,9 @@ from app.documents.schemas import (
     OperatorHubRosterExecuteIn,
     OperatorHubRosterPreviewIn,
     OperatorHubRosterPreviewOut,
+    AssignmentNotifyRecipientOut,
+    ConfirmAssignmentsNotifyIn,
+    ConfirmAssignmentsNotifyOut,
     ReviewComplianceFilter,
     ReviewEmployeeAssignmentUpdate,
     ReviewEmployeeCreate,
@@ -1772,4 +1776,63 @@ def update_review_employee_assignment(
                 "permission_denied",
                 error.message,
             ) from error
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/reviews/{review_id}/confirm-assignments-notify",
+    response_model=ConfirmAssignmentsNotifyOut,
+)
+def confirm_assignments_and_notify(
+    manager: ReviewManager,
+    db: Db,
+    review_id: int,
+    body: ConfirmAssignmentsNotifyIn,
+) -> ConfirmAssignmentsNotifyOut:
+    """Confirm SOP employee assignments and queue SharePoint notification emails.
+
+    Never calls Resend. The workflow is disabled by default; events still record
+    for audit. Does not mark reviews complete.
+    """
+    try:
+        result = assignment_notifications.confirm_assignments_and_notify(
+            db,
+            review_id=review_id,
+            round_id=body.round_id,
+            confirm=body.confirm,
+            actor=_actor(manager),
+        )
+        return _commit(db, result)
+    except assignment_notifications.AssignmentNotifyError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from error
+    except Exception as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/reviews/{review_id}/employee-assignments/{assignment_id}/resend-notification",
+    response_model=AssignmentNotifyRecipientOut,
+)
+def resend_assignment_notification(
+    manager: ReviewManager,
+    db: Db,
+    review_id: int,
+    assignment_id: int,
+) -> AssignmentNotifyRecipientOut:
+    """Resend a failed or eligible skipped assignment notification (outbox only)."""
+    try:
+        result = assignment_notifications.resend_assignment_notification(
+            db,
+            review_id=review_id,
+            assignment_id=assignment_id,
+            actor=_actor(manager),
+        )
+        return _commit(db, result)
+    except assignment_notifications.AssignmentNotifyError as error:
+        db.rollback()
+        raise _error(error.status_code, error.error, error.message) from error
+    except Exception as error:
+        db.rollback()
         raise _write_error(error) from error

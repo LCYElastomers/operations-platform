@@ -38,7 +38,8 @@ type AttentionFilter =
   | "missing_function"
   | "duplicates"
   | "preserve_manual"
-  | "group_change";
+  | "group_change"
+  | "email_overwrite";
 
 const DISPOSITIONS: Record<OperatorHubRosterPreviewRow["disposition"], string> = {
   new_employee: "New employee",
@@ -95,6 +96,7 @@ function matchesFilter(row: OperatorHubRosterPreviewRow, filter: AttentionFilter
   }
   if (filter === "preserve_manual") return row.disposition === "preserve_manual";
   if (filter === "group_change") return hasException(row, "group_change_requires_review");
+  if (filter === "email_overwrite") return hasException(row, "email_overwrite_requires_review");
   return true;
 }
 
@@ -240,6 +242,20 @@ export function OperatorHubRosterImportPanel() {
         cell: ({ row }) => row.original.functionalArea ?? "—",
       },
       {
+        accessorKey: "email",
+        header: "Email",
+        cell: ({ row }) => (
+          <span className="text-xs">
+            {row.original.email ?? "—"}
+            {row.original.emailOverwriteRequiresReview ? (
+              <StatusBadge tone="warning" className="ml-1 inline-flex">
+                Overwrite
+              </StatusBadge>
+            ) : null}
+          </span>
+        ),
+      },
+      {
         accessorKey: "proposedGroupCode",
         header: "Proposed group",
         cell: ({ row }) => row.original.proposedGroupName ?? row.original.proposedGroupCode ?? "—",
@@ -321,6 +337,12 @@ export function OperatorHubRosterImportPanel() {
             <Summary label="Missing function" value={preview.summary.missingFunction} />
             <Summary label="Duplicate numbers" value={preview.summary.duplicateEmployeeNumbers} />
             <Summary label="Preserve manual" value={preview.summary.preserveManual} />
+            <Summary label="Email changes" value={preview.summary.emailChanges} />
+            <Summary
+              label="Email overwrites"
+              value={preview.summary.emailOverwritesRequiringReview}
+            />
+            <Summary label="Missing email" value={preview.summary.missingEmail} />
           </div>
 
           <p className="text-xs text-muted-foreground">
@@ -342,6 +364,7 @@ export function OperatorHubRosterImportPanel() {
               { value: "duplicates", label: "Duplicates" },
               { value: "preserve_manual", label: "Preserve manual" },
               { value: "group_change", label: "Group changes" },
+              { value: "email_overwrite", label: "Email overwrites" },
               { value: "all", label: "All rows" },
             ]}
             placeholder={false}
@@ -380,6 +403,21 @@ export function OperatorHubRosterImportPanel() {
                 </ul>
               ) : (
                 <p className="text-sm text-muted-foreground">No warnings for this row.</p>
+              )}
+
+              {(selectedRow.emailChange ||
+                selectedRow.emailOverwriteRequiresReview ||
+                selectedRow.currentEmail) && (
+                <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-muted-foreground">Current email</dt>
+                    <dd>{selectedRow.currentEmail ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Proposed email</dt>
+                    <dd>{selectedRow.email ?? "—"}</dd>
+                  </div>
+                </dl>
               )}
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -481,6 +519,23 @@ export function OperatorHubRosterImportPanel() {
                     }
                   />
                   Confirm group membership change
+                </label>
+              ) : null}
+
+              {selectedRow.emailOverwriteRequiresReview ? (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(
+                      rowResolutions[selectedRow.sourceId]?.confirmEmailOverwrite,
+                    )}
+                    onChange={(e) =>
+                      patchResolution(selectedRow.sourceId, {
+                        confirmEmailOverwrite: e.target.checked,
+                      })
+                    }
+                  />
+                  Confirm overwriting the stored email with the OperatorHub value
                 </label>
               ) : null}
 

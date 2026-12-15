@@ -22,6 +22,7 @@ import {
   addReviewAction,
   addReviewRoundAssignees,
   approveReview,
+  confirmReviewAssignmentsNotify,
   createReviewRound,
   downloadReviewPdf,
   fetchDocumentReviews,
@@ -32,6 +33,7 @@ import {
   printReviewRoundPacket,
   reassignReview,
   removeReviewGroupAssignment,
+  resendAssignmentNotification,
   resolveReviewAction,
   signOffReview,
   startFollowUpReviewRound,
@@ -41,6 +43,7 @@ import {
   type DocumentReview,
   type DocumentReviewAction,
   type ReviewAssignmentStatus,
+  type ReviewEmployeeAssignment,
   type ReviewRound,
   type ReviewStatus,
 } from "./api";
@@ -197,6 +200,9 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const [excuseTarget, setExcuseTarget] = useState<number | null>(null);
   const [excuseReason, setExcuseReason] = useState("");
   const [excuseError, setExcuseError] = useState<unknown>(null);
+  const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
+  const [notifyError, setNotifyError] = useState<unknown>(null);
+  const [resendBusyId, setResendBusyId] = useState<number | null>(null);
 
   const reviewQuery = useQuery({
     queryKey: ["documents", "reviews", reviewId],
@@ -226,6 +232,15 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const showWorkflow = review && !isCompleted;
   const rounds = review?.reviewRounds ?? [];
   const openRound = rounds.find((row) => row.status === "open") ?? null;
+  const notifySummary = useMemo(() => {
+    const assignments = openRound?.employeeAssignments ?? [];
+    const withEmail = assignments.filter((row) => row.emailAvailable).length;
+    return {
+      selectedCount: assignments.length,
+      withEmailCount: withEmail,
+      paperDistributionCount: assignments.length - withEmail,
+    };
+  }, [openRound?.employeeAssignments]);
   const canUpdateAssignments =
     Boolean(review) &&
     !isCompleted &&
@@ -414,6 +429,39 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       removeReviewGroupAssignment(reviewId, groupAssignmentId, review!.version),
     onSuccess: () => onMutationSuccess("Group removed from review"),
     onError: (error) => toast("error", describeError(error)),
+  });
+
+  const confirmNotify = useMutation({
+    mutationFn: () =>
+      confirmReviewAssignmentsNotify(reviewId, {
+        confirm: true,
+        roundId: openRound?.id,
+      }),
+    onSuccess: (result) => {
+      toast(
+        "success",
+        "Assignment notifications queued",
+        `${result.queuedCount} queued · ${result.paperDistributionCount} need paper distribution`,
+      );
+      setNotifyDialogOpen(false);
+      setNotifyError(null);
+      invalidateReview();
+    },
+    onError: (error) => setNotifyError(error),
+  });
+
+  const resendNotify = useMutation({
+    mutationFn: (assignmentId: number) =>
+      resendAssignmentNotification(reviewId, assignmentId),
+    onSuccess: (result) => {
+      toast("success", "Notification resent", result.outcomeLabel);
+      setResendBusyId(null);
+      invalidateReview();
+    },
+    onError: (error) => {
+      setResendBusyId(null);
+      toast("error", describeError(error));
+    },
   });
 
   const setAssignmentStatus = useMutation({
@@ -740,6 +788,20 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
                 Start follow-up round
               </Button>
             ) : null}
+            {canManageReviews &&
+            !isCompleted &&
+            openRound &&
+            notifySummary.selectedCount > 0 ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setNotifyError(null);
+                  setNotifyDialogOpen(true);
+                }}
+              >
+                Confirm Assignments & Notify
+              </Button>
+            ) : null}
           </span>
         </div>
         <dl className="grid gap-2 text-sm sm:grid-cols-4">
@@ -770,12 +832,18 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
               key={round.id}
               round={round}
               editable={Boolean(openRound && round.id === openRound.id && canUpdateAssignments)}
+              canResendNotify={canManageReviews && !isCompleted}
               canRemoveGroups={
                 canManageReviews && !isCompleted && Boolean(openRound && round.id === openRound.id)
               }
               canPrint={canExport}
               printBusy={pdfBusy === `round-${round.id}`}
               statusBusy={setAssignmentStatus.isPending || removeGroup.isPending}
+              resendBusyId={resendBusyId}
+              onResendNotify={(assignmentId) => {
+                setResendBusyId(assignmentId);
+                resendNotify.mutate(assignmentId);
+              }}
               onPrint={() => {
                 setPdfBusy(`round-${round.id}`);
                 void printReviewRoundPacket(reviewId, round.id)
@@ -1380,6 +1448,61 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
       </Dialog>
 
       <Dialog
+        open={notifyDialogOpen}
+        onClose={() => {
+          setNotifyDialogOpen(false);
+          setNotifyError(null);
+        }}
+        title="Confirm assignments & notify"
+        description="Queue SharePoint assignment emails for employees with an address on file. Everyone else needs a printed packet."
+      >
+        <dl className="grid gap-2 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-muted-foreground">Selected</dt>
+            <dd className="font-medium tabular-nums">{notifySummary.selectedCount}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">With email</dt>
+            <dd className="font-medium tabular-nums">{notifySummary.withEmailCount}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Paper distribution</dt>
+            <dd className="font-medium tabular-nums">{notifySummary.paperDistributionCount}</dd>
+          </div>
+        </dl>
+        {!review.sharepointUrl ? (
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            This document has no SharePoint link. Notifications may be skipped until a valid HTTPS
+            link is on the register.
+          </p>
+        ) : null}
+        {notifyError != null ? (
+          <p role="alert" className="text-sm text-destructive">
+            {describeError(notifyError)}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setNotifyDialogOpen(false);
+              setNotifyError(null);
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={confirmNotify.isPending || notifySummary.selectedCount === 0}
+            onClick={() => confirmNotify.mutate()}
+          >
+            {confirmNotify.isPending ? "Confirming…" : "Confirm & notify"}
+          </Button>
+        </div>
+      </Dialog>
+
+      <Dialog
         open={excuseTarget !== null}
         onClose={() => {
           setExcuseTarget(null);
@@ -1469,15 +1592,40 @@ function AssigneeChecklist({
   );
 }
 
+function assignmentNotifyTone(
+  status: string,
+): "success" | "warning" | "info" | "neutral" | "danger" {
+  if (status === "notified" || status === "queued") return "success";
+  if (status === "failed") return "danger";
+  if (status.startsWith("skipped")) return "warning";
+  return "neutral";
+}
+
+function canResendAssignmentNotification(assignment: ReviewEmployeeAssignment): boolean {
+  return (
+    assignment.notificationStatus === "failed" ||
+    assignment.notificationStatus === "skipped_invalid_link"
+  );
+}
+
+function shiftFunctionLabel(assignment: ReviewEmployeeAssignment): string {
+  const shift = assignment.shift ?? "—";
+  const fn = assignment.functionalArea ?? "—";
+  return `Shift ${shift} · ${fn}`;
+}
+
 function ReviewRoundCard({
   round,
   editable,
   canRemoveGroups,
+  canResendNotify,
   canPrint,
   printBusy,
   statusBusy,
+  resendBusyId,
   onPrint,
   onRemoveGroup,
+  onResendNotify,
   onComplete,
   onExcuse,
   onReset,
@@ -1485,11 +1633,14 @@ function ReviewRoundCard({
   round: ReviewRound;
   editable: boolean;
   canRemoveGroups: boolean;
+  canResendNotify: boolean;
   canPrint: boolean;
   printBusy: boolean;
   statusBusy: boolean;
+  resendBusyId: number | null;
   onPrint: () => void;
   onRemoveGroup: (groupId: number) => void;
+  onResendNotify: (assignmentId: number) => void;
   onComplete: (assignmentId: number) => void;
   onExcuse: (assignmentId: number) => void;
   onReset: (assignmentId: number) => void;
@@ -1563,15 +1714,21 @@ function ReviewRoundCard({
               key={assignment.id}
               className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
             >
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="font-medium">{assignment.fullName}</div>
                 <div className="text-xs text-muted-foreground">
-                  {assignment.employeeNumber ?? "No employee #"}
+                  {shiftFunctionLabel(assignment)}
                   {assignment.groupName ? ` · ${assignment.groupName}` : " · Individual"}
+                  {assignment.employeeNumber ? ` · #${assignment.employeeNumber}` : ""}
                   {assignment.excusedReason ? ` · ${assignment.excusedReason}` : ""}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {assignment.emailAvailable ? (
+                  <StatusBadge tone="success">Has email</StatusBadge>
+                ) : (
+                  <StatusBadge tone="warning">Needs paper</StatusBadge>
+                )}
                 <StatusBadge
                   tone={
                     assignment.status === "completed"
@@ -1583,6 +1740,22 @@ function ReviewRoundCard({
                 >
                   {assignment.statusLabel}
                 </StatusBadge>
+                <StatusBadge tone={assignmentNotifyTone(assignment.notificationStatus)}>
+                  {assignment.notificationStatusLabel}
+                </StatusBadge>
+                {assignment.notificationError ? (
+                  <span className="text-xs text-destructive">{assignment.notificationError}</span>
+                ) : null}
+                {canResendNotify && canResendAssignmentNotification(assignment) ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={resendBusyId === assignment.id}
+                    onClick={() => onResendNotify(assignment.id)}
+                  >
+                    {resendBusyId === assignment.id ? "Resending…" : "Resend"}
+                  </Button>
+                ) : null}
                 {editable ? (
                   <>
                     {assignment.status !== "completed" ? (

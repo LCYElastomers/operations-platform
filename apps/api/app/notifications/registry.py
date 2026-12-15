@@ -79,6 +79,14 @@ DOCUMENT_CONTROL_REMINDER_VARIABLES = DOCUMENT_CONTROL_VARIABLES + (
     "reminder.milestone",
 )
 
+DOCUMENT_CONTROL_ASSIGNMENT_NOTIFY_VARIABLES = DOCUMENT_CONTROL_VARIABLES + (
+    "document.sharepoint_url",
+    "review.round_number",
+    "review.assignment_date",
+    "assigned_employee.name",
+    "assignment.instructions",
+)
+
 EVENT_TYPES: tuple[EventTypeDef, ...] = (
     EventTypeDef(
         "psm.action.assigned",
@@ -275,6 +283,13 @@ EVENT_TYPES: tuple[EventTypeDef, ...] = (
         "documentControl",
         "A controlled document was archived.",
         DOCUMENT_CONTROL_VARIABLES,
+    ),
+    EventTypeDef(
+        "document_control.sop_assignment.notified",
+        "Document Control SOP assignment notified",
+        "documentControl",
+        "An employee was notified about an SOP review assignment (SharePoint link).",
+        DOCUMENT_CONTROL_ASSIGNMENT_NOTIFY_VARIABLES,
     ),
     EventTypeDef(
         "document_control.review.due_in_60_days",

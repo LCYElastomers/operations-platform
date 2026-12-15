@@ -43,6 +43,8 @@ from app.documents.reference import (
     DOCUMENT_SOURCES,
     DOCUMENT_STATUSES,
     DOCUMENT_TYPES,
+    ASSIGNMENT_NOTIFICATION_STATUSES,
+    EMPLOYEE_EMAIL_ORIGINS,
     EMPLOYEE_SOURCE_SYSTEMS,
     MAX_ARCHIVE_REASON,
     MAX_CLASSIFICATION_DESCRIPTION,
@@ -52,6 +54,7 @@ from app.documents.reference import (
     MAX_DOCUMENT_OWNER,
     MAX_DOCUMENT_REVISION,
     MAX_DOCUMENT_TITLE,
+    MAX_EMPLOYEE_EMAIL,
     MAX_EMPLOYEE_FULL_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_EMPLOYEE_ORGANIZATION,
@@ -662,9 +665,27 @@ class ReviewEmployee(Base):
             _text("functional_area", MAX_FUNCTIONAL_AREA, optional=True),
             name="functional_area",
         ),
+        CheckConstraint(
+            _text("email", MAX_EMPLOYEE_EMAIL, optional=True),
+            name="email",
+        ),
+        CheckConstraint(
+            "email_origin IS NULL OR " + _in("email_origin", EMPLOYEE_EMAIL_ORIGINS),
+            name="email_origin",
+        ),
+        CheckConstraint(
+            "(email IS NULL AND email_origin IS NULL) "
+            "OR (email IS NOT NULL AND email_origin IS NOT NULL)",
+            name="email_origin_pair",
+        ),
         Index("ix_review_employees_active", "active"),
         Index("ix_review_employees_source_system", "source_system"),
         Index("ix_review_employees_full_name", "full_name"),
+        Index(
+            "ix_review_employees_email",
+            "email",
+            postgresql_where=text("email IS NOT NULL"),
+        ),
         Index(
             "uq_review_employees_source_external",
             "source_system",
@@ -685,6 +706,8 @@ class ReviewEmployee(Base):
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     shift: Mapped[str | None] = mapped_column(Text)
     functional_area: Mapped[str | None] = mapped_column(Text)
+    email: Mapped[str | None] = mapped_column(Text)
+    email_origin: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -999,11 +1022,16 @@ class ReviewEmployeeAssignment(Base):
             "OR (status <> 'completed' AND completed_at IS NULL)",
             name="status_completed",
         ),
+        CheckConstraint(
+            _in("notification_status", ASSIGNMENT_NOTIFICATION_STATUSES),
+            name="notification_status",
+        ),
         Index("ix_review_employee_assignments_review_id", "review_id"),
         Index("ix_review_employee_assignments_round_id", "round_id"),
         Index("ix_review_employee_assignments_employee_id", "employee_id"),
         Index("ix_review_employee_assignments_status", "status"),
         Index("ix_review_employee_assignments_group_assignment_id", "group_assignment_id"),
+        Index("ix_review_employee_assignments_notification_status", "notification_status"),
         {"schema": DOCUMENTS_SCHEMA},
     )
 
@@ -1044,6 +1072,12 @@ class ReviewEmployeeAssignment(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     status_changed_by: Mapped[str] = mapped_column(Text, nullable=False)
+    notification_status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'not_requested'")
+    )
+    notified_email: Mapped[str | None] = mapped_column(Text)
+    notified_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    notification_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
