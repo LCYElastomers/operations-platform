@@ -86,17 +86,20 @@ class OperatorHubEmployeeRow:
         return f"{EMPLOYEE_SOURCE_ID_PREFIX}{self.id}"
 
     @property
+    def parsed_name(self):
+        from app.documents.name_util import names_from_operatorhub
+
+        return names_from_operatorhub(
+            first_name=self.first_name,
+            last_name=self.last_name,
+            display_name=self.display_name,
+            preferred_name=self.preferred_name,
+        )
+
+    @property
     def full_name(self) -> str:
-        preferred = (self.preferred_name or "").strip()
-        display = (self.display_name or "").strip()
-        if preferred:
-            last = (self.last_name or "").strip()
-            return f"{preferred} {last}".strip() or preferred
-        if display:
-            return display
-        first = (self.first_name or "").strip()
-        last = (self.last_name or "").strip()
-        return f"{first} {last}".strip() or self.employee_number
+        parsed = self.parsed_name
+        return parsed.full_name or self.employee_number
 
 
 def source_id_for_uuid(sop_id: str) -> str:

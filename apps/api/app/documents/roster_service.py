@@ -18,10 +18,15 @@ from sqlalchemy.orm import Session, joinedload
 from app.audit.recorder import AuditChange, record_changes
 from app.documents.email_util import normalize_email
 from app.documents.models import ReviewEmployee, ReviewGroup, ReviewGroupMember
+from app.documents.name_util import compose_full_name, title_case_name_part
 from app.documents.reference import (
     EMPLOYEE_EMAIL_ORIGINS,
+    EMPLOYEE_NAME_ORIGINS,
+    EMPLOYEE_NAME_PARSE_STATUSES,
     EMPLOYEE_SOURCE_SYSTEMS,
+    MAX_EMPLOYEE_FIRST_NAME,
     MAX_EMPLOYEE_FULL_NAME,
+    MAX_EMPLOYEE_LAST_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_EMPLOYEE_ORGANIZATION,
     MAX_EXTERNAL_SOURCE_ID,
@@ -104,17 +109,33 @@ def _opt_text(
     return text
 
 
-def _required_name(value: str) -> str:
-    name = value.strip()
+def _required_name_part(value: str, *, field: str, max_length: int) -> str:
+    name = title_case_name_part(value)
     if not name:
-        raise RosterRuleError("name_required", "Enter a full name.", field="fullName")
-    if len(name) > MAX_EMPLOYEE_FULL_NAME:
+        label = "first name" if field == "firstName" else "last name"
+        raise RosterRuleError("name_required", f"Enter a {label}.", field=field)
+    if len(name) > max_length:
         raise RosterRuleError(
             "name_too_long",
-            f"Keep the name under {MAX_EMPLOYEE_FULL_NAME} characters.",
-            field="fullName",
+            f"Keep under {max_length} characters.",
+            field=field,
         )
     return name
+
+
+def _names_from_request(*, first_name: str, last_name: str) -> tuple[str, str, str]:
+    first = _required_name_part(
+        first_name, field="firstName", max_length=MAX_EMPLOYEE_FIRST_NAME
+    )
+    last = _required_name_part(last_name, field="lastName", max_length=MAX_EMPLOYEE_LAST_NAME)
+    full = compose_full_name(first, last)
+    if len(full) > MAX_EMPLOYEE_FULL_NAME:
+        raise RosterRuleError(
+            "name_too_long",
+            f"Keep the full name under {MAX_EMPLOYEE_FULL_NAME} characters.",
+            field="fullName",
+        )
+    return first, last, full
 
 
 def _normalize_source(value: str) -> str:
@@ -186,6 +207,11 @@ def _employee_snapshot(row: ReviewEmployee) -> dict[str, Any]:
         "employee_id": str(row.employee_id),
         "employee_number": row.employee_number,
         "full_name": row.full_name,
+        "first_name": row.first_name,
+        "last_name": row.last_name,
+        "original_imported_name": row.original_imported_name,
+        "name_origin": row.name_origin,
+        "name_parse_status": row.name_parse_status,
         "employment_organization": row.employment_organization,
         "source_system": row.source_system,
         "external_source_id": row.external_source_id,
@@ -241,11 +267,26 @@ def _parse_email(value: str | None, *, field: str = "email") -> str | None:
 
 def _employee_out(row: ReviewEmployee) -> ReviewEmployeeOut:
     origin = row.email_origin
+    name_origin = row.name_origin
+    parse_status = row.name_parse_status
     return ReviewEmployeeOut(
         id=row.id,
         employee_id=row.employee_id,
         employee_number=row.employee_number,
         full_name=row.full_name,
+        first_name=row.first_name,
+        last_name=row.last_name,
+        original_imported_name=row.original_imported_name,
+        name_origin=name_origin,
+        name_origin_label=(
+            EMPLOYEE_NAME_ORIGINS.get(name_origin, name_origin) if name_origin else None
+        ),
+        name_parse_status=parse_status,
+        name_parse_status_label=(
+            EMPLOYEE_NAME_PARSE_STATUSES.get(parse_status, parse_status)
+            if parse_status
+            else None
+        ),
         employment_organization=row.employment_organization,
         source_system=row.source_system,
         source_system_label=EMPLOYEE_SOURCE_SYSTEMS.get(row.source_system, row.source_system),
@@ -360,6 +401,8 @@ def list_employees(
         statement = statement.where(
             or_(
                 ReviewEmployee.full_name.ilike(pattern),
+                ReviewEmployee.first_name.ilike(pattern),
+                ReviewEmployee.last_name.ilike(pattern),
                 ReviewEmployee.employee_number.ilike(pattern),
             )
         )
@@ -375,7 +418,10 @@ def get_employee(db: Session, employee_pk: int) -> ReviewEmployeeOut:
 
 
 def create_employee(db: Session, request: ReviewEmployeeCreate, actor: Actor) -> ReviewEmployeeOut:
-    full_name = _required_name(request.full_name)
+    first_name, last_name, full_name = _names_from_request(
+        first_name=request.first_name,
+        last_name=request.last_name,
+    )
     source_system = _normalize_source(request.source_system)
     employee_number = _opt_text(
         request.employee_number,
@@ -422,6 +468,11 @@ def create_employee(db: Session, request: ReviewEmployeeCreate, actor: Actor) ->
         employee_id=uuid.uuid4(),
         employee_number=employee_number,
         full_name=full_name,
+        first_name=first_name,
+        last_name=last_name,
+        original_imported_name=None,
+        name_origin="manual",
+        name_parse_status="ok",
         employment_organization=employment_organization,
         source_system=source_system,
         external_source_id=external_source_id,
@@ -466,7 +517,10 @@ def update_employee(
     if row is None:
         raise EmployeeNotFoundError(employee_pk)
 
-    full_name = _required_name(request.full_name)
+    first_name, last_name, full_name = _names_from_request(
+        first_name=request.first_name,
+        last_name=request.last_name,
+    )
     employee_number = _opt_text(
         request.employee_number,
         field="employeeNumber",
@@ -510,7 +564,11 @@ def update_employee(
             )
 
     old = _employee_snapshot(row)
+    row.first_name = first_name
+    row.last_name = last_name
     row.full_name = full_name
+    row.name_origin = "manual"
+    row.name_parse_status = "ok"
     row.employee_number = employee_number
     row.employment_organization = employment_organization
     row.external_source_id = external_source_id

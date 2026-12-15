@@ -27,7 +27,8 @@ import {
 import { OperatorHubRosterImportPanel } from "./operatorhub-roster-import-panel";
 
 type Draft = {
-  fullName: string;
+  firstName: string;
+  lastName: string;
   employeeNumber: string;
   employmentOrganization: string;
   sourceSystem: string;
@@ -38,7 +39,8 @@ type Draft = {
 };
 
 const EMPTY_DRAFT: Draft = {
-  fullName: "",
+  firstName: "",
+  lastName: "",
   employeeNumber: "",
   employmentOrganization: "",
   sourceSystem: "MANUAL",
@@ -47,6 +49,10 @@ const EMPTY_DRAFT: Draft = {
   functionalArea: "",
   email: "",
 };
+
+function composedFullName(firstName: string, lastName: string): string {
+  return [firstName.trim(), lastName.trim()].filter(Boolean).join(" ");
+}
 
 const SOURCE_OPTIONS = [
   { value: "MANUAL", label: "Manual" },
@@ -147,9 +153,18 @@ export function DocumentsEmployeeRosterPage({
   const columns = useMemo<DataTableColumn<ReviewEmployee>[]>(
     () => [
       {
-        accessorKey: "fullName",
-        header: "Name",
-        cell: ({ row }) => <span className="font-medium">{row.original.fullName}</span>,
+        accessorKey: "firstName",
+        header: "First Name",
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.firstName ?? "—"}</span>
+        ),
+      },
+      {
+        accessorKey: "lastName",
+        header: "Last Name",
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.lastName ?? "—"}</span>
+        ),
       },
       {
         accessorKey: "employeeNumber",
@@ -206,7 +221,8 @@ export function DocumentsEmployeeRosterPage({
               onClick={() => {
                 setEditing(row.original);
                 setForm({
-                  fullName: row.original.fullName,
+                  firstName: row.original.firstName ?? "",
+                  lastName: row.original.lastName ?? "",
                   employeeNumber: row.original.employeeNumber ?? "",
                   employmentOrganization: row.original.employmentOrganization ?? "",
                   sourceSystem: row.original.sourceSystem,
@@ -298,7 +314,7 @@ export function DocumentsEmployeeRosterPage({
         <FilterInput
           label="Search"
           value={draftQ}
-          placeholder="Name or employee number"
+          placeholder="First name, last name, or employee number"
           onChange={(e) => setDraftQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") applySearch();
@@ -380,8 +396,10 @@ export function DocumentsEmployeeRosterPage({
           setCreating(false);
           setFormError(null);
         }}
-        title="Add Employee"
-        description="Manual roster entries start Active. Source system is fixed after creation."
+        title={
+          composedFullName(form.firstName, form.lastName) || "Add Employee"
+        }
+        description="Manual roster entries start Active. Source system is fixed after creation. Full name is generated from first and last name."
       >
         <EmployeeForm
           mode="create"
@@ -392,7 +410,8 @@ export function DocumentsEmployeeRosterPage({
           onCancel={() => setCreating(false)}
           onSubmit={() =>
             create.mutate({
-              fullName: form.fullName,
+              firstName: form.firstName.trim(),
+              lastName: form.lastName.trim(),
               employeeNumber: form.employeeNumber || null,
               employmentOrganization: form.employmentOrganization || null,
               sourceSystem: form.sourceSystem,
@@ -411,7 +430,11 @@ export function DocumentsEmployeeRosterPage({
           setEditing(null);
           setFormError(null);
         }}
-        title="Edit Employee"
+        title={
+          editing
+            ? composedFullName(form.firstName, form.lastName) || editing.fullName
+            : "Edit Employee"
+        }
         description={
           editing
             ? `Source ${editing.sourceSystemLabel}. Deactivated employees remain available for history.`
@@ -431,7 +454,8 @@ export function DocumentsEmployeeRosterPage({
               update.mutate({
                 id: editing.id,
                 body: {
-                  fullName: form.fullName,
+                  firstName: form.firstName.trim(),
+                  lastName: form.lastName.trim(),
                   employeeNumber: form.employeeNumber || null,
                   employmentOrganization: form.employmentOrganization || null,
                   externalSourceId: form.externalSourceId || null,
@@ -475,14 +499,35 @@ function EmployeeForm({
         onSubmit();
       }}
     >
-      <TextField
-        label="Full name"
-        value={form.fullName}
-        required
-        maxLength={200}
-        error={fieldError(error, "fullName")}
-        onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-      />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField
+          label="First name"
+          value={form.firstName}
+          required
+          maxLength={100}
+          error={fieldError(error, "firstName")}
+          onChange={(e) => setForm({ ...form, firstName: e.target.value })}
+        />
+        <TextField
+          label="Last name"
+          value={form.lastName}
+          required
+          maxLength={100}
+          error={fieldError(error, "lastName")}
+          onChange={(e) => setForm({ ...form, lastName: e.target.value })}
+        />
+      </div>
+      <div className="rounded-md border border-border/80 bg-muted/20 px-3 py-2 text-sm">
+        <p className="text-xs text-muted-foreground">Full name (generated)</p>
+        <p className="font-medium">
+          {composedFullName(form.firstName, form.lastName) || "—"}
+        </p>
+        {mode === "edit" && editing?.originalImportedName ? (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Original import: {editing.originalImportedName}
+          </p>
+        ) : null}
+      </div>
       <TextField
         label="Employee number"
         value={form.employeeNumber}
@@ -562,7 +607,8 @@ function EmployeeForm({
         onChange={(e) => setForm({ ...form, email: e.target.value })}
       />
       {error != null &&
-        !fieldError(error, "fullName") &&
+        !fieldError(error, "firstName") &&
+        !fieldError(error, "lastName") &&
         !fieldError(error, "employeeNumber") &&
         !fieldError(error, "externalSourceId") &&
         !fieldError(error, "email") && (
@@ -574,7 +620,10 @@ function EmployeeForm({
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" disabled={pending || !form.fullName.trim()}>
+        <Button
+          type="submit"
+          disabled={pending || !form.firstName.trim() || !form.lastName.trim()}
+        >
           {mode === "create" ? "Create" : "Save"}
         </Button>
       </div>

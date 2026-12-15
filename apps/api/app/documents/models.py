@@ -55,7 +55,9 @@ from app.documents.reference import (
     MAX_DOCUMENT_REVISION,
     MAX_DOCUMENT_TITLE,
     MAX_EMPLOYEE_EMAIL,
+    MAX_EMPLOYEE_FIRST_NAME,
     MAX_EMPLOYEE_FULL_NAME,
+    MAX_EMPLOYEE_LAST_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_EMPLOYEE_ORGANIZATION,
     MAX_EXCUSED_REASON,
@@ -645,6 +647,26 @@ class ReviewEmployee(Base):
             name="full_name",
         ),
         CheckConstraint(
+            _text("first_name", MAX_EMPLOYEE_FIRST_NAME, optional=True),
+            name="first_name",
+        ),
+        CheckConstraint(
+            _text("last_name", MAX_EMPLOYEE_LAST_NAME, optional=True),
+            name="last_name",
+        ),
+        CheckConstraint(
+            _text("original_imported_name", MAX_EMPLOYEE_FULL_NAME, optional=True),
+            name="original_imported_name",
+        ),
+        CheckConstraint(
+            "name_origin IS NULL OR name_origin IN ('operatorhub', 'manual', 'parsed')",
+            name="name_origin",
+        ),
+        CheckConstraint(
+            "name_parse_status IS NULL OR name_parse_status IN ('ok', 'needs_review')",
+            name="name_parse_status",
+        ),
+        CheckConstraint(
             _text("employee_number", MAX_EMPLOYEE_NUMBER, optional=True),
             name="employee_number",
         ),
@@ -681,6 +703,8 @@ class ReviewEmployee(Base):
         Index("ix_review_employees_active", "active"),
         Index("ix_review_employees_source_system", "source_system"),
         Index("ix_review_employees_full_name", "full_name"),
+        Index("ix_review_employees_first_name", "first_name"),
+        Index("ix_review_employees_last_name", "last_name"),
         Index(
             "ix_review_employees_email",
             "email",
@@ -700,6 +724,11 @@ class ReviewEmployee(Base):
     employee_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     employee_number: Mapped[str | None] = mapped_column(Text)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
+    first_name: Mapped[str | None] = mapped_column(Text)
+    last_name: Mapped[str | None] = mapped_column(Text)
+    original_imported_name: Mapped[str | None] = mapped_column(Text)
+    name_origin: Mapped[str | None] = mapped_column(Text)
+    name_parse_status: Mapped[str | None] = mapped_column(Text)
     employment_organization: Mapped[str | None] = mapped_column(Text)
     source_system: Mapped[str] = mapped_column(Text, nullable=False)
     external_source_id: Mapped[str | None] = mapped_column(Text)

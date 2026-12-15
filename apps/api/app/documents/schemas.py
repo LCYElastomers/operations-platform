@@ -4,9 +4,10 @@ import datetime as dt
 import uuid
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.core.schemas import CamelModel
+from app.documents.name_util import parse_last_comma_first
 from app.documents.reference import (
     MAX_ARCHIVE_REASON,
     MAX_CLASSIFICATION_CODE_LENGTH,
@@ -21,7 +22,9 @@ from app.documents.reference import (
     MAX_DOCUMENT_REVISION,
     MAX_DOCUMENT_TITLE,
     MAX_EMPLOYEE_EMAIL,
+    MAX_EMPLOYEE_FIRST_NAME,
     MAX_EMPLOYEE_FULL_NAME,
+    MAX_EMPLOYEE_LAST_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_EMPLOYEE_ORGANIZATION,
     MAX_EXCUSED_REASON,
@@ -988,6 +991,8 @@ class OperatorHubRosterRowResolution(CamelModel):
     """Session-only correction for one OperatorHub employee. Nothing is persisted."""
 
     full_name: str | None = Field(default=None, max_length=MAX_EMPLOYEE_FULL_NAME)
+    first_name: str | None = Field(default=None, max_length=MAX_EMPLOYEE_FIRST_NAME)
+    last_name: str | None = Field(default=None, max_length=MAX_EMPLOYEE_LAST_NAME)
     employee_number: str | None = Field(default=None, max_length=MAX_EMPLOYEE_NUMBER)
     shift: str | None = Field(default=None, max_length=8)
     functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
@@ -995,6 +1000,7 @@ class OperatorHubRosterRowResolution(CamelModel):
     apply_group_membership: bool = True
     confirm_group_change: bool = False
     confirm_email_overwrite: bool = False
+    confirm_name_overwrite: bool = False
     active: bool | None = None
     reason: str | None = Field(default=None, max_length=1000)
 
@@ -1010,6 +1016,16 @@ class OperatorHubRosterPreviewRowOut(CamelModel):
     disposition: RosterImportDisposition
     employee_number: str | None = None
     full_name: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    original_imported_name: str | None = None
+    name_parse_status: str | None = None
+    current_first_name: str | None = None
+    current_last_name: str | None = None
+    current_full_name: str | None = None
+    current_name_origin: str | None = None
+    name_change: bool = False
+    name_overwrite_requires_review: bool = False
     active: bool = True
     shift: str | None = None
     functional_area: str | None = None
@@ -1049,6 +1065,9 @@ class OperatorHubRosterPreviewSummaryOut(CamelModel):
     email_changes: int = 0
     email_overwrites_requiring_review: int = 0
     missing_email: int = 0
+    name_changes: int = 0
+    name_overwrites_requiring_review: int = 0
+    names_needing_review: int = 0
 
 
 class OperatorHubRosterPreviewOut(CamelModel):
@@ -1082,6 +1101,13 @@ class ReviewEmployeeOut(CamelModel):
     employee_id: uuid.UUID
     employee_number: str | None = None
     full_name: str
+    first_name: str | None = None
+    last_name: str | None = None
+    original_imported_name: str | None = None
+    name_origin: str | None = None
+    name_origin_label: str | None = None
+    name_parse_status: str | None = None
+    name_parse_status_label: str | None = None
     employment_organization: str | None = None
     source_system: str
     source_system_label: str
@@ -1101,8 +1127,44 @@ class ReviewEmployeeListOut(CamelModel):
     employees: list[ReviewEmployeeOut]
 
 
+def _compat_employee_name_parts(data: Any) -> Any:
+    """Accept legacy fullName-only payloads by deriving first/last when possible."""
+    if not isinstance(data, dict):
+        return data
+    first = data.get("first_name", data.get("firstName"))
+    last = data.get("last_name", data.get("lastName"))
+    if first and last:
+        return data
+    full = (data.get("full_name") or data.get("fullName") or "").strip()
+    if not full:
+        return data
+    if "," in full:
+        parsed = parse_last_comma_first(full)
+        if parsed.status == "ok" and parsed.first_name and parsed.last_name:
+            next_data = dict(data)
+            next_data.setdefault("first_name", parsed.first_name)
+            next_data.setdefault("last_name", parsed.last_name)
+            return next_data
+    parts = full.split(None, 1)
+    if len(parts) == 2:
+        next_data = dict(data)
+        next_data.setdefault("first_name", parts[0])
+        next_data.setdefault("last_name", parts[1])
+        return next_data
+    if len(parts) == 1:
+        # Single token is incomplete — surface as firstName validation, not silence.
+        next_data = dict(data)
+        next_data.setdefault("first_name", parts[0])
+        next_data.setdefault("last_name", "")
+        return next_data
+    return data
+
+
 class ReviewEmployeeCreate(CamelModel):
-    full_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_FULL_NAME)
+    first_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_FIRST_NAME)
+    last_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_LAST_NAME)
+    # Optional compatibility: used only to derive first/last when those are omitted.
+    full_name: str | None = Field(default=None, max_length=MAX_EMPLOYEE_FULL_NAME)
     employee_number: str | None = Field(default=None, max_length=MAX_EMPLOYEE_NUMBER)
     employment_organization: str | None = Field(default=None, max_length=MAX_EMPLOYEE_ORGANIZATION)
     source_system: str = Field(min_length=1, max_length=32)
@@ -1111,15 +1173,28 @@ class ReviewEmployeeCreate(CamelModel):
     functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
     email: str | None = Field(default=None, max_length=MAX_EMPLOYEE_EMAIL)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_name_parts(cls, data: Any) -> Any:
+        return _compat_employee_name_parts(data)
+
 
 class ReviewEmployeeUpdate(CamelModel):
-    full_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_FULL_NAME)
+    first_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_FIRST_NAME)
+    last_name: str = Field(min_length=1, max_length=MAX_EMPLOYEE_LAST_NAME)
+    # Optional compatibility: used only to derive first/last when those are omitted.
+    full_name: str | None = Field(default=None, max_length=MAX_EMPLOYEE_FULL_NAME)
     employee_number: str | None = Field(default=None, max_length=MAX_EMPLOYEE_NUMBER)
     employment_organization: str | None = Field(default=None, max_length=MAX_EMPLOYEE_ORGANIZATION)
     external_source_id: str | None = Field(default=None, max_length=MAX_EXTERNAL_SOURCE_ID)
     shift: str | None = Field(default=None, max_length=8)
     functional_area: str | None = Field(default=None, max_length=MAX_FUNCTIONAL_AREA)
     email: str | None = Field(default=None, max_length=MAX_EMPLOYEE_EMAIL)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_name_parts(cls, data: Any) -> Any:
+        return _compat_employee_name_parts(data)
 
 
 class ConfirmAssignmentsNotifyIn(CamelModel):

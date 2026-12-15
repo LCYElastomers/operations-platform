@@ -336,7 +336,7 @@ def test_employee_and_group_lifecycle_with_membership_and_audit(db_session: Sess
         update_employee(
             db_session,
             9_999_999,
-            ReviewEmployeeUpdate(full_name="Nope"),
+            ReviewEmployeeUpdate(first_name="Nope", last_name="Person"),
             actor,
         )
     db_session.rollback()

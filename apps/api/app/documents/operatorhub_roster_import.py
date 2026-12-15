@@ -35,6 +35,7 @@ from app.documents.models import (
     ReviewGroupMember,
 )
 from app.documents.email_util import normalize_email
+from app.documents.name_util import compose_full_name, title_case_name_part
 from app.documents.operatorhub_source import (
     OperatorHubEmployeeRow,
     OperatorHubSourceError,
@@ -45,7 +46,9 @@ from app.documents.operatorhub_source import (
     proposed_review_group_code,
 )
 from app.documents.reference import (
+    MAX_EMPLOYEE_FIRST_NAME,
     MAX_EMPLOYEE_FULL_NAME,
+    MAX_EMPLOYEE_LAST_NAME,
     MAX_EMPLOYEE_NUMBER,
     MAX_FUNCTIONAL_AREA,
     REVIEW_GROUP_FUNCTIONS,
@@ -614,8 +617,21 @@ def _preview_row(
     warnings: list[ImportWarningOut] = []
     exception_types: list[str] = []
 
-    full_name = employee.full_name
-    if resolution and resolution.full_name and resolution.full_name.strip():
+    parsed = employee.parsed_name
+    first_name = parsed.first_name
+    last_name = parsed.last_name
+    full_name = parsed.full_name
+    original_imported_name = parsed.original or None
+    name_parse_status = parsed.status
+    if resolution and resolution.first_name and resolution.first_name.strip():
+        first_name = title_case_name_part(resolution.first_name)
+    if resolution and resolution.last_name and resolution.last_name.strip():
+        last_name = title_case_name_part(resolution.last_name)
+    if first_name and last_name:
+        full_name = compose_full_name(first_name, last_name)
+        name_parse_status = "ok"
+    elif resolution and resolution.full_name and resolution.full_name.strip():
+        # Legacy resolution override only when structured parts are unavailable.
         full_name = resolution.full_name.strip()
 
     employee_number = employee.employee_number.strip()
@@ -681,10 +697,32 @@ def _preview_row(
             proposed_group_id = group.id
             proposed_group_name = group.name
 
-    if not full_name:
-        warnings.append(ImportWarningOut(code="missing_name", message="Name is missing."))
+    if not full_name or not (first_name and last_name):
+        warnings.append(
+            ImportWarningOut(
+                code="missing_name",
+                message="First and last name could not be determined confidently.",
+            )
+        )
         exception_types.append("missing_name")
-    elif len(full_name) > MAX_EMPLOYEE_FULL_NAME:
+        name_parse_status = "needs_review"
+    if first_name and len(first_name) > MAX_EMPLOYEE_FIRST_NAME:
+        warnings.append(
+            ImportWarningOut(
+                code="name_too_long",
+                message=f"First name exceeds {MAX_EMPLOYEE_FIRST_NAME} characters.",
+            )
+        )
+        exception_types.append("name_too_long")
+    if last_name and len(last_name) > MAX_EMPLOYEE_LAST_NAME:
+        warnings.append(
+            ImportWarningOut(
+                code="name_too_long",
+                message=f"Last name exceeds {MAX_EMPLOYEE_LAST_NAME} characters.",
+            )
+        )
+        exception_types.append("name_too_long")
+    elif full_name and len(full_name) > MAX_EMPLOYEE_FULL_NAME:
         warnings.append(
             ImportWarningOut(
                 code="name_too_long",
@@ -692,6 +730,14 @@ def _preview_row(
             )
         )
         exception_types.append("name_too_long")
+    if name_parse_status == "needs_review" and "missing_name" not in exception_types:
+        warnings.append(
+            ImportWarningOut(
+                code="name_needs_review",
+                message=parsed.reason or "Name requires manual review before import.",
+            )
+        )
+        exception_types.append("name_needs_review")
 
     if not employee_number:
         warnings.append(
@@ -765,6 +811,12 @@ def _preview_row(
     current_email_origin: str | None = None
     email_change = False
     email_overwrite_requires_review = False
+    current_first_name: str | None = None
+    current_last_name: str | None = None
+    current_full_name: str | None = None
+    current_name_origin: str | None = None
+    name_change = False
+    name_overwrite_requires_review = False
 
     if matched is not None:
         disposition = "potential_update"
@@ -772,6 +824,10 @@ def _preview_row(
         matched_employee_id = matched.id
         current_email = matched.email
         current_email_origin = matched.email_origin
+        current_first_name = matched.first_name
+        current_last_name = matched.last_name
+        current_full_name = matched.full_name
+        current_name_origin = matched.name_origin
         group_id_to_code = {group.id: group.code for group in groups_by_code.values()}
         current_group_codes = [
             group_id_to_code[membership.group_id]
@@ -807,6 +863,44 @@ def _preview_row(
                 )
             )
             exception_types.append("email_change")
+
+        name_change = (first_name or None) != (current_first_name or None) or (
+            last_name or None
+        ) != (current_last_name or None)
+        if (
+            name_change
+            and first_name
+            and last_name
+            and current_name_origin == "manual"
+            and (
+                (current_first_name or current_last_name)
+                and (
+                    first_name != (current_first_name or "")
+                    or last_name != (current_last_name or "")
+                )
+            )
+        ):
+            name_overwrite_requires_review = True
+            warnings.append(
+                ImportWarningOut(
+                    code="name_overwrite_requires_review",
+                    message=(
+                        f"Manually maintained name {current_full_name} would be replaced by "
+                        f"{full_name}. Confirm before importing."
+                    ),
+                )
+            )
+            exception_types.append("name_overwrite_requires_review")
+        elif name_change and first_name and last_name:
+            warnings.append(
+                ImportWarningOut(
+                    code="name_change",
+                    message=(
+                        f"Name will change from {current_full_name or '(none)'} to {full_name}."
+                    ),
+                )
+            )
+            exception_types.append("name_change")
 
     number_matches = by_number.get(employee_number, []) if employee_number else []
     manual_conflicts = [
@@ -895,9 +989,16 @@ def _preview_row(
             unresolved.add("email_overwrite_requires_review")
         else:
             unresolved.discard("email_overwrite_requires_review")
+    if name_overwrite_requires_review:
+        confirmed_name = bool(resolution and resolution.confirm_name_overwrite)
+        if not confirmed_name:
+            unresolved.add("name_overwrite_requires_review")
+        else:
+            unresolved.discard("name_overwrite_requires_review")
 
     # Missing shift/function/email are informational unless overwrite confirmation is required.
     # Incomplete mapping → no group proposal; employee can still import.
+    # name_needs_review is informational when structured first/last are still present.
 
     resolution_status: str
     if not exception_types:
@@ -921,6 +1022,17 @@ def _preview_row(
         disposition=disposition,  # type: ignore[arg-type]
         employee_number=employee_number or None,
         full_name=full_name or None,
+        first_name=first_name,
+        last_name=last_name,
+        original_imported_name=original_imported_name,
+        name_parse_status=name_parse_status,
+        current_first_name=current_first_name,
+        current_last_name=current_last_name,
+        current_full_name=current_full_name,
+        current_name_origin=current_name_origin,
+        name_change=name_change,
+        name_overwrite_requires_review=name_overwrite_requires_review
+        and not bool(resolution and resolution.confirm_name_overwrite),
         active=active,
         shift=shift,
         functional_area=functional_area,
@@ -978,6 +1090,13 @@ def _summary(rows: list[OperatorHubRosterPreviewRowOut]) -> OperatorHubRosterPre
             1 for row in rows if row.email_overwrite_requires_review
         ),
         missing_email=sum(1 for row in rows if "missing_email" in row.exception_types),
+        name_changes=sum(1 for row in rows if row.name_change),
+        name_overwrites_requiring_review=sum(
+            1 for row in rows if row.name_overwrite_requires_review
+        ),
+        names_needing_review=sum(
+            1 for row in rows if "name_needs_review" in row.exception_types
+        ),
     )
 
 
@@ -991,6 +1110,11 @@ def _create_employee(
         employee_id=uuid.uuid4(),
         employee_number=row.employee_number,
         full_name=row.full_name or row.employee_number or "Unknown",
+        first_name=row.first_name,
+        last_name=row.last_name,
+        original_imported_name=row.original_imported_name,
+        name_origin="operatorhub" if row.first_name and row.last_name else None,
+        name_parse_status=row.name_parse_status or ("ok" if row.first_name and row.last_name else "needs_review"),
         employment_organization=EMPLOYMENT_ORGANIZATION,
         source_system=SOURCE_SYSTEM,
         external_source_id=row.source_id,
@@ -1031,7 +1155,17 @@ def _update_employee(
             status_code=409,
         )
     employee.employee_number = row.employee_number
-    employee.full_name = row.full_name or employee.full_name
+    # Apply OperatorHub names when present. Manual overwrite requires confirmation.
+    if row.first_name and row.last_name and not row.name_overwrite_requires_review:
+        employee.first_name = row.first_name
+        employee.last_name = row.last_name
+        employee.full_name = row.full_name or compose_full_name(row.first_name, row.last_name)
+        employee.name_origin = "operatorhub"
+        employee.name_parse_status = row.name_parse_status or "ok"
+        if row.original_imported_name and not employee.original_imported_name:
+            employee.original_imported_name = row.original_imported_name
+    elif row.full_name and employee.name_origin != "manual":
+        employee.full_name = row.full_name
     employee.employment_organization = EMPLOYMENT_ORGANIZATION
     employee.external_source_id = row.source_id
     employee.active = row.active

@@ -372,6 +372,13 @@ export type ReviewEmployee = {
   employeeId: string;
   employeeNumber: string | null;
   fullName: string;
+  firstName: string | null;
+  lastName: string | null;
+  originalImportedName: string | null;
+  nameOrigin: string | null;
+  nameOriginLabel: string | null;
+  nameParseStatus: string | null;
+  nameParseStatusLabel: string | null;
   employmentOrganization: string | null;
   sourceSystem: ReviewEmployeeSource | string;
   sourceSystemLabel: string;
@@ -388,7 +395,8 @@ export type ReviewEmployee = {
 };
 
 export type ReviewEmployeeCreateInput = {
-  fullName: string;
+  firstName: string;
+  lastName: string;
   employeeNumber?: string | null;
   employmentOrganization?: string | null;
   sourceSystem: string;
@@ -399,7 +407,8 @@ export type ReviewEmployeeCreateInput = {
 };
 
 export type ReviewEmployeeUpdateInput = {
-  fullName: string;
+  firstName: string;
+  lastName: string;
   employeeNumber?: string | null;
   employmentOrganization?: string | null;
   externalSourceId?: string | null;
@@ -488,7 +497,8 @@ export function fetchReviewGroupReference(): Promise<{ groups: ReviewGroup[] }> 
 
 export function createReviewEmployee(body: ReviewEmployeeCreateInput): Promise<ReviewEmployee> {
   return apiSend<ReviewEmployee>("POST", "/api/v1/documents/review-employees", {
-    fullName: body.fullName,
+    firstName: body.firstName,
+    lastName: body.lastName,
     employeeNumber: body.employeeNumber ?? null,
     employmentOrganization: body.employmentOrganization ?? null,
     sourceSystem: body.sourceSystem,
@@ -504,7 +514,8 @@ export function updateReviewEmployee(
   body: ReviewEmployeeUpdateInput,
 ): Promise<ReviewEmployee> {
   return apiSend<ReviewEmployee>("PATCH", `/api/v1/documents/review-employees/${id}`, {
-    fullName: body.fullName,
+    firstName: body.firstName,
+    lastName: body.lastName,
     employeeNumber: body.employeeNumber ?? null,
     employmentOrganization: body.employmentOrganization ?? null,
     externalSourceId: body.externalSourceId ?? null,

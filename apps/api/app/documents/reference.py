@@ -334,6 +334,8 @@ SEED_REVIEW_GROUPS: tuple[tuple[str, str, str, str, int], ...] = (
 
 REVIEW_GROUP_CODE_PATTERN = r"^[A-Z][A-Z0-9_]{1,31}$"
 MAX_EMPLOYEE_FULL_NAME = 200
+MAX_EMPLOYEE_FIRST_NAME = 100
+MAX_EMPLOYEE_LAST_NAME = 100
 MAX_EMPLOYEE_NUMBER = 64
 MAX_EMPLOYEE_ORGANIZATION = 200
 MAX_EMPLOYEE_EMAIL = 320
@@ -342,6 +344,18 @@ MAX_EMPLOYEE_EMAIL = 320
 EMPLOYEE_EMAIL_ORIGINS: dict[str, str] = {
     "operatorhub": "OperatorHub",
     "manual": "Manual",
+}
+
+# Origin of first/last name parts (nullable when parts were never set).
+EMPLOYEE_NAME_ORIGINS: dict[str, str] = {
+    "operatorhub": "OperatorHub",
+    "manual": "Manual",
+    "parsed": "Parsed",
+}
+
+EMPLOYEE_NAME_PARSE_STATUSES: dict[str, str] = {
+    "ok": "OK",
+    "needs_review": "Needs review",
 }
 
 # Assignment notification delivery status (not review completion).
