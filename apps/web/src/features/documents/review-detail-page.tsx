@@ -721,11 +721,16 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             {canExport ? (
               <>
                 {(
-                  [
-                    ["review-sheet", "Review Sheet"],
-                    ["change-form", "Change Form"],
-                    ["packet", "Complete Packet"],
-                  ] as const
+                  review.departmentCode === "PROD"
+                    ? ([
+                        ["review-sheet", "Review Sheet"],
+                        ["change-form", "Change Form"],
+                      ] as const)
+                    : ([
+                        ["review-sheet", "Review Sheet"],
+                        ["change-form", "Change Form"],
+                        ["packet", "Complete Packet"],
+                      ] as const)
                 ).map(([type, label]) => (
                   <Button
                     key={type}
@@ -743,6 +748,19 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
                     {pdfBusy === type ? "Preparing…" : label}
                   </Button>
                 ))}
+                {review.departmentCode === "PROD" ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      document.getElementById("review-packet-panel")?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "start",
+                      });
+                    }}
+                  >
+                    Review Packet
+                  </Button>
+                ) : null}
               </>
             ) : null}
             {canManageReviews && !isCompleted ? (
@@ -1602,8 +1620,8 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
           if (sopUploading) return;
           setSopUploadOpen(false);
         }}
-        title="Upload SOP copy"
-        description="Upload the current SharePoint SOP as PDF or DOCX. The file is retained as packet evidence for this review round only."
+        title="Add SOP to Packet"
+        description="Open the controlled SOP in SharePoint, download the current copy, then upload PDF or DOCX here. The file is retained as packet evidence for this review round only and does not change the master revision."
       >
         <form
           className="space-y-3"
@@ -1670,7 +1688,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
               Cancel
             </Button>
             <Button type="submit" disabled={sopUploading || !sopFile || !sopConfirmed}>
-              {sopUploading ? "Uploading…" : "Upload SOP copy"}
+              {sopUploading ? "Uploading…" : "Add SOP to Packet"}
             </Button>
           </div>
         </form>

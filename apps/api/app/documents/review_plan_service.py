@@ -505,8 +505,8 @@ def render_planning_packet(
     from app.documents import packet_template_service
     from app.documents.production_review_pdf import (
         MAX_EXTRA_FEEDBACK_PAGES,
-        ProductionAssigneeRow,
         ProductionFormContext,
+        make_assignee_row,
         render_production_review_forms,
     )
 
@@ -528,17 +528,22 @@ def render_planning_packet(
     selection = selection_from_plan(plan)
     preview = _preview_or_empty(db, selection)
     assignees = tuple(
-        ProductionAssigneeRow(
-            shift=(row.shift or "-"),
+        make_assignee_row(
+            shift=row.shift,
             full_name=row.full_name,
-            employee_number=row.employee_number or "-",
+            employee_number=row.employee_number,
             employee_id=row.id,
+            first_name=getattr(row, "first_name", None),
+            last_name=getattr(row, "last_name", None),
         )
         for row in preview.employees
         if row.active
     )
     extra = max(0, min(int(extra_feedback_pages), MAX_EXTRA_FEEDBACK_PAGES))
     template = packet_template_service.load_production_settings(db)
+    if extra_feedback_pages <= 0:
+        extra = max(0, min(int(template.default_extra_feedback_pages), MAX_EXTRA_FEEDBACK_PAGES))
+    names = people.display_names(db, [plan.coordinator_user_id])
     ctx = ProductionFormContext(
         document_number=document.document_number,
         document_title=document.title,
@@ -551,6 +556,9 @@ def render_planning_packet(
         template=template,
         is_sample=False,
         planning_preview=True,
+        coordinator_name=names.get(plan.coordinator_user_id) or plan.coordinator_user_id,
+        assigned_groups=tuple(preview.selection_labels),
+        register_due_date=document.due_next,
     )
     result = render_production_review_forms(ctx)
     return result.body, result.filename

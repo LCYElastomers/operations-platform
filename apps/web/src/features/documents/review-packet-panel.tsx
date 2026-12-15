@@ -75,7 +75,7 @@ export function derivePacketStatuses(args: {
       complete === "complete_ready"
         ? "Complete Packet Ready"
         : complete === "failed"
-          ? "Packet Generation Failed"
+          ? "Generation Failed"
           : "Complete Packet Incomplete",
   };
 }
@@ -218,27 +218,33 @@ export function ReviewPacketPanel({
             </dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Assignment status</dt>
-            <dd className="font-medium">
-              {round
-                ? `${round.assignmentSummary.pending} pending · ${round.assignmentSummary.completed} completed`
-                : "No round"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Assigned employees</dt>
+            <dt className="text-muted-foreground">Reviewer count</dt>
             <dd className="font-medium tabular-nums">{assigneeCount}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Date issued</dt>
+            <dt className="text-muted-foreground">Assignment date</dt>
             <dd className="font-medium">{round?.assignmentDate ?? "—"}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Date due</dt>
+            <dt className="text-muted-foreground">Review deadline</dt>
             <dd className="font-medium">{round?.dueDate ?? "—"}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">SOP copy</dt>
+            <dt className="text-muted-foreground">Forms status</dt>
+            <dd className="font-medium">{statuses.formsLabel}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">SharePoint link</dt>
+            <dd className="font-medium">
+              {sharepointValid ? "HTTPS link ready" : "SharePoint Link Missing"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">SOP packet status</dt>
+            <dd className="font-medium">{statuses.sopLabel}</dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="text-muted-foreground">SOP copy file</dt>
             <dd className="font-medium truncate" title={round?.sopCopy?.originalFilename ?? undefined}>
               {round?.sopCopy?.originalFilename ?? "Not uploaded"}
             </dd>
@@ -322,7 +328,7 @@ export function ReviewPacketPanel({
                 disabled={busy !== null || statuses.forms !== "forms_ready"}
                 onClick={() => void runForms("preview")}
               >
-                {busy === "preview" ? "Preparing…" : "Preview Forms"}
+                {busy === "preview" ? "Preparing…" : "Preview Review Forms"}
               </Button>
               <Button
                 size="sm"
@@ -331,7 +337,7 @@ export function ReviewPacketPanel({
                 onClick={() => void runForms("download")}
               >
                 <Download className="size-3.5" />
-                {busy === "download" ? "Preparing…" : "Download Forms"}
+                {busy === "download" ? "Preparing…" : "Download Review Forms"}
               </Button>
               <Button
                 size="sm"
@@ -339,14 +345,14 @@ export function ReviewPacketPanel({
                 onClick={() => void runForms("print")}
               >
                 <Printer className="size-3.5" />
-                {busy === "print" ? "Preparing…" : "Print Forms"}
+                {busy === "print" ? "Preparing…" : "Print Review Forms"}
               </Button>
             </>
           ) : null}
           {canManage && onUploadSop ? (
             <Button size="sm" variant="outline" onClick={onUploadSop}>
               <Upload className="size-3.5" />
-              {round?.sopCopy ? "Replace SOP Copy" : "Upload SOP Copy"}
+              {round?.sopCopy ? "Replace SOP in Packet" : "Add SOP to Packet"}
             </Button>
           ) : null}
           {canExport ? (
@@ -397,7 +403,7 @@ export function ReviewPacketPanel({
                     : "Retry packet generation"}
           </span>
           {statuses.forms === "forms_ready" && statuses.sop !== "sop_ready"
-            ? " · Upload the current SOP from SharePoint to unlock the complete packet."
+            ? " · Add the current SOP from SharePoint to unlock the complete packet (forms alone are not a complete packet)."
             : null}
         </p>
       </div>

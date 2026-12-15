@@ -188,8 +188,31 @@ def render_production_forms_export(
             for row in employees
         ]
     )
+    groups = list(
+        db.scalars(
+            select(ReviewGroupAssignment)
+            .where(
+                ReviewGroupAssignment.round_id == review_round.id,
+                ReviewGroupAssignment.active.is_(True),
+            )
+            .order_by(ReviewGroupAssignment.id)
+        )
+    )
+    group_labels = tuple(
+        f"{row.group_name} ({row.group_code})" if row.group_code else row.group_name
+        for row in groups
+    )
+    coordinator_name = people.display_names(db, [review.assigned_reviewer_user_id]).get(
+        review.assigned_reviewer_user_id
+    ) or review.assigned_reviewer_user_id
     template = packet_template_service.load_production_settings(db)
-    extra = max(0, min(int(extra_feedback_pages), MAX_EXTRA_FEEDBACK_PAGES))
+    # Prefer explicit request; otherwise use the approved template default.
+    requested = max(0, min(int(extra_feedback_pages), MAX_EXTRA_FEEDBACK_PAGES))
+    extra = (
+        requested
+        if extra_feedback_pages > 0
+        else max(0, min(int(template.default_extra_feedback_pages), MAX_EXTRA_FEEDBACK_PAGES))
+    )
     ctx = ProductionFormContext(
         document_number=document.document_number,
         document_title=document.title,
@@ -201,6 +224,9 @@ def render_production_forms_export(
         extra_feedback_pages=extra,
         template=template,
         is_sample=False,
+        coordinator_name=coordinator_name,
+        assigned_groups=group_labels,
+        register_due_date=document.due_next,
     )
     return render_production_review_forms(ctx)
 

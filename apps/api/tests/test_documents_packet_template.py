@@ -51,7 +51,8 @@ def test_sample_preview_pdf_without_review_id() -> None:
     text = result.body.decode("latin-1", errors="replace")
     assert "SAMPLE / TEMPLATE PREVIEW" in text
     assert "SAMPLE-SOP-0001" in text
-    assert "Balderaz, Angie" in text
+    assert "Angie" in text
+    assert "Balderaz" in text
     assert "Change Requested" in text
     assert "Day Supervisor Reviewed" in text
 

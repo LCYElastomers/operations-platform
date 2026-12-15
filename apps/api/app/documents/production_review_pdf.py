@@ -34,7 +34,7 @@ FEEDBACK_ROW_H = 54.0
 DEFAULT_FEEDBACK_ENTRIES_PER_PAGE = 11
 MAX_EXTRA_FEEDBACK_PAGES = 10
 # Leave room on page 1 for Day Supervisor / Production Manager / MOC block.
-COVER_PAGE1_RESERVED = 170.0
+COVER_PAGE1_RESERVED = 185.0
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -66,6 +66,8 @@ class ProductionAssigneeRow:
     full_name: str
     employee_number: str
     employee_id: int
+    first_name: str = ""
+    last_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +83,49 @@ class ProductionFormContext:
     template: PacketTemplateSettings = field(default_factory=PacketTemplateSettings)
     is_sample: bool = False
     planning_preview: bool = False
+    coordinator_name: str | None = None
+    assigned_groups: tuple[str, ...] = ()
+    register_due_date: dt.date | None = None
+
+
+def split_assignee_name(full_name: str) -> tuple[str, str]:
+    """Derive first/last from a frozen snapshot name (Last, First or First Last)."""
+    cleaned = (full_name or "").strip()
+    if not cleaned:
+        return "-", "-"
+    if "," in cleaned:
+        last, first = cleaned.split(",", 1)
+        return (first.strip() or "-", last.strip() or "-")
+    parts = cleaned.split()
+    if len(parts) >= 2:
+        return parts[0], " ".join(parts[1:])
+    return cleaned, "-"
+
+
+def make_assignee_row(
+    *,
+    shift: str | None,
+    full_name: str | None,
+    employee_number: str | None,
+    employee_id: int,
+    first_name: str | None = None,
+    last_name: str | None = None,
+) -> ProductionAssigneeRow:
+    name = (full_name or "").strip() or "-"
+    first = (first_name or "").strip()
+    last = (last_name or "").strip()
+    if not first or not last:
+        parsed_first, parsed_last = split_assignee_name(name)
+        first = first or parsed_first
+        last = last or parsed_last
+    return ProductionAssigneeRow(
+        shift=(shift or "").strip() or "-",
+        full_name=name,
+        employee_number=(employee_number or "").strip() or "-",
+        employee_id=employee_id,
+        first_name=first,
+        last_name=last,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,14 +142,14 @@ def default_packet_template_settings() -> PacketTemplateSettings:
 def sample_preview_assignees() -> tuple[ProductionAssigneeRow, ...]:
     """Representative multi-shift sample rows for template preview only."""
     return (
-        ProductionAssigneeRow("A", "Balderaz, Angie", "SAMPLE-A1", -1),
-        ProductionAssigneeRow("A", "Fisher, Gary", "SAMPLE-A2", -2),
-        ProductionAssigneeRow("B", "Niemtschk, Myral", "SAMPLE-B1", -3),
-        ProductionAssigneeRow("B", "Oppenheimer, Will", "SAMPLE-B2", -4),
-        ProductionAssigneeRow("C", "Espinosa, Taylor", "SAMPLE-C1", -5),
-        ProductionAssigneeRow("C", "Gill, Allen", "SAMPLE-C2", -6),
-        ProductionAssigneeRow("D", "Chapa, Dale", "SAMPLE-D1", -7),
-        ProductionAssigneeRow("D", "Stanfill, Cody", "SAMPLE-D2", -8),
+        make_assignee_row(shift="A", full_name="Balderaz, Angie", employee_number="SAMPLE-A1", employee_id=-1),
+        make_assignee_row(shift="A", full_name="Fisher, Gary", employee_number="SAMPLE-A2", employee_id=-2),
+        make_assignee_row(shift="B", full_name="Niemtschk, Myral", employee_number="SAMPLE-B1", employee_id=-3),
+        make_assignee_row(shift="B", full_name="Oppenheimer, Will", employee_number="SAMPLE-B2", employee_id=-4),
+        make_assignee_row(shift="C", full_name="Espinosa, Taylor", employee_number="SAMPLE-C1", employee_id=-5),
+        make_assignee_row(shift="C", full_name="Gill, Allen", employee_number="SAMPLE-C2", employee_id=-6),
+        make_assignee_row(shift="D", full_name="Chapa, Dale", employee_number="SAMPLE-D1", employee_id=-7),
+        make_assignee_row(shift="D", full_name="Stanfill, Cody", employee_number="SAMPLE-D2", employee_id=-8),
     )
 
 
@@ -161,10 +206,10 @@ def dedupe_assignees(
             continue
         seen.add(employee_id)
         out.append(
-            ProductionAssigneeRow(
-                shift=(shift or "").strip() or "-",
-                full_name=(full_name or "").strip() or "-",
-                employee_number=(employee_number or "").strip() or "-",
+            make_assignee_row(
+                shift=shift,
+                full_name=full_name,
+                employee_number=employee_number,
                 employee_id=employee_id,
             )
         )
@@ -174,7 +219,8 @@ def dedupe_assignees(
         key=lambda row: (
             row.shift == "-",
             row.shift,
-            row.full_name.lower(),
+            row.last_name.lower(),
+            row.first_name.lower(),
             row.employee_id,
         )
     )
@@ -272,24 +318,46 @@ class _ProductionPdf:
         c = self.c
         issued = _fmt_date(self.ctx.date_issued)
         due = _fmt_date(self.ctx.date_due)
+        register_due = _fmt_date(self.ctx.register_due_date)
         c.setFont("Helvetica", 9)
         c.setFillColor(INK)
         right_x = self.right
-        c.drawRightString(right_x, self.y - 2, f"Date Issued: {issued}")
-        c.drawRightString(right_x, self.y - 15, f"Date Due: {due}")
+        c.drawRightString(right_x, self.y - 2, f"Assignment: {issued}")
+        c.drawRightString(right_x, self.y - 15, f"Employee Due: {due}")
+        if register_due:
+            c.drawRightString(right_x, self.y - 28, f"Register Due: {register_due}")
 
     def _draw_round_line(self) -> None:
         c = self.c
-        self.y -= 28
+        self.y -= 36 if self.ctx.register_due_date else 28
         c.setFont("Helvetica", 9)
         c.setFillColor(LABEL)
         rev = (self.ctx.revision or "").strip()
-        rev_part = f"    Revision: {rev}" if rev else "    Revision: none"
+        rev_part = f"    Revision: {rev}" if rev else "    Revision: Not Verified"
         c.drawString(
             self.left,
             self.y,
             f"Review Round: {self.ctx.round_number}    SOP No.: {self.ctx.document_number}{rev_part}",
         )
+
+    def _draw_assignment_meta(self) -> None:
+        """Coordinator + assigned groups under the title band (page 1 / continuation)."""
+        coordinator = (self.ctx.coordinator_name or "").strip()
+        groups = [g.strip() for g in self.ctx.assigned_groups if g and g.strip()]
+        if not coordinator and not groups:
+            return
+        c = self.c
+        c.setFont("Helvetica", 9)
+        c.setFillColor(LABEL)
+        if coordinator:
+            c.drawString(self.left, self.y, f"Review Coordinator: {coordinator}")
+            self.y -= 12
+        if groups:
+            label = "Assigned Groups: " + "; ".join(groups)
+            for line in _wrap(c, label, self.content_w, "Helvetica", 9)[:3]:
+                c.drawString(self.left, self.y, line)
+                self.y -= 12
+        self.y -= 2
 
     def _draw_sop_title_band(self) -> None:
         c = self.c
@@ -337,7 +405,7 @@ class _ProductionPdf:
         self._draw_dates()
         self._draw_sample_banner()
         if continuation:
-            self.y -= 28
+            self.y -= 36 if self.ctx.register_due_date else 28
             c = self.c
             c.setFont("Helvetica-Oblique", 9)
             c.setFillColor(MUTED)
@@ -357,9 +425,11 @@ class _ProductionPdf:
             c.setLineWidth(1.2)
             c.line(self.left, self.y, self.right, self.y)
             self.y -= 10
+            self._draw_assignment_meta()
         else:
             self._draw_round_line()
             self._draw_sop_title_band()
+            self._draw_assignment_meta()
             self._draw_instructions()
 
     def _column_layout(self) -> dict[str, float]:
@@ -368,13 +438,15 @@ class _ProductionPdf:
         layout: dict[str, float] = {}
         if self.template.show_shift:
             layout["shift"] = x
-            x += 40
+            x += 36
         if self.template.show_employee_name:
-            layout["name"] = x
-            x += 200
+            layout["first"] = x
+            x += 88
+            layout["last"] = x
+            x += 100
         if self.template.show_employee_number:
             layout["number"] = x
-            x += 70
+            x += 58
         if self.template.show_signature:
             layout["signature"] = x
         if self.template.show_completion_date:
@@ -389,8 +461,10 @@ class _ProductionPdf:
         c.setFillColor(MUTED)
         if "shift" in layout:
             c.drawString(layout["shift"], self.y, "SHIFT")
-        if "name" in layout:
-            c.drawString(layout["name"], self.y, "EMPLOYEE")
+        if "first" in layout:
+            c.drawString(layout["first"], self.y, "FIRST NAME")
+        if "last" in layout:
+            c.drawString(layout["last"], self.y, "LAST NAME")
         if "number" in layout:
             c.drawString(layout["number"], self.y, "EMP. #")
         if "signature" in layout:
@@ -404,25 +478,30 @@ class _ProductionPdf:
         self.y -= 14
 
     def _row_height(self, row: ProductionAssigneeRow) -> float:
-        name_w = 190 if self.template.show_employee_name else 120
-        name_lines = _wrap(self.c, row.full_name, name_w, "Helvetica", 9)
-        return max(EMPLOYEE_ROW_H, 10 + len(name_lines) * 11)
+        first_lines = _wrap(self.c, row.first_name or row.full_name, 84, "Helvetica", 9)
+        last_lines = _wrap(self.c, row.last_name, 96, "Helvetica", 9)
+        return max(EMPLOYEE_ROW_H, 10 + max(len(first_lines), len(last_lines)) * 11)
 
     def _paint_employee_row(self, row: ProductionAssigneeRow) -> None:
         """Draw one assignee row at the current y (caller handles pagination)."""
         c = self.c
         layout = self._column_layout()
-        name_w = 190 if self.template.show_employee_name else 120
-        name_lines = _wrap(c, row.full_name, name_w, "Helvetica", 9)
-        row_h = max(EMPLOYEE_ROW_H, 10 + len(name_lines) * 11)
+        first_lines = _wrap(c, row.first_name or row.full_name, 84, "Helvetica", 9)
+        last_lines = _wrap(c, row.last_name, 96, "Helvetica", 9)
+        row_h = max(EMPLOYEE_ROW_H, 10 + max(len(first_lines), len(last_lines)) * 11)
         c.setFont("Helvetica", 9)
         c.setFillColor(INK)
         if "shift" in layout:
             c.drawString(layout["shift"], self.y, row.shift)
-        if "name" in layout:
+        if "first" in layout:
             name_y = self.y
-            for line in name_lines:
-                c.drawString(layout["name"], name_y, line)
+            for line in first_lines:
+                c.drawString(layout["first"], name_y, line)
+                name_y -= 11
+        if "last" in layout:
+            name_y = self.y
+            for line in last_lines:
+                c.drawString(layout["last"], name_y, line)
                 name_y -= 11
         if "number" in layout:
             c.drawString(layout["number"], self.y, row.employee_number)

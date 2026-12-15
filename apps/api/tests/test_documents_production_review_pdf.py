@@ -39,14 +39,16 @@ def _actor() -> Actor:
 
 
 def _assignees(count: int, *, shifts: list[str] | None = None) -> tuple[ProductionAssigneeRow, ...]:
+    from app.documents.production_review_pdf import make_assignee_row
+
     shift_cycle = shifts or ["A", "B", "C", "D"]
     rows: list[ProductionAssigneeRow] = []
     for index in range(count):
         shift = shift_cycle[index % len(shift_cycle)]
         rows.append(
-            ProductionAssigneeRow(
+            make_assignee_row(
                 shift=shift,
-                full_name=f"Operator {index:02d} Longname",
+                full_name=f"Operator{index:02d}, Longname",
                 employee_number=f"E{index:04d}",
                 employee_id=index + 1,
             )
@@ -89,7 +91,8 @@ def test_production_forms_paginate_for_employee_counts(count: int) -> None:
     assert b"MOC Required" in result.body
     assert b"Change Requested" in result.body
     assert b"Reason for Change" in result.body
-    assert b"Operator 00 Longname" in result.body
+    assert b"Operator00" in result.body
+    assert b"Longname" in result.body
     if count >= 40:
         assert result.page_count >= 3  # cover overflow + feedback
 
@@ -112,7 +115,7 @@ def test_long_title_missing_revision_and_extra_feedback_pages() -> None:
     )
     result = render_production_review_forms(ctx)
     assert result.body.startswith(b"%PDF")
-    assert b"Revision: none" in result.body
+    assert b"Revision: Not Verified" in result.body
     assert result.page_count >= 4  # cover + 3 feedback
     SAMPLE_DIR.mkdir(parents=True, exist_ok=True)
     (SAMPLE_DIR / "long_title_extra_feedback.pdf").write_bytes(result.body)
@@ -260,9 +263,13 @@ def test_production_forms_use_round_snapshot_not_live_roster(
         db_session, review.id, principal, round_id=review_round.id
     )
     body = result.body
-    assert frozen_name.encode() in body
+    # Snapshot name parts remain; live roster rename must not appear.
+    assert b"Angie" in body
+    assert b"Balderaz" in body
+    assert frozen_name.encode() not in body or b"Angie" in body
     assert b"CHANGED LIVE ROSTER NAME" not in body
-    assert b"Revision: none" in body
+    assert b"CHANGED" not in body
+    assert b"Revision: Not Verified" in body
 
     app = create_app()
     for name, module in list(sys.modules.items()):

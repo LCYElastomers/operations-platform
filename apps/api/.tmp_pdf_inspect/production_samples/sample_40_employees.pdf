@@ -57,7 +57,7 @@ endobj
 endobj
 9 0 obj
 <<
-/Author (anonymous) /CreationDate (D:20261215114642-06'00') /Creator (anonymous) /Keywords () /ModDate (D:20261215114642-06'00') /Producer (ReportLab PDF Library - \(opensource\)) 
+/Author (anonymous) /CreationDate (D:20261215160859-06'00') /Creator (anonymous) /Keywords () /ModDate (D:20261215160859-06'00') /Producer (ReportLab PDF Library - \(opensource\)) 
   /Subject (unspecified) /Title (untitled) /Trapped /False
 >>
 endobj
@@ -68,7 +68,7 @@ endobj
 endobj
 11 0 obj
 <<
-/Length 9275
+/Length 10498
 >>
 stream
 1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
@@ -96,8 +96,8 @@ BT /F1 10 Tf 12 TL ET
 BT 1 0 0 1 96.8 736.4 Tm (Annual Operating Procedure Review) Tj T* ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 470.151 750.4 Tm (Date Issued: 10-Aug-26) Tj T* ET
-BT 1 0 0 1 480.159 737.4 Tm (Date Due: 16-Aug-26) Tj T* ET
+BT 1 0 0 1 471.159 750.4 Tm (Assignment: 10-Aug-26) Tj T* ET
+BT 1 0 0 1 459.153 737.4 Tm (Employee Due: 16-Aug-26) Tj T* ET
 BT /F1 9 Tf 10.8 TL ET
 .2 .254902 .333333 rg
 BT 1 0 0 1 46.8 724.4 Tm (Review Round: 1    SOP No.: SOP-SAMPLE-40    Revision: B) Tj T* ET
@@ -114,9 +114,10 @@ n 46.8 678.4 m 565.2 678.4 l S
 BT /F2 8 Tf 9.6 TL ET
 .392157 .454902 .545098 rg
 BT 1 0 0 1 46.8 666.4 Tm (SHIFT) Tj T* ET
-BT 1 0 0 1 86.8 666.4 Tm (EMPLOYEE) Tj T* ET
-BT 1 0 0 1 286.8 666.4 Tm (EMP. #) Tj T* ET
-BT 1 0 0 1 356.8 666.4 Tm (SIGNATURE) Tj T* ET
+BT 1 0 0 1 82.8 666.4 Tm (FIRST NAME) Tj T* ET
+BT 1 0 0 1 170.8 666.4 Tm (LAST NAME) Tj T* ET
+BT 1 0 0 1 270.8 666.4 Tm (EMP. #) Tj T* ET
+BT 1 0 0 1 328.8 666.4 Tm (SIGNATURE) Tj T* ET
 BT 1 0 0 1 543.424 666.4 Tm (DATE) Tj T* ET
 .058824 .090196 .164706 RG
 .9 w
@@ -124,255 +125,299 @@ n 46.8 662.4 m 565.2 662.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 648.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 648.4 Tm (Operator 00 Longname) Tj T* ET
-BT 1 0 0 1 286.8 648.4 Tm (E0000) Tj T* ET
+BT 1 0 0 1 82.8 648.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 648.4 Tm (Operator00) Tj T* ET
+BT 1 0 0 1 270.8 648.4 Tm (E0000) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 646.4 m 500.2 646.4 l S
+n 328.8 646.4 m 500.2 646.4 l S
 n 510.2 646.4 m 565.2 646.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 626.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 626.4 Tm (Operator 01 Longname) Tj T* ET
-BT 1 0 0 1 286.8 626.4 Tm (E0001) Tj T* ET
+BT 1 0 0 1 82.8 626.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 626.4 Tm (Operator01) Tj T* ET
+BT 1 0 0 1 270.8 626.4 Tm (E0001) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 624.4 m 500.2 624.4 l S
+n 328.8 624.4 m 500.2 624.4 l S
 n 510.2 624.4 m 565.2 624.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 604.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 604.4 Tm (Operator 02 Longname) Tj T* ET
-BT 1 0 0 1 286.8 604.4 Tm (E0002) Tj T* ET
+BT 1 0 0 1 82.8 604.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 604.4 Tm (Operator02) Tj T* ET
+BT 1 0 0 1 270.8 604.4 Tm (E0002) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 602.4 m 500.2 602.4 l S
+n 328.8 602.4 m 500.2 602.4 l S
 n 510.2 602.4 m 565.2 602.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 582.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 582.4 Tm (Operator 03 Longname) Tj T* ET
-BT 1 0 0 1 286.8 582.4 Tm (E0003) Tj T* ET
+BT 1 0 0 1 82.8 582.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 582.4 Tm (Operator03) Tj T* ET
+BT 1 0 0 1 270.8 582.4 Tm (E0003) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 580.4 m 500.2 580.4 l S
+n 328.8 580.4 m 500.2 580.4 l S
 n 510.2 580.4 m 565.2 580.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 560.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 560.4 Tm (Operator 04 Longname) Tj T* ET
-BT 1 0 0 1 286.8 560.4 Tm (E0004) Tj T* ET
+BT 1 0 0 1 82.8 560.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 560.4 Tm (Operator04) Tj T* ET
+BT 1 0 0 1 270.8 560.4 Tm (E0004) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 558.4 m 500.2 558.4 l S
+n 328.8 558.4 m 500.2 558.4 l S
 n 510.2 558.4 m 565.2 558.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 538.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 538.4 Tm (Operator 05 Longname) Tj T* ET
-BT 1 0 0 1 286.8 538.4 Tm (E0005) Tj T* ET
+BT 1 0 0 1 82.8 538.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 538.4 Tm (Operator05) Tj T* ET
+BT 1 0 0 1 270.8 538.4 Tm (E0005) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 536.4 m 500.2 536.4 l S
+n 328.8 536.4 m 500.2 536.4 l S
 n 510.2 536.4 m 565.2 536.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 516.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 516.4 Tm (Operator 06 Longname) Tj T* ET
-BT 1 0 0 1 286.8 516.4 Tm (E0006) Tj T* ET
+BT 1 0 0 1 82.8 516.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 516.4 Tm (Operator06) Tj T* ET
+BT 1 0 0 1 270.8 516.4 Tm (E0006) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 514.4 m 500.2 514.4 l S
+n 328.8 514.4 m 500.2 514.4 l S
 n 510.2 514.4 m 565.2 514.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 494.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 494.4 Tm (Operator 07 Longname) Tj T* ET
-BT 1 0 0 1 286.8 494.4 Tm (E0007) Tj T* ET
+BT 1 0 0 1 82.8 494.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 494.4 Tm (Operator07) Tj T* ET
+BT 1 0 0 1 270.8 494.4 Tm (E0007) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 492.4 m 500.2 492.4 l S
+n 328.8 492.4 m 500.2 492.4 l S
 n 510.2 492.4 m 565.2 492.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 472.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 472.4 Tm (Operator 08 Longname) Tj T* ET
-BT 1 0 0 1 286.8 472.4 Tm (E0008) Tj T* ET
+BT 1 0 0 1 82.8 472.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 472.4 Tm (Operator08) Tj T* ET
+BT 1 0 0 1 270.8 472.4 Tm (E0008) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 470.4 m 500.2 470.4 l S
+n 328.8 470.4 m 500.2 470.4 l S
 n 510.2 470.4 m 565.2 470.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 450.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 450.4 Tm (Operator 09 Longname) Tj T* ET
-BT 1 0 0 1 286.8 450.4 Tm (E0009) Tj T* ET
+BT 1 0 0 1 82.8 450.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 450.4 Tm (Operator09) Tj T* ET
+BT 1 0 0 1 270.8 450.4 Tm (E0009) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 448.4 m 500.2 448.4 l S
+n 328.8 448.4 m 500.2 448.4 l S
 n 510.2 448.4 m 565.2 448.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 428.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 428.4 Tm (Operator 10 Longname) Tj T* ET
-BT 1 0 0 1 286.8 428.4 Tm (E0010) Tj T* ET
+BT 1 0 0 1 82.8 428.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 428.4 Tm (Operator10) Tj T* ET
+BT 1 0 0 1 270.8 428.4 Tm (E0010) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 426.4 m 500.2 426.4 l S
+n 328.8 426.4 m 500.2 426.4 l S
 n 510.2 426.4 m 565.2 426.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 406.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 406.4 Tm (Operator 11 Longname) Tj T* ET
-BT 1 0 0 1 286.8 406.4 Tm (E0011) Tj T* ET
+BT 1 0 0 1 82.8 406.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 406.4 Tm (Operator11) Tj T* ET
+BT 1 0 0 1 270.8 406.4 Tm (E0011) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 404.4 m 500.2 404.4 l S
+n 328.8 404.4 m 500.2 404.4 l S
 n 510.2 404.4 m 565.2 404.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 384.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 384.4 Tm (Operator 12 Longname) Tj T* ET
-BT 1 0 0 1 286.8 384.4 Tm (E0012) Tj T* ET
+BT 1 0 0 1 82.8 384.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 384.4 Tm (Operator12) Tj T* ET
+BT 1 0 0 1 270.8 384.4 Tm (E0012) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 382.4 m 500.2 382.4 l S
+n 328.8 382.4 m 500.2 382.4 l S
 n 510.2 382.4 m 565.2 382.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 362.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 362.4 Tm (Operator 13 Longname) Tj T* ET
-BT 1 0 0 1 286.8 362.4 Tm (E0013) Tj T* ET
+BT 1 0 0 1 82.8 362.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 362.4 Tm (Operator13) Tj T* ET
+BT 1 0 0 1 270.8 362.4 Tm (E0013) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 360.4 m 500.2 360.4 l S
+n 328.8 360.4 m 500.2 360.4 l S
 n 510.2 360.4 m 565.2 360.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 340.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 340.4 Tm (Operator 14 Longname) Tj T* ET
-BT 1 0 0 1 286.8 340.4 Tm (E0014) Tj T* ET
+BT 1 0 0 1 82.8 340.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 340.4 Tm (Operator14) Tj T* ET
+BT 1 0 0 1 270.8 340.4 Tm (E0014) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 338.4 m 500.2 338.4 l S
+n 328.8 338.4 m 500.2 338.4 l S
 n 510.2 338.4 m 565.2 338.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 318.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 318.4 Tm (Operator 15 Longname) Tj T* ET
-BT 1 0 0 1 286.8 318.4 Tm (E0015) Tj T* ET
+BT 1 0 0 1 82.8 318.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 318.4 Tm (Operator15) Tj T* ET
+BT 1 0 0 1 270.8 318.4 Tm (E0015) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 316.4 m 500.2 316.4 l S
+n 328.8 316.4 m 500.2 316.4 l S
 n 510.2 316.4 m 565.2 316.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 296.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 296.4 Tm (Operator 16 Longname) Tj T* ET
-BT 1 0 0 1 286.8 296.4 Tm (E0016) Tj T* ET
+BT 1 0 0 1 82.8 296.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 296.4 Tm (Operator16) Tj T* ET
+BT 1 0 0 1 270.8 296.4 Tm (E0016) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 294.4 m 500.2 294.4 l S
+n 328.8 294.4 m 500.2 294.4 l S
 n 510.2 294.4 m 565.2 294.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
 BT 1 0 0 1 46.8 274.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 274.4 Tm (Operator 17 Longname) Tj T* ET
-BT 1 0 0 1 286.8 274.4 Tm (E0017) Tj T* ET
+BT 1 0 0 1 82.8 274.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 274.4 Tm (Operator17) Tj T* ET
+BT 1 0 0 1 270.8 274.4 Tm (E0017) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 272.4 m 500.2 272.4 l S
+n 328.8 272.4 m 500.2 272.4 l S
 n 510.2 272.4 m 565.2 272.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
-BT /F1 9 Tf 10.8 TL ET
-.058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 252.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 252.4 Tm (Operator 18 Longname) Tj T* ET
-BT 1 0 0 1 286.8 252.4 Tm (E0018) Tj T* ET
-.580392 .639216 .721569 RG
-.7 w
-n 356.8 250.4 m 500.2 250.4 l S
-n 510.2 250.4 m 565.2 250.4 l S
-BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 RG
 1.5 w
-n 46.8 222.4 m 565.2 222.4 l S
+n 46.8 244.4 m 565.2 244.4 l S
 BT /F1 10 Tf 12 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 200.4 Tm (Day Supervisor Reviewed:) Tj T* ET
+BT 1 0 0 1 46.8 222.4 Tm (Day Supervisor Reviewed:) Tj T* ET
 .580392 .639216 .721569 RG
 .8 w
-n 191.8 198.4 m 475.2 198.4 l S
-BT 1 0 0 1 480.2 200.4 Tm (Date:) Tj T* ET
-n 510.2 198.4 m 565.2 198.4 l S
-BT 1 0 0 1 46.8 174.4 Tm (Production Manager Reviewed:) Tj T* ET
-n 214.8 172.4 m 475.2 172.4 l S
-BT 1 0 0 1 480.2 174.4 Tm (Date:) Tj T* ET
-n 510.2 172.4 m 565.2 172.4 l S
+n 191.8 220.4 m 475.2 220.4 l S
+BT 1 0 0 1 480.2 222.4 Tm (Date:) Tj T* ET
+n 510.2 220.4 m 565.2 220.4 l S
+BT 1 0 0 1 46.8 196.4 Tm (Production Manager Reviewed:) Tj T* ET
+n 214.8 194.4 m 475.2 194.4 l S
+BT 1 0 0 1 480.2 196.4 Tm (Date:) Tj T* ET
+n 510.2 194.4 m 565.2 194.4 l S
 .058824 .090196 .164706 RG
 1 w
 1 1 1 rg
-n 46.8 66.4 250 90 re B*
+n 46.8 88.4 250 90 re B*
 .058824 .090196 .164706 rg
 BT /F1 9 Tf 10.8 TL ET
-BT 1 0 0 1 54.8 142.4 Tm (MOC Required:) Tj T* ET
+BT 1 0 0 1 54.8 164.4 Tm (MOC Required:) Tj T* ET
 0 0 0 RG
 .8 w
-n 141.8 140.4 9 9 re S
-BT 1 0 0 1 154.8 142.4 Tm (Yes) Tj T* ET
-n 186.8 140.4 9 9 re S
-BT 1 0 0 1 199.8 142.4 Tm (No) Tj T* ET
+n 141.8 162.4 9 9 re S
+BT 1 0 0 1 154.8 164.4 Tm (Yes) Tj T* ET
+n 186.8 162.4 9 9 re S
+BT 1 0 0 1 199.8 164.4 Tm (No) Tj T* ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 54.8 124.4 Tm (RFC Number:) Tj T* ET
+BT 1 0 0 1 54.8 146.4 Tm (RFC Number:) Tj T* ET
 .580392 .639216 .721569 RG
-n 124.8 122.4 m 286.8 122.4 l S
+n 124.8 144.4 m 286.8 144.4 l S
 0 0 0 RG
 .058824 .090196 .164706 rg
-BT 1 0 0 1 54.8 106.4 Tm (MOC Number:) Tj T* ET
+BT 1 0 0 1 54.8 128.4 Tm (MOC Number:) Tj T* ET
 .580392 .639216 .721569 RG
-n 126.8 104.4 m 286.8 104.4 l S
+n 126.8 126.4 m 286.8 126.4 l S
 0 0 0 RG
 .058824 .090196 .164706 rg
-BT 1 0 0 1 54.8 88.4 Tm (Training ID:) Tj T* ET
+BT 1 0 0 1 54.8 110.4 Tm (Training ID:) Tj T* ET
 .058824 .090196 .164706 RG
-n 124.8 84.4 70 14 re S
+n 124.8 106.4 70 14 re S
 .580392 .639216 .721569 RG
 .5 w
 n 46.8 37.6 m 565.2 37.6 l S
@@ -385,7 +430,7 @@ endstream
 endobj
 12 0 obj
 <<
-/Length 8477
+/Length 10663
 >>
 stream
 1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
@@ -413,8 +458,8 @@ BT /F1 10 Tf 12 TL ET
 BT 1 0 0 1 96.8 736.4 Tm (Annual Operating Procedure Review) Tj T* ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 470.151 750.4 Tm (Date Issued: 10-Aug-26) Tj T* ET
-BT 1 0 0 1 480.159 737.4 Tm (Date Due: 16-Aug-26) Tj T* ET
+BT 1 0 0 1 471.159 750.4 Tm (Assignment: 10-Aug-26) Tj T* ET
+BT 1 0 0 1 459.153 737.4 Tm (Employee Due: 16-Aug-26) Tj T* ET
 BT /F3 9 Tf 10.8 TL ET
 .392157 .454902 .545098 rg
 BT 1 0 0 1 46.8 724.4 Tm (Continued - Review Round 1 - SOP-SAMPLE-40) Tj T* ET
@@ -424,9 +469,10 @@ n 46.8 716.4 m 565.2 716.4 l S
 BT /F2 8 Tf 9.6 TL ET
 .392157 .454902 .545098 rg
 BT 1 0 0 1 46.8 704.4 Tm (SHIFT) Tj T* ET
-BT 1 0 0 1 86.8 704.4 Tm (EMPLOYEE) Tj T* ET
-BT 1 0 0 1 286.8 704.4 Tm (EMP. #) Tj T* ET
-BT 1 0 0 1 356.8 704.4 Tm (SIGNATURE) Tj T* ET
+BT 1 0 0 1 82.8 704.4 Tm (FIRST NAME) Tj T* ET
+BT 1 0 0 1 170.8 704.4 Tm (LAST NAME) Tj T* ET
+BT 1 0 0 1 270.8 704.4 Tm (EMP. #) Tj T* ET
+BT 1 0 0 1 328.8 704.4 Tm (SIGNATURE) Tj T* ET
 BT 1 0 0 1 543.424 704.4 Tm (DATE) Tj T* ET
 .058824 .090196 .164706 RG
 .9 w
@@ -434,234 +480,311 @@ n 46.8 700.4 m 565.2 700.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 686.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 686.4 Tm (Operator 19 Longname) Tj T* ET
-BT 1 0 0 1 286.8 686.4 Tm (E0019) Tj T* ET
+BT 1 0 0 1 46.8 686.4 Tm (C) Tj T* ET
+BT 1 0 0 1 82.8 686.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 686.4 Tm (Operator18) Tj T* ET
+BT 1 0 0 1 270.8 686.4 Tm (E0018) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 684.4 m 500.2 684.4 l S
+n 328.8 684.4 m 500.2 684.4 l S
 n 510.2 684.4 m 565.2 684.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 664.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 664.4 Tm (Operator 20 Longname) Tj T* ET
-BT 1 0 0 1 286.8 664.4 Tm (E0020) Tj T* ET
+BT 1 0 0 1 46.8 664.4 Tm (D) Tj T* ET
+BT 1 0 0 1 82.8 664.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 664.4 Tm (Operator19) Tj T* ET
+BT 1 0 0 1 270.8 664.4 Tm (E0019) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 662.4 m 500.2 662.4 l S
+n 328.8 662.4 m 500.2 662.4 l S
 n 510.2 662.4 m 565.2 662.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 642.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 642.4 Tm (Operator 21 Longname) Tj T* ET
-BT 1 0 0 1 286.8 642.4 Tm (E0021) Tj T* ET
+BT 1 0 0 1 46.8 642.4 Tm (A) Tj T* ET
+BT 1 0 0 1 82.8 642.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 642.4 Tm (Operator20) Tj T* ET
+BT 1 0 0 1 270.8 642.4 Tm (E0020) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 640.4 m 500.2 640.4 l S
+n 328.8 640.4 m 500.2 640.4 l S
 n 510.2 640.4 m 565.2 640.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 620.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 620.4 Tm (Operator 22 Longname) Tj T* ET
-BT 1 0 0 1 286.8 620.4 Tm (E0022) Tj T* ET
+BT 1 0 0 1 46.8 620.4 Tm (B) Tj T* ET
+BT 1 0 0 1 82.8 620.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 620.4 Tm (Operator21) Tj T* ET
+BT 1 0 0 1 270.8 620.4 Tm (E0021) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 618.4 m 500.2 618.4 l S
+n 328.8 618.4 m 500.2 618.4 l S
 n 510.2 618.4 m 565.2 618.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 598.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 598.4 Tm (Operator 23 Longname) Tj T* ET
-BT 1 0 0 1 286.8 598.4 Tm (E0023) Tj T* ET
+BT 1 0 0 1 46.8 598.4 Tm (C) Tj T* ET
+BT 1 0 0 1 82.8 598.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 598.4 Tm (Operator22) Tj T* ET
+BT 1 0 0 1 270.8 598.4 Tm (E0022) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 596.4 m 500.2 596.4 l S
+n 328.8 596.4 m 500.2 596.4 l S
 n 510.2 596.4 m 565.2 596.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 576.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 576.4 Tm (Operator 24 Longname) Tj T* ET
-BT 1 0 0 1 286.8 576.4 Tm (E0024) Tj T* ET
+BT 1 0 0 1 46.8 576.4 Tm (D) Tj T* ET
+BT 1 0 0 1 82.8 576.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 576.4 Tm (Operator23) Tj T* ET
+BT 1 0 0 1 270.8 576.4 Tm (E0023) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 574.4 m 500.2 574.4 l S
+n 328.8 574.4 m 500.2 574.4 l S
 n 510.2 574.4 m 565.2 574.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 554.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 554.4 Tm (Operator 25 Longname) Tj T* ET
-BT 1 0 0 1 286.8 554.4 Tm (E0025) Tj T* ET
+BT 1 0 0 1 46.8 554.4 Tm (A) Tj T* ET
+BT 1 0 0 1 82.8 554.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 554.4 Tm (Operator24) Tj T* ET
+BT 1 0 0 1 270.8 554.4 Tm (E0024) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 552.4 m 500.2 552.4 l S
+n 328.8 552.4 m 500.2 552.4 l S
 n 510.2 552.4 m 565.2 552.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 532.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 532.4 Tm (Operator 26 Longname) Tj T* ET
-BT 1 0 0 1 286.8 532.4 Tm (E0026) Tj T* ET
+BT 1 0 0 1 46.8 532.4 Tm (B) Tj T* ET
+BT 1 0 0 1 82.8 532.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 532.4 Tm (Operator25) Tj T* ET
+BT 1 0 0 1 270.8 532.4 Tm (E0025) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 530.4 m 500.2 530.4 l S
+n 328.8 530.4 m 500.2 530.4 l S
 n 510.2 530.4 m 565.2 530.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 510.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 510.4 Tm (Operator 27 Longname) Tj T* ET
-BT 1 0 0 1 286.8 510.4 Tm (E0027) Tj T* ET
+BT 1 0 0 1 46.8 510.4 Tm (C) Tj T* ET
+BT 1 0 0 1 82.8 510.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 510.4 Tm (Operator26) Tj T* ET
+BT 1 0 0 1 270.8 510.4 Tm (E0026) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 508.4 m 500.2 508.4 l S
+n 328.8 508.4 m 500.2 508.4 l S
 n 510.2 508.4 m 565.2 508.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 488.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 488.4 Tm (Operator 28 Longname) Tj T* ET
-BT 1 0 0 1 286.8 488.4 Tm (E0028) Tj T* ET
+BT 1 0 0 1 46.8 488.4 Tm (D) Tj T* ET
+BT 1 0 0 1 82.8 488.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 488.4 Tm (Operator27) Tj T* ET
+BT 1 0 0 1 270.8 488.4 Tm (E0027) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 486.4 m 500.2 486.4 l S
+n 328.8 486.4 m 500.2 486.4 l S
 n 510.2 486.4 m 565.2 486.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 466.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 466.4 Tm (Operator 29 Longname) Tj T* ET
-BT 1 0 0 1 286.8 466.4 Tm (E0029) Tj T* ET
+BT 1 0 0 1 46.8 466.4 Tm (A) Tj T* ET
+BT 1 0 0 1 82.8 466.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 466.4 Tm (Operator28) Tj T* ET
+BT 1 0 0 1 270.8 466.4 Tm (E0028) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 464.4 m 500.2 464.4 l S
+n 328.8 464.4 m 500.2 464.4 l S
 n 510.2 464.4 m 565.2 464.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 444.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 444.4 Tm (Operator 30 Longname) Tj T* ET
-BT 1 0 0 1 286.8 444.4 Tm (E0030) Tj T* ET
+BT 1 0 0 1 46.8 444.4 Tm (B) Tj T* ET
+BT 1 0 0 1 82.8 444.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 444.4 Tm (Operator29) Tj T* ET
+BT 1 0 0 1 270.8 444.4 Tm (E0029) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 442.4 m 500.2 442.4 l S
+n 328.8 442.4 m 500.2 442.4 l S
 n 510.2 442.4 m 565.2 442.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 422.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 422.4 Tm (Operator 31 Longname) Tj T* ET
-BT 1 0 0 1 286.8 422.4 Tm (E0031) Tj T* ET
+BT 1 0 0 1 46.8 422.4 Tm (C) Tj T* ET
+BT 1 0 0 1 82.8 422.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 422.4 Tm (Operator30) Tj T* ET
+BT 1 0 0 1 270.8 422.4 Tm (E0030) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 420.4 m 500.2 420.4 l S
+n 328.8 420.4 m 500.2 420.4 l S
 n 510.2 420.4 m 565.2 420.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 400.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 400.4 Tm (Operator 32 Longname) Tj T* ET
-BT 1 0 0 1 286.8 400.4 Tm (E0032) Tj T* ET
+BT 1 0 0 1 46.8 400.4 Tm (D) Tj T* ET
+BT 1 0 0 1 82.8 400.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 400.4 Tm (Operator31) Tj T* ET
+BT 1 0 0 1 270.8 400.4 Tm (E0031) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 398.4 m 500.2 398.4 l S
+n 328.8 398.4 m 500.2 398.4 l S
 n 510.2 398.4 m 565.2 398.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 378.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 378.4 Tm (Operator 33 Longname) Tj T* ET
-BT 1 0 0 1 286.8 378.4 Tm (E0033) Tj T* ET
+BT 1 0 0 1 46.8 378.4 Tm (A) Tj T* ET
+BT 1 0 0 1 82.8 378.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 378.4 Tm (Operator32) Tj T* ET
+BT 1 0 0 1 270.8 378.4 Tm (E0032) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 376.4 m 500.2 376.4 l S
+n 328.8 376.4 m 500.2 376.4 l S
 n 510.2 376.4 m 565.2 376.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 356.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 356.4 Tm (Operator 34 Longname) Tj T* ET
-BT 1 0 0 1 286.8 356.4 Tm (E0034) Tj T* ET
+BT 1 0 0 1 46.8 356.4 Tm (B) Tj T* ET
+BT 1 0 0 1 82.8 356.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 356.4 Tm (Operator33) Tj T* ET
+BT 1 0 0 1 270.8 356.4 Tm (E0033) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 354.4 m 500.2 354.4 l S
+n 328.8 354.4 m 500.2 354.4 l S
 n 510.2 354.4 m 565.2 354.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 334.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 334.4 Tm (Operator 35 Longname) Tj T* ET
-BT 1 0 0 1 286.8 334.4 Tm (E0035) Tj T* ET
+BT 1 0 0 1 46.8 334.4 Tm (C) Tj T* ET
+BT 1 0 0 1 82.8 334.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 334.4 Tm (Operator34) Tj T* ET
+BT 1 0 0 1 270.8 334.4 Tm (E0034) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 332.4 m 500.2 332.4 l S
+n 328.8 332.4 m 500.2 332.4 l S
 n 510.2 332.4 m 565.2 332.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 312.4 Tm (A) Tj T* ET
-BT 1 0 0 1 86.8 312.4 Tm (Operator 36 Longname) Tj T* ET
-BT 1 0 0 1 286.8 312.4 Tm (E0036) Tj T* ET
+BT 1 0 0 1 46.8 312.4 Tm (D) Tj T* ET
+BT 1 0 0 1 82.8 312.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 312.4 Tm (Operator35) Tj T* ET
+BT 1 0 0 1 270.8 312.4 Tm (E0035) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 310.4 m 500.2 310.4 l S
+n 328.8 310.4 m 500.2 310.4 l S
 n 510.2 310.4 m 565.2 310.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 290.4 Tm (B) Tj T* ET
-BT 1 0 0 1 86.8 290.4 Tm (Operator 37 Longname) Tj T* ET
-BT 1 0 0 1 286.8 290.4 Tm (E0037) Tj T* ET
+BT 1 0 0 1 46.8 290.4 Tm (A) Tj T* ET
+BT 1 0 0 1 82.8 290.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 290.4 Tm (Operator36) Tj T* ET
+BT 1 0 0 1 270.8 290.4 Tm (E0036) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 288.4 m 500.2 288.4 l S
+n 328.8 288.4 m 500.2 288.4 l S
 n 510.2 288.4 m 565.2 288.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 268.4 Tm (C) Tj T* ET
-BT 1 0 0 1 86.8 268.4 Tm (Operator 38 Longname) Tj T* ET
-BT 1 0 0 1 286.8 268.4 Tm (E0038) Tj T* ET
+BT 1 0 0 1 46.8 268.4 Tm (B) Tj T* ET
+BT 1 0 0 1 82.8 268.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 268.4 Tm (Operator37) Tj T* ET
+BT 1 0 0 1 270.8 268.4 Tm (E0037) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 266.4 m 500.2 266.4 l S
+n 328.8 266.4 m 500.2 266.4 l S
 n 510.2 266.4 m 565.2 266.4 l S
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
 BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 46.8 246.4 Tm (D) Tj T* ET
-BT 1 0 0 1 86.8 246.4 Tm (Operator 39 Longname) Tj T* ET
-BT 1 0 0 1 286.8 246.4 Tm (E0039) Tj T* ET
+BT 1 0 0 1 46.8 246.4 Tm (C) Tj T* ET
+BT 1 0 0 1 82.8 246.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 246.4 Tm (Operator38) Tj T* ET
+BT 1 0 0 1 270.8 246.4 Tm (E0038) Tj T* ET
 .580392 .639216 .721569 RG
 .7 w
-n 356.8 244.4 m 500.2 244.4 l S
+n 328.8 244.4 m 500.2 244.4 l S
 n 510.2 244.4 m 565.2 244.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+BT /F1 9 Tf 10.8 TL ET
+.058824 .090196 .164706 rg
+BT 1 0 0 1 46.8 224.4 Tm (D) Tj T* ET
+BT 1 0 0 1 82.8 224.4 Tm (Longname) Tj T* ET
+BT 1 0 0 1 170.8 224.4 Tm (Operator39) Tj T* ET
+BT 1 0 0 1 270.8 224.4 Tm (E0039) Tj T* ET
+.580392 .639216 .721569 RG
+.7 w
+n 328.8 222.4 m 500.2 222.4 l S
+n 510.2 222.4 m 565.2 222.4 l S
 .580392 .639216 .721569 RG
 .5 w
 n 46.8 37.6 m 565.2 37.6 l S
@@ -674,7 +797,7 @@ endstream
 endobj
 13 0 obj
 <<
-/Length 7302
+/Length 7305
 >>
 stream
 1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
@@ -702,8 +825,8 @@ BT /F1 10 Tf 12 TL ET
 BT 1 0 0 1 96.8 736.4 Tm (Annual Operating Procedure Review) Tj T* ET
 BT /F1 9 Tf 10.8 TL ET
 .058824 .090196 .164706 rg
-BT 1 0 0 1 470.151 750.4 Tm (Date Issued: 10-Aug-26) Tj T* ET
-BT 1 0 0 1 480.159 737.4 Tm (Date Due: 16-Aug-26) Tj T* ET
+BT 1 0 0 1 471.159 750.4 Tm (Assignment: 10-Aug-26) Tj T* ET
+BT 1 0 0 1 459.153 737.4 Tm (Employee Due: 16-Aug-26) Tj T* ET
 BT /F1 9 Tf 10.8 TL ET
 .2 .254902 .333333 rg
 BT 1 0 0 1 46.8 724.4 Tm (Review Round: 1    SOP No.: SOP-SAMPLE-40    Revision: B) Tj T* ET
@@ -961,12 +1084,12 @@ xref
 0000001100 00000 n 
 0000001361 00000 n 
 0000001433 00000 n 
-0000010760 00000 n 
-0000019289 00000 n 
+0000011984 00000 n 
+0000022700 00000 n 
 trailer
 <<
 /ID 
-[<64c71a81621154caf23e048d17b52f1d><64c71a81621154caf23e048d17b52f1d>]
+[<f7f4413b21c2ef87dfe0aa078749af42><f7f4413b21c2ef87dfe0aa078749af42>]
 % ReportLab generated PDF document -- digest (opensource)
 
 /Info 9 0 R
@@ -974,5 +1097,5 @@ trailer
 /Size 14
 >>
 startxref
-26643
+30057
 %%EOF
