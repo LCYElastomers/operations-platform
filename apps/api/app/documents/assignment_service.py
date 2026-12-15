@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import func, select
@@ -33,6 +34,7 @@ from app.documents.reference import (
     REVIEW_SHIFTS,
 )
 from app.documents.assignment_selection import ResolvedSelection, resolve_selection
+from app.documents.email_generation import notification_email_eligible
 from app.documents.schemas import (
     AssignmentSelectionIn,
     ReviewAssignmentSummaryOut,
@@ -122,16 +124,32 @@ def _group_assignment_out(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _LiveEmailMeta:
+    email: str | None
+    origin: str | None
+    verified: bool
+
+
 def _live_emails_for_assignments(
     db: Session, rows: list[ReviewEmployeeAssignment]
-) -> dict[int, str | None]:
+) -> dict[int, _LiveEmailMeta]:
     ids = [row.employee_id for row in rows]
     if not ids:
         return {}
     return {
-        employee_id: email
-        for employee_id, email in db.execute(
-            select(ReviewEmployee.id, ReviewEmployee.email).where(ReviewEmployee.id.in_(ids))
+        employee_id: _LiveEmailMeta(
+            email=email,
+            origin=origin,
+            verified=bool(verified) if email else False,
+        )
+        for employee_id, email, origin, verified in db.execute(
+            select(
+                ReviewEmployee.id,
+                ReviewEmployee.email,
+                ReviewEmployee.email_origin,
+                ReviewEmployee.email_verified,
+            ).where(ReviewEmployee.id.in_(ids))
         ).all()
     }
 
@@ -139,11 +157,18 @@ def _live_emails_for_assignments(
 def _employee_assignment_out(
     row: ReviewEmployeeAssignment,
     *,
-    live_email: str | None = None,
+    live_email: _LiveEmailMeta | None = None,
 ) -> ReviewEmployeeAssignmentOut:
     from app.documents.reference import ASSIGNMENT_NOTIFICATION_STATUSES
 
-    email = live_email
+    email = live_email.email if live_email else None
+    origin = live_email.origin if live_email else None
+    verified = live_email.verified if live_email else False
+    eligible = notification_email_eligible(
+        email=email,
+        email_origin=origin,
+        email_verified=verified,
+    )
     return ReviewEmployeeAssignmentOut(
         id=row.id,
         review_id=row.review_id,
@@ -167,6 +192,9 @@ def _employee_assignment_out(
         status_changed_at=row.status_changed_at,
         email=email,
         email_available=bool(email),
+        email_origin=origin,
+        email_verified=verified,
+        notification_eligible=eligible,
         notification_status=row.notification_status,
         notification_status_label=ASSIGNMENT_NOTIFICATION_STATUSES.get(
             row.notification_status, row.notification_status

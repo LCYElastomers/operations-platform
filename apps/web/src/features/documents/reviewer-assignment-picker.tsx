@@ -250,7 +250,11 @@ export function ReviewerAssignmentPicker({
                           employee.employeeNumber ?? "No #",
                           employee.shift ? `Shift ${employee.shift}` : null,
                           employee.functionalArea,
-                          employee.emailAvailable ? employee.email : "Needs paper",
+                          employee.emailAvailable
+                            ? employee.notificationEligible
+                              ? employee.email
+                              : `${employee.email} (unverified)`
+                            : "Needs paper",
                           employee.active ? null : "Inactive",
                         ]
                           .filter(Boolean)
@@ -273,6 +277,7 @@ export function AssignmentSummaryPanel({
   uniqueCount,
   withEmailCount,
   withoutEmailCount,
+  unverifiedGeneratedCount = 0,
   assignmentDate,
   dueDate,
   loading,
@@ -281,6 +286,7 @@ export function AssignmentSummaryPanel({
   uniqueCount: number;
   withEmailCount: number;
   withoutEmailCount: number;
+  unverifiedGeneratedCount?: number;
   assignmentDate?: string | null;
   dueDate?: string | null;
   loading?: boolean;
@@ -308,6 +314,12 @@ export function AssignmentSummaryPanel({
               <dt className="text-muted-foreground">Need paper distribution</dt>
               <dd className="font-medium tabular-nums">{withoutEmailCount}</dd>
             </div>
+            {unverifiedGeneratedCount > 0 ? (
+              <div>
+                <dt className="text-muted-foreground">Unverified generated</dt>
+                <dd className="font-medium tabular-nums">{unverifiedGeneratedCount}</dd>
+              </div>
+            ) : null}
             {assignmentDate ? (
               <div>
                 <dt className="text-muted-foreground">Assignment date</dt>

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.auth.models import User
 from app.core.config import get_settings
+from app.documents.email_generation import notification_email_eligible
 from app.documents.email_util import normalize_email
 from app.documents.models import (
     ControlledDocument,
@@ -216,6 +217,31 @@ def _process_assignment(
             detail=assignment.notification_error,
         )
 
+    verified = bool(employee.email_verified) if employee is not None else False
+    origin = employee.email_origin if employee is not None else None
+    if not notification_email_eligible(
+        email=email, email_origin=origin, email_verified=verified
+    ):
+        assignment.notification_status = "skipped_unverified_email"
+        assignment.notification_error = (
+            "Generated email is unverified; confirm the mailbox before notifying."
+        )
+        assignment.notified_email = email
+        assignment.notified_at = None
+        assignment.updated_at = actor.now
+        assignment.updated_by = actor.actor_id
+        return AssignmentNotifyRecipientOut(
+            assignment_id=assignment.id,
+            employee_id=assignment.employee_id,
+            full_name=assignment.full_name,
+            email=email,
+            shift=assignment.shift,
+            functional_area=assignment.functional_area,
+            outcome="skipped_unverified_email",
+            outcome_label=ASSIGNMENT_NOTIFICATION_STATUSES["skipped_unverified_email"],
+            detail=assignment.notification_error,
+        )
+
     if not sharepoint_valid:
         assignment.notification_status = "skipped_invalid_link"
         assignment.notification_error = (
@@ -370,6 +396,7 @@ def confirm_assignments_and_notify(
     skipped = 0
     with_email = 0
     paper = 0
+    unverified_generated = 0
 
     for assignment in assignments:
         employee = employees.get(assignment.employee_id)
@@ -389,6 +416,8 @@ def confirm_assignments_and_notify(
             with_email += 1
         if result.outcome == "skipped_no_email":
             paper += 1
+        if result.outcome == "skipped_unverified_email":
+            unverified_generated += 1
         if result.outcome == "queued":
             queued += 1
         else:
@@ -402,6 +431,7 @@ def confirm_assignments_and_notify(
         selected_count=len(assignments),
         with_email_count=with_email,
         paper_distribution_count=paper,
+        unverified_generated_count=unverified_generated,
         queued_count=queued,
         skipped_count=skipped,
         sharepoint_url=sharepoint,

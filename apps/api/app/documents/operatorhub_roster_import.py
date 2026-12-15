@@ -1123,6 +1123,7 @@ def _create_employee(
         functional_area=row.functional_area,
         email=row.email,
         email_origin="operatorhub" if row.email else None,
+        email_verified=False,
         created_at=actor.now,
         created_by=actor.actor_id,
         updated_at=actor.now,
@@ -1174,8 +1175,11 @@ def _update_employee(
     # Apply OperatorHub email when present. Never clear a roster email when OH is blank.
     # Manual overwrite requires confirm_email_overwrite (enforced via import_ready).
     if row.email:
+        email_changed = row.email != employee.email
         employee.email = row.email
         employee.email_origin = "operatorhub"
+        if email_changed:
+            employee.email_verified = False
     employee.updated_at = actor.now
     employee.updated_by = actor.actor_id
     db.flush()

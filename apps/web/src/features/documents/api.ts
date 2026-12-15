@@ -390,6 +390,9 @@ export type ReviewEmployee = {
   emailOrigin: string | null;
   emailOriginLabel: string | null;
   emailAvailable: boolean;
+  emailVerified: boolean;
+  emailVerificationLabel: string;
+  notificationEligible: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -531,6 +534,68 @@ export function deactivateReviewEmployee(id: number): Promise<ReviewEmployee> {
 
 export function reactivateReviewEmployee(id: number): Promise<ReviewEmployee> {
   return apiSend<ReviewEmployee>("POST", `/api/v1/documents/review-employees/${id}/reactivate`);
+}
+
+export type GenerateMissingEmailsPreviewRow = {
+  employeeId: number;
+  employeePublicId: string;
+  employeeNumber: string | null;
+  fullName: string;
+  firstName: string | null;
+  lastName: string | null;
+  existingEmail: string | null;
+  existingEmailOrigin: string | null;
+  existingEmailOriginLabel: string | null;
+  proposedEmail: string | null;
+  validationStatus: string;
+  validationStatusLabel: string;
+  validationReason: string | null;
+  selectable: boolean;
+};
+
+export type GenerateMissingEmailsPreview = {
+  totalMissing: number;
+  proposableCount: number;
+  ambiguousCount: number;
+  conflictCount: number;
+  rows: GenerateMissingEmailsPreviewRow[];
+};
+
+export type GenerateMissingEmailApplyResult = {
+  employeeId: number;
+  fullName: string;
+  email: string | null;
+  outcome: string;
+  outcomeLabel: string;
+  detail: string | null;
+};
+
+export type GenerateMissingEmailsApplyOut = {
+  appliedCount: number;
+  skippedCount: number;
+  results: GenerateMissingEmailApplyResult[];
+};
+
+export function previewGenerateMissingEmails(): Promise<GenerateMissingEmailsPreview> {
+  return apiGet<GenerateMissingEmailsPreview>(
+    "/api/v1/documents/review-employees/actions/generate-missing-emails/preview",
+  );
+}
+
+export function applyGenerateMissingEmails(
+  items: { employeeId: number; email: string }[],
+): Promise<GenerateMissingEmailsApplyOut> {
+  return apiSend<GenerateMissingEmailsApplyOut>(
+    "POST",
+    "/api/v1/documents/review-employees/actions/generate-missing-emails/apply",
+    { items },
+  );
+}
+
+export function verifyReviewEmployeeEmail(id: number): Promise<ReviewEmployee> {
+  return apiSend<ReviewEmployee>("POST", `/api/v1/documents/review-employees/${id}/verify-email`, {
+    confirm: true,
+  });
 }
 
 export function fetchReviewGroups(options?: {
@@ -782,6 +847,9 @@ export type ReviewEmployeeAssignment = {
   statusChangedAt: string;
   email: string | null;
   emailAvailable: boolean;
+  emailOrigin: string | null;
+  emailVerified: boolean;
+  notificationEligible: boolean;
   notificationStatus: string;
   notificationStatusLabel: string;
   notifiedEmail: string | null;
@@ -808,6 +876,7 @@ export type ConfirmAssignmentsNotifyOut = {
   selectedCount: number;
   withEmailCount: number;
   paperDistributionCount: number;
+  unverifiedGeneratedCount: number;
   queuedCount: number;
   skippedCount: number;
   sharepointUrl: string | null;
@@ -1048,6 +1117,9 @@ export type AssignmentPreviewEmployee = {
   functionalArea: string | null;
   email: string | null;
   emailAvailable: boolean;
+  emailOrigin: string | null;
+  emailVerified: boolean;
+  notificationEligible: boolean;
   active: boolean;
 };
 
@@ -1056,6 +1128,7 @@ export type AssignmentPreviewOut = {
   uniqueEmployeeCount: number;
   withEmailCount: number;
   withoutEmailCount: number;
+  unverifiedGeneratedCount: number;
   assignmentDate: string | null;
   dueDate: string | null;
   employees: AssignmentPreviewEmployee[];

@@ -100,12 +100,16 @@ from app.documents.schemas import (
     ConfirmAssignmentsNotifyOut,
     ConfirmReviewAssignmentsIn,
     ConfirmReviewAssignmentsOut,
+    GenerateMissingEmailsApplyIn,
+    GenerateMissingEmailsApplyOut,
+    GenerateMissingEmailsPreviewOut,
     ReviewComplianceFilter,
     ReviewEmployeeAssignmentUpdate,
     ReviewEmployeeCreate,
     ReviewEmployeeListOut,
     ReviewEmployeeOut,
     ReviewEmployeeUpdate,
+    VerifyEmployeeEmailIn,
     ReviewGroupAssignIn,
     ReviewGroupCreate,
     ReviewGroupDetailOut,
@@ -447,6 +451,34 @@ def list_review_employees(
     )
 
 
+@router.get(
+    "/review-employees/actions/generate-missing-emails/preview",
+    response_model=GenerateMissingEmailsPreviewOut,
+)
+def preview_generate_missing_emails(
+    _manager: RosterManager, db: Db
+) -> GenerateMissingEmailsPreviewOut:
+    """Preview LCY-convention emails for roster rows without an address. Read-only."""
+    return roster_service.preview_generate_missing_emails(db)
+
+
+@router.post(
+    "/review-employees/actions/generate-missing-emails/apply",
+    response_model=GenerateMissingEmailsApplyOut,
+)
+def apply_generate_missing_emails(
+    manager: RosterManager, db: Db, body: GenerateMissingEmailsApplyIn
+) -> GenerateMissingEmailsApplyOut:
+    """Apply approved generated emails. Never overwrites existing addresses. Does not notify."""
+    try:
+        return _commit(
+            db, roster_service.apply_generated_emails(db, body, _actor(manager))
+        )
+    except (roster_service.RosterRuleError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
 @router.get("/review-employees/{employee_id}", response_model=ReviewEmployeeOut)
 def get_review_employee(_manager: RosterManager, db: Db, employee_id: int) -> ReviewEmployeeOut:
     try:
@@ -503,6 +535,30 @@ def reactivate_review_employee(
     try:
         return _commit(db, roster_service.reactivate_employee(db, employee_id, _actor(manager)))
     except (roster_service.EmployeeNotFoundError, SQLAlchemyError) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/review-employees/{employee_id}/verify-email",
+    response_model=ReviewEmployeeOut,
+)
+def verify_review_employee_email(
+    manager: RosterManager, db: Db, employee_id: int, body: VerifyEmployeeEmailIn
+) -> ReviewEmployeeOut:
+    """Mark a roster email verified after administrator confirmation. Does not send mail."""
+    try:
+        return _commit(
+            db,
+            roster_service.verify_employee_email(
+                db, employee_id, confirm=body.confirm, actor=_actor(manager)
+            ),
+        )
+    except (
+        roster_service.EmployeeNotFoundError,
+        roster_service.RosterRuleError,
+        SQLAlchemyError,
+    ) as error:
         db.rollback()
         raise _write_error(error) from error
 

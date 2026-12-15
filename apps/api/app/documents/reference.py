@@ -339,11 +339,13 @@ MAX_EMPLOYEE_LAST_NAME = 100
 MAX_EMPLOYEE_NUMBER = 64
 MAX_EMPLOYEE_ORGANIZATION = 200
 MAX_EMPLOYEE_EMAIL = 320
+LCY_EMAIL_DOMAIN = "lcygroup.com"
 
 # Origin of roster email addresses (nullable when email is null).
 EMPLOYEE_EMAIL_ORIGINS: dict[str, str] = {
     "operatorhub": "OperatorHub",
     "manual": "Manual",
+    "generated": "Generated",
 }
 
 # Origin of first/last name parts (nullable when parts were never set).
@@ -363,6 +365,7 @@ ASSIGNMENT_NOTIFICATION_STATUSES: dict[str, str] = {
     "not_requested": "Not requested",
     "queued": "Queued",
     "skipped_no_email": "Needs paper (no email)",
+    "skipped_unverified_email": "Skipped (unverified generated email)",
     "skipped_inactive": "Skipped (inactive)",
     "skipped_invalid_link": "Skipped (invalid SharePoint link)",
     "failed": "Failed",

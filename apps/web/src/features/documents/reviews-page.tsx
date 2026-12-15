@@ -572,6 +572,9 @@ export function DocumentsReviewsPage({
                   uniqueCount={assignmentPreview.data?.uniqueEmployeeCount ?? 0}
                   withEmailCount={assignmentPreview.data?.withEmailCount ?? 0}
                   withoutEmailCount={assignmentPreview.data?.withoutEmailCount ?? 0}
+                  unverifiedGeneratedCount={
+                    assignmentPreview.data?.unverifiedGeneratedCount ?? 0
+                  }
                   assignmentDate={todayIso()}
                   dueDate={createForm.dueDate}
                   loading={assignmentPreview.isFetching && !assignmentPreview.data}

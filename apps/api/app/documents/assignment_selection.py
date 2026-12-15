@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.documents.email_generation import notification_email_eligible
 from app.documents.email_util import normalize_email
 from app.documents.models import ReviewEmployee, ReviewGroup, ReviewGroupMember
 from app.documents.reference import REVIEW_GROUP_FUNCTIONS, REVIEW_SHIFTS
@@ -363,6 +364,7 @@ def preview_selection(
     resolved = resolve_selection(db, selection)
     with_email = 0
     without_email = 0
+    unverified_generated = 0
     preview_employees: list[AssignmentPreviewEmployeeOut] = []
     for employee in sorted(resolved.employees.values(), key=lambda row: (row.full_name, row.id)):
         try:
@@ -370,10 +372,18 @@ def preview_selection(
         except ValueError:
             email = None
         has_email = email is not None
+        verified = bool(employee.email_verified) if has_email else False
+        eligible = notification_email_eligible(
+            email=email,
+            email_origin=employee.email_origin,
+            email_verified=verified,
+        )
         if has_email:
             with_email += 1
         else:
             without_email += 1
+        if has_email and employee.email_origin == "generated" and not verified:
+            unverified_generated += 1
         preview_employees.append(
             AssignmentPreviewEmployeeOut(
                 id=employee.id,
@@ -384,6 +394,9 @@ def preview_selection(
                 functional_area=employee.functional_area,
                 email=email,
                 email_available=has_email,
+                email_origin=employee.email_origin,
+                email_verified=verified,
+                notification_eligible=eligible,
                 active=employee.active,
             )
         )
@@ -392,6 +405,7 @@ def preview_selection(
         unique_employee_count=len(preview_employees),
         with_email_count=with_email,
         without_email_count=without_email,
+        unverified_generated_count=unverified_generated,
         assignment_date=assignment_date,
         due_date=due_date,
         employees=preview_employees,

@@ -21,9 +21,11 @@ import {
   fetchReviewEmployees,
   reactivateReviewEmployee,
   updateReviewEmployee,
+  verifyReviewEmployeeEmail,
   type ReviewEmployee,
   type RosterActiveFilter,
 } from "./api";
+import { GenerateMissingEmailsPanel } from "./generate-missing-emails-panel";
 import { OperatorHubRosterImportPanel } from "./operatorhub-roster-import-panel";
 
 type Draft = {
@@ -150,6 +152,15 @@ export function DocumentsEmployeeRosterPage({
     onError: (error) => toast("error", describeError(error)),
   });
 
+  const verifyEmail = useMutation({
+    mutationFn: verifyReviewEmployeeEmail,
+    onSuccess: () => {
+      toast("success", "Email marked verified", "Mailbox confirmation only — no message was sent.");
+      invalidate();
+    },
+    onError: (error) => toast("error", describeError(error)),
+  });
+
   const columns = useMemo<DataTableColumn<ReviewEmployee>[]>(
     () => [
       {
@@ -192,7 +203,17 @@ export function DocumentsEmployeeRosterPage({
           <span className="flex flex-col gap-1">
             <span className="text-sm">{row.original.email ?? "—"}</span>
             {row.original.emailAvailable ? (
-              <StatusBadge tone="success">Has email</StatusBadge>
+              <span className="flex flex-wrap gap-1">
+                <StatusBadge tone="success">
+                  {row.original.emailOriginLabel ?? "Has email"}
+                </StatusBadge>
+                <StatusBadge tone={row.original.emailVerified ? "success" : "warning"}>
+                  {row.original.emailVerificationLabel}
+                </StatusBadge>
+                {!row.original.notificationEligible ? (
+                  <StatusBadge tone="warning">Notify blocked</StatusBadge>
+                ) : null}
+              </span>
             ) : (
               <StatusBadge tone="warning">Needs paper</StatusBadge>
             )}
@@ -236,6 +257,16 @@ export function DocumentsEmployeeRosterPage({
             >
               Edit
             </Button>
+            {row.original.emailAvailable && !row.original.emailVerified ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={verifyEmail.isPending}
+                onClick={() => verifyEmail.mutate(row.original.id)}
+              >
+                Mark verified
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="ghost"
@@ -248,7 +279,7 @@ export function DocumentsEmployeeRosterPage({
         ),
       },
     ],
-    [toggle],
+    [toggle, verifyEmail],
   );
 
   const clearFilters = () => {
@@ -296,6 +327,7 @@ export function DocumentsEmployeeRosterPage({
       />
 
       <OperatorHubRosterImportPanel />
+      <GenerateMissingEmailsPanel />
 
       <FilterBar
         actions={

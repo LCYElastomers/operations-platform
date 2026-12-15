@@ -261,10 +261,14 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const notifySummary = useMemo(() => {
     const assignments = openRound?.employeeAssignments ?? [];
     const withEmail = assignments.filter((row) => row.emailAvailable).length;
+    const unverifiedGenerated = assignments.filter(
+      (row) => row.emailAvailable && !row.notificationEligible,
+    ).length;
     return {
       selectedCount: assignments.length,
       withEmailCount: withEmail,
       paperDistributionCount: assignments.length - withEmail,
+      unverifiedGeneratedCount: unverifiedGenerated,
     };
   }, [openRound?.employeeAssignments]);
   const canUpdateAssignments =
@@ -1434,6 +1438,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
                   labels={roundPreview.data?.selectionLabels ?? []}
                   uniqueCount={roundPreview.data?.uniqueEmployeeCount ?? 0}
                   withEmailCount={roundPreview.data?.withEmailCount ?? 0}
+                  unverifiedGeneratedCount={roundPreview.data?.unverifiedGeneratedCount ?? 0}
                   withoutEmailCount={roundPreview.data?.withoutEmailCount ?? 0}
                   assignmentDate={assignmentDate || null}
                   dueDate={roundDueDate || null}
@@ -1486,7 +1491,7 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
         title="Confirm assignments & notify"
         description="Queue SharePoint assignment emails for employees with an address on file. Everyone else needs a printed packet."
       >
-        <dl className="grid gap-2 text-sm sm:grid-cols-3">
+        <dl className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <dt className="text-muted-foreground">Selected</dt>
             <dd className="font-medium tabular-nums">{notifySummary.selectedCount}</dd>
@@ -1499,7 +1504,18 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
             <dt className="text-muted-foreground">Paper distribution</dt>
             <dd className="font-medium tabular-nums">{notifySummary.paperDistributionCount}</dd>
           </div>
+          <div>
+            <dt className="text-muted-foreground">Unverified generated</dt>
+            <dd className="font-medium tabular-nums">{notifySummary.unverifiedGeneratedCount}</dd>
+          </div>
         </dl>
+        {notifySummary.unverifiedGeneratedCount > 0 ? (
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            {notifySummary.unverifiedGeneratedCount} recipient
+            {notifySummary.unverifiedGeneratedCount === 1 ? " has" : "s have"} an unverified
+            generated address and will be skipped until marked verified on the roster.
+          </p>
+        ) : null}
         {!review.sharepointUrl ? (
           <p className="text-sm text-amber-700 dark:text-amber-400">
             This document has no SharePoint link. Notifications may be skipped until a valid HTTPS
@@ -1716,7 +1732,11 @@ function ReviewRoundCard({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {assignment.emailAvailable ? (
-                  <StatusBadge tone="success">Has email</StatusBadge>
+                  assignment.notificationEligible ? (
+                    <StatusBadge tone="success">Has email</StatusBadge>
+                  ) : (
+                    <StatusBadge tone="warning">Unverified email</StatusBadge>
+                  )
                 ) : (
                   <StatusBadge tone="warning">Needs paper</StatusBadge>
                 )}

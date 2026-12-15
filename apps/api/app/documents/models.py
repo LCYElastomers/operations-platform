@@ -700,6 +700,10 @@ class ReviewEmployee(Base):
             "OR (email IS NOT NULL AND email_origin IS NOT NULL)",
             name="email_origin_pair",
         ),
+        CheckConstraint(
+            "(email_verified = false) OR (email IS NOT NULL)",
+            name="email_verified_requires_email",
+        ),
         Index("ix_review_employees_active", "active"),
         Index("ix_review_employees_source_system", "source_system"),
         Index("ix_review_employees_full_name", "full_name"),
@@ -737,6 +741,9 @@ class ReviewEmployee(Base):
     functional_area: Mapped[str | None] = mapped_column(Text)
     email: Mapped[str | None] = mapped_column(Text)
     email_origin: Mapped[str | None] = mapped_column(Text)
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

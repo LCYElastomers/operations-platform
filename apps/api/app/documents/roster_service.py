@@ -16,6 +16,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit.recorder import AuditChange, record_changes
+from app.documents.email_generation import (
+    notification_email_eligible,
+    propose_lcy_email,
+)
 from app.documents.email_util import normalize_email
 from app.documents.models import ReviewEmployee, ReviewGroup, ReviewGroupMember
 from app.documents.name_util import compose_full_name, title_case_name_part
@@ -39,6 +43,11 @@ from app.documents.reference import (
 )
 from app.documents.schemas import (
     ActiveFilter,
+    GenerateMissingEmailApplyResultOut,
+    GenerateMissingEmailsApplyIn,
+    GenerateMissingEmailsApplyOut,
+    GenerateMissingEmailsPreviewOut,
+    GenerateMissingEmailsPreviewRowOut,
     ReviewEmployeeCreate,
     ReviewEmployeeListOut,
     ReviewEmployeeOut,
@@ -220,6 +229,7 @@ def _employee_snapshot(row: ReviewEmployee) -> dict[str, Any]:
         "functional_area": row.functional_area,
         "email": row.email,
         "email_origin": row.email_origin,
+        "email_verified": row.email_verified,
     }
 
 
@@ -269,6 +279,12 @@ def _employee_out(row: ReviewEmployee) -> ReviewEmployeeOut:
     origin = row.email_origin
     name_origin = row.name_origin
     parse_status = row.name_parse_status
+    verified = bool(row.email_verified) if row.email else False
+    eligible = notification_email_eligible(
+        email=row.email,
+        email_origin=origin,
+        email_verified=verified,
+    )
     return ReviewEmployeeOut(
         id=row.id,
         employee_id=row.employee_id,
@@ -298,6 +314,9 @@ def _employee_out(row: ReviewEmployee) -> ReviewEmployeeOut:
         email_origin=origin,
         email_origin_label=EMPLOYEE_EMAIL_ORIGINS.get(origin, origin) if origin else None,
         email_available=bool(row.email),
+        email_verified=verified,
+        email_verification_label="Verified" if verified else "Unverified",
+        notification_eligible=eligible,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -481,6 +500,7 @@ def create_employee(db: Session, request: ReviewEmployeeCreate, actor: Actor) ->
         functional_area=functional_area,
         email=email,
         email_origin="manual" if email else None,
+        email_verified=False,
         created_at=actor.now,
         created_by=actor.actor_id,
         updated_at=actor.now,
@@ -574,8 +594,14 @@ def update_employee(
     row.external_source_id = external_source_id
     row.shift = shift
     row.functional_area = functional_area
+    email_changed = email != row.email
     row.email = email
     row.email_origin = "manual" if email else None
+    if not email:
+        row.email_verified = False
+    elif email_changed:
+        # Manual edits reset verification — syntax alone does not prove the mailbox.
+        row.email_verified = False
     row.updated_at = actor.now
     row.updated_by = actor.actor_id
     new = _employee_snapshot(row)
@@ -977,3 +1003,284 @@ def remove_group_member(
     )
     db.flush()
     return _member_out(row)
+
+
+_VALIDATION_STATUS_LABELS: dict[str, str] = {
+    "ok": "Ready",
+    "ambiguous": "Ambiguous name",
+    "missing_name": "Missing name",
+    "invalid": "Invalid",
+    "duplicate": "Duplicate address",
+    "has_email": "Already has email",
+}
+
+
+def preview_generate_missing_emails(db: Session) -> GenerateMissingEmailsPreviewOut:
+    """Preview LCY-convention emails for roster rows that currently lack an address.
+
+    Does not write. Does not send notifications.
+    """
+    rows = list(
+        db.scalars(
+            select(ReviewEmployee)
+            .where(ReviewEmployee.email.is_(None))
+            .order_by(ReviewEmployee.last_name, ReviewEmployee.first_name, ReviewEmployee.id)
+        ).all()
+    )
+    occupied = {
+        email
+        for email in db.scalars(
+            select(ReviewEmployee.email).where(ReviewEmployee.email.is_not(None))
+        ).all()
+        if email
+    }
+    proposed_in_batch: dict[str, int] = {}
+    preview_rows: list[GenerateMissingEmailsPreviewRowOut] = []
+    proposable = 0
+    ambiguous = 0
+    conflict = 0
+
+    for row in rows:
+        proposal = propose_lcy_email(first_name=row.first_name, last_name=row.last_name)
+        status = proposal.status
+        reason = proposal.reason
+        proposed = proposal.email
+        selectable = False
+
+        if status == "ok" and proposed:
+            if proposed in occupied:
+                status = "duplicate"
+                reason = "Another roster employee already uses this address."
+                conflict += 1
+            elif proposed in proposed_in_batch:
+                status = "duplicate"
+                reason = (
+                    "Another employee in this preview would receive the same address."
+                )
+                conflict += 1
+            else:
+                proposed_in_batch[proposed] = row.id
+                selectable = True
+                proposable += 1
+        elif status == "ambiguous":
+            ambiguous += 1
+        elif status in {"missing_name", "invalid"}:
+            ambiguous += 1
+
+        preview_rows.append(
+            GenerateMissingEmailsPreviewRowOut(
+                employee_id=row.id,
+                employee_public_id=row.employee_id,
+                employee_number=row.employee_number,
+                full_name=row.full_name,
+                first_name=row.first_name,
+                last_name=row.last_name,
+                existing_email=None,
+                existing_email_origin=None,
+                existing_email_origin_label=None,
+                proposed_email=proposed,
+                validation_status=status,
+                validation_status_label=_VALIDATION_STATUS_LABELS.get(status, status),
+                validation_reason=reason,
+                selectable=selectable,
+            )
+        )
+
+    return GenerateMissingEmailsPreviewOut(
+        total_missing=len(rows),
+        proposable_count=proposable,
+        ambiguous_count=ambiguous,
+        conflict_count=conflict,
+        rows=preview_rows,
+    )
+
+
+def apply_generated_emails(
+    db: Session,
+    request: GenerateMissingEmailsApplyIn,
+    actor: Actor,
+) -> GenerateMissingEmailsApplyOut:
+    """Apply administrator-approved generated emails. Never overwrites existing addresses."""
+    results: list[GenerateMissingEmailApplyResultOut] = []
+    applied = 0
+    skipped = 0
+    change_set = uuid.uuid4()
+    claimed_in_batch: set[str] = set()
+
+    for item in request.items:
+        row = db.get(ReviewEmployee, item.employee_id, with_for_update=True)
+        if row is None:
+            skipped += 1
+            results.append(
+                GenerateMissingEmailApplyResultOut(
+                    employee_id=item.employee_id,
+                    full_name="(unknown)",
+                    email=None,
+                    outcome="not_found",
+                    outcome_label="Not found",
+                    detail="Employee was not found on the roster.",
+                )
+            )
+            continue
+
+        if row.email:
+            skipped += 1
+            results.append(
+                GenerateMissingEmailApplyResultOut(
+                    employee_id=row.id,
+                    full_name=row.full_name,
+                    email=row.email,
+                    outcome="skipped_has_email",
+                    outcome_label="Already has email",
+                    detail="Existing addresses are never overwritten by generation.",
+                )
+            )
+            continue
+
+        try:
+            email = _parse_email(item.email)
+        except RosterRuleError as error:
+            skipped += 1
+            results.append(
+                GenerateMissingEmailApplyResultOut(
+                    employee_id=row.id,
+                    full_name=row.full_name,
+                    email=None,
+                    outcome="invalid",
+                    outcome_label="Invalid email",
+                    detail=error.message,
+                )
+            )
+            continue
+
+        if email is None:
+            skipped += 1
+            results.append(
+                GenerateMissingEmailApplyResultOut(
+                    employee_id=row.id,
+                    full_name=row.full_name,
+                    email=None,
+                    outcome="invalid",
+                    outcome_label="Invalid email",
+                    detail="Email address is required.",
+                )
+            )
+            continue
+
+        if email in claimed_in_batch:
+            skipped += 1
+            results.append(
+                GenerateMissingEmailApplyResultOut(
+                    employee_id=row.id,
+                    full_name=row.full_name,
+                    email=email,
+                    outcome="duplicate",
+                    outcome_label="Duplicate address",
+                    detail="This address was already claimed in this apply batch.",
+                )
+            )
+            continue
+
+        conflict = db.scalar(
+            select(ReviewEmployee.id).where(
+                ReviewEmployee.email == email,
+                ReviewEmployee.id != row.id,
+            )
+        )
+        if conflict is not None:
+            skipped += 1
+            results.append(
+                GenerateMissingEmailApplyResultOut(
+                    employee_id=row.id,
+                    full_name=row.full_name,
+                    email=email,
+                    outcome="duplicate",
+                    outcome_label="Duplicate address",
+                    detail="Another roster employee already uses this address.",
+                )
+            )
+            continue
+
+        old = _employee_snapshot(row)
+        # Preserve identity: UUID, OH external id, shift, function untouched.
+        row.email = email
+        row.email_origin = "generated"
+        row.email_verified = False
+        row.updated_at = actor.now
+        row.updated_by = actor.actor_id
+        claimed_in_batch.add(email)
+        _audit(
+            db,
+            actor=actor,
+            change_set_id=change_set,
+            action="update",
+            entity_type=EMPLOYEE_ENTITY,
+            entity_key=_employee_key(row.id),
+            old_value=old,
+            new_value=_employee_snapshot(row),
+        )
+        applied += 1
+        results.append(
+            GenerateMissingEmailApplyResultOut(
+                employee_id=row.id,
+                full_name=row.full_name,
+                email=email,
+                outcome="applied",
+                outcome_label="Applied",
+                detail="Generated address saved as unverified. No notification was sent.",
+            )
+        )
+
+    db.flush()
+    return GenerateMissingEmailsApplyOut(
+        applied_count=applied,
+        skipped_count=skipped,
+        results=results,
+    )
+
+
+def verify_employee_email(
+    db: Session,
+    employee_pk: int,
+    *,
+    confirm: bool,
+    actor: Actor,
+) -> ReviewEmployeeOut:
+    """Mark a roster email verified after administrator confirmation.
+
+    Does not send mail. Verification is independent of syntactic validity.
+    """
+    if not confirm:
+        raise RosterRuleError(
+            "confirmation_required",
+            "Set confirm=true after confirming the mailbox exists.",
+            field="confirm",
+        )
+    row = db.get(ReviewEmployee, employee_pk, with_for_update=True)
+    if row is None:
+        raise EmployeeNotFoundError(employee_pk)
+    if not row.email:
+        raise RosterRuleError(
+            "email_missing",
+            "This employee has no email address to verify.",
+            field="email",
+        )
+    if row.email_verified:
+        return _employee_out(row)
+
+    old = _employee_snapshot(row)
+    row.email_verified = True
+    row.updated_at = actor.now
+    row.updated_by = actor.actor_id
+    _audit(
+        db,
+        actor=actor,
+        change_set_id=uuid.uuid4(),
+        action="update",
+        entity_type=EMPLOYEE_ENTITY,
+        entity_key=_employee_key(row.id),
+        old_value=old,
+        new_value=_employee_snapshot(row),
+    )
+    db.flush()
+    return _employee_out(row)

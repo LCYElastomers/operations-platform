@@ -293,6 +293,9 @@ class ReviewEmployeeAssignmentOut(CamelModel):
     status_changed_at: dt.datetime
     email: str | None = None
     email_available: bool = False
+    email_origin: str | None = None
+    email_verified: bool = False
+    notification_eligible: bool = False
     notification_status: str = "not_requested"
     notification_status_label: str = "Not requested"
     notified_email: str | None = None
@@ -421,6 +424,9 @@ class AssignmentPreviewEmployeeOut(CamelModel):
     functional_area: str | None = None
     email: str | None = None
     email_available: bool = False
+    email_origin: str | None = None
+    email_verified: bool = False
+    notification_eligible: bool = False
     active: bool = True
 
 
@@ -429,6 +435,7 @@ class AssignmentPreviewOut(CamelModel):
     unique_employee_count: int = 0
     with_email_count: int = 0
     without_email_count: int = 0
+    unverified_generated_count: int = 0
     assignment_date: str | None = None
     due_date: str | None = None
     employees: list[AssignmentPreviewEmployeeOut] = Field(default_factory=list)
@@ -1119,12 +1126,72 @@ class ReviewEmployeeOut(CamelModel):
     email_origin: str | None = None
     email_origin_label: str | None = None
     email_available: bool = False
+    email_verified: bool = False
+    email_verification_label: str = "Unverified"
+    notification_eligible: bool = False
     created_at: dt.datetime
     updated_at: dt.datetime
 
 
 class ReviewEmployeeListOut(CamelModel):
     employees: list[ReviewEmployeeOut]
+
+
+class GenerateMissingEmailsPreviewRowOut(CamelModel):
+    employee_id: int
+    employee_public_id: uuid.UUID
+    employee_number: str | None = None
+    full_name: str
+    first_name: str | None = None
+    last_name: str | None = None
+    existing_email: str | None = None
+    existing_email_origin: str | None = None
+    existing_email_origin_label: str | None = None
+    proposed_email: str | None = None
+    validation_status: str
+    validation_status_label: str
+    validation_reason: str | None = None
+    selectable: bool = False
+
+
+class GenerateMissingEmailsPreviewOut(CamelModel):
+    total_missing: int = 0
+    proposable_count: int = 0
+    ambiguous_count: int = 0
+    conflict_count: int = 0
+    rows: list[GenerateMissingEmailsPreviewRowOut] = Field(default_factory=list)
+
+
+class GenerateMissingEmailApplyItemIn(CamelModel):
+    employee_id: int = Field(alias="employeeId")
+    email: str = Field(min_length=3, max_length=MAX_EMPLOYEE_EMAIL)
+
+
+class GenerateMissingEmailsApplyIn(CamelModel):
+    items: list[GenerateMissingEmailApplyItemIn] = Field(min_length=1)
+
+
+class GenerateMissingEmailApplyResultOut(CamelModel):
+    employee_id: int
+    full_name: str
+    email: str | None = None
+    outcome: str
+    outcome_label: str
+    detail: str | None = None
+
+
+class GenerateMissingEmailsApplyOut(CamelModel):
+    applied_count: int = 0
+    skipped_count: int = 0
+    results: list[GenerateMissingEmailApplyResultOut] = Field(default_factory=list)
+
+
+class VerifyEmployeeEmailIn(CamelModel):
+    confirm: bool = False
+
+
+class VerifyEmployeeEmailOut(CamelModel):
+    employee: ReviewEmployeeOut
 
 
 def _compat_employee_name_parts(data: Any) -> Any:
@@ -1223,6 +1290,7 @@ class ConfirmAssignmentsNotifyOut(CamelModel):
     selected_count: int
     with_email_count: int
     paper_distribution_count: int
+    unverified_generated_count: int = 0
     queued_count: int
     skipped_count: int
     sharepoint_url: str | None = None
