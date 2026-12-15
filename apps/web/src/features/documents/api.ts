@@ -1182,6 +1182,222 @@ export function fetchReviewTracker(options?: {
   );
 }
 
+export type ReviewPlanBoardFilter =
+  | "all"
+  | "due_14"
+  | "due_30"
+  | "overdue"
+  | "unplanned"
+  | "draft"
+  | "ready"
+  | "active_reviews";
+
+export type ReviewPlanBoardRow = {
+  key: string;
+  kind: "unplanned" | "plan" | "active_review";
+  documentId: number;
+  documentNumber: string;
+  documentTitle: string;
+  dueNext: string | null;
+  reviewCompliance: string;
+  reviewComplianceLabel: string;
+  daysUntilDue: number | null;
+  daysOverdue: number | null;
+  sharepointUrl: string | null;
+  planId: number | null;
+  planStatus: string | null;
+  planStatusLabel: string | null;
+  tentativeAssignmentDate: string | null;
+  tentativeDueDate: string | null;
+  coordinatorUserId: string | null;
+  coordinatorName: string | null;
+  selectionLabels: string[];
+  proposedReviewerCount: number | null;
+  packetStatus: string;
+  packetStatusLabel: string;
+  openReviewId: number | null;
+  openReviewStatus: string | null;
+  primaryAction: string;
+  primaryActionLabel: string;
+};
+
+export type ReviewPlan = {
+  id: number;
+  documentId: number;
+  documentNumber: string;
+  documentTitle: string;
+  documentRevision: string | null;
+  documentRevisionLabel: string;
+  departmentCode: string;
+  sharepointUrl: string | null;
+  dueNext: string | null;
+  reviewCompliance: string | null;
+  reviewComplianceLabel: string | null;
+  daysUntilDue: number | null;
+  daysOverdue: number | null;
+  coordinatorUserId: string;
+  coordinatorName: string;
+  tentativeAssignmentDate: string;
+  tentativeDueDate: string;
+  planningRemarks: string | null;
+  status: "draft" | "ready" | "active" | "canceled" | string;
+  statusLabel: string;
+  selection: {
+    groupIds: number[];
+    shifts: string[];
+    functions: string[];
+    shiftFunctionPairs: { shift: string; function: string }[];
+    employeeIds: number[];
+  };
+  selectionLabels: string[];
+  proposedReviewerCount: number;
+  emailReadyCount: number;
+  missingEmailCount: number;
+  openReviewId: number | null;
+  openReviewWarning: boolean;
+  packetStatus: string;
+  packetStatusLabel: string;
+  activatedAt: string | null;
+  activatedReviewId: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function fetchReviewPlanBoard(
+  filter: ReviewPlanBoardFilter = "all",
+): Promise<{ rows: ReviewPlanBoardRow[]; counts: Record<string, number> }> {
+  const params = new URLSearchParams();
+  params.set("filter", filter);
+  return apiGet(`/api/v1/documents/review-plans/board?${params.toString()}`);
+}
+
+export function fetchReviewPlan(planId: number): Promise<ReviewPlan> {
+  return apiGet(`/api/v1/documents/review-plans/${planId}`);
+}
+
+export function createReviewPlan(body: {
+  documentId: number;
+  coordinatorUserId: string;
+  tentativeAssignmentDate?: string | null;
+  tentativeDueDate?: string | null;
+  planningRemarks?: string | null;
+  status?: "draft" | "ready";
+  groupIds?: number[];
+  shifts?: string[];
+  functions?: string[];
+  shiftFunctionPairs?: { shift: string; function: string }[];
+  employeeIds?: number[];
+}): Promise<ReviewPlan> {
+  return apiSend("POST", "/api/v1/documents/review-plans", body);
+}
+
+export function updateReviewPlan(
+  planId: number,
+  body: {
+    coordinatorUserId?: string | null;
+    tentativeAssignmentDate?: string | null;
+    tentativeDueDate?: string | null;
+    planningRemarks?: string | null;
+    status?: "draft" | "ready";
+    groupIds?: number[];
+    shifts?: string[];
+    functions?: string[];
+    shiftFunctionPairs?: { shift: string; function: string }[];
+    employeeIds?: number[];
+  },
+): Promise<ReviewPlan> {
+  return apiSend("PATCH", `/api/v1/documents/review-plans/${planId}`, body);
+}
+
+export function cancelReviewPlan(planId: number): Promise<ReviewPlan> {
+  return apiSend("POST", `/api/v1/documents/review-plans/${planId}/cancel`, {});
+}
+
+export function activateReviewPlan(
+  planId: number,
+  body: { confirmed: boolean; notify?: boolean },
+): Promise<DocumentReview> {
+  return apiSend("POST", `/api/v1/documents/review-plans/${planId}/activate`, body);
+}
+
+export async function previewReviewPlanPdf(
+  planId: number,
+  options?: { extraFeedbackPages?: number },
+): Promise<void> {
+  const params = new URLSearchParams();
+  params.set("disposition", "inline");
+  if (options?.extraFeedbackPages != null) {
+    params.set("extraFeedbackPages", String(options.extraFeedbackPages));
+  }
+  const response = await fetch(
+    `/api/v1/documents/review-plans/${planId}/pdf?${params.toString()}`,
+    { credentials: "include", headers: { ...APP_HEADER } },
+  );
+  if (!response.ok) {
+    let detail: { message?: string } | undefined;
+    try {
+      detail = (await response.json()).detail;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(
+      response.status,
+      detail?.message ?? "Planning preview failed.",
+      detail,
+    );
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    URL.revokeObjectURL(url);
+    throw new ApiError(0, "Pop-up blocked. Allow pop-ups to preview the planning packet.");
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function downloadReviewPlanPdf(
+  planId: number,
+  options?: { extraFeedbackPages?: number },
+): Promise<string> {
+  const params = new URLSearchParams();
+  params.set("disposition", "attachment");
+  if (options?.extraFeedbackPages != null) {
+    params.set("extraFeedbackPages", String(options.extraFeedbackPages));
+  }
+  const response = await fetch(
+    `/api/v1/documents/review-plans/${planId}/pdf?${params.toString()}`,
+    { credentials: "include", headers: { ...APP_HEADER } },
+  );
+  if (!response.ok) {
+    let detail: { message?: string } | undefined;
+    try {
+      detail = (await response.json()).detail;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(
+      response.status,
+      detail?.message ?? "Planning download failed.",
+      detail,
+    );
+  }
+  const blob = await response.blob();
+  const filename =
+    /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ??
+    `plan-${planId}-preview.pdf`;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}
+
 export function fetchReviewHistory(options?: {
   departmentScope?: DepartmentScope;
   limit?: number;

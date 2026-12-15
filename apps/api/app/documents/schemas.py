@@ -625,6 +625,136 @@ class ReviewTrackerOut(CamelModel):
     items: list[ReviewTrackerItemOut]
 
 
+REVIEW_PLAN_STATUSES = ("draft", "ready", "active", "canceled")
+ReviewPlanStatus = Literal["draft", "ready", "active", "canceled"]
+ReviewPlanBoardFilter = Literal[
+    "all",
+    "due_14",
+    "due_30",
+    "overdue",
+    "unplanned",
+    "draft",
+    "ready",
+    "active_reviews",
+]
+
+
+class ReviewPlanSelectionIn(AssignmentSelectionIn):
+    """Proposed roster selection stored on a plan (no snapshots until activation)."""
+
+
+class ReviewPlanCreate(CamelModel):
+    document_id: int = Field(ge=1)
+    coordinator_user_id: str = Field(min_length=1, max_length=64)
+    tentative_assignment_date: dt.date | None = None
+    tentative_due_date: dt.date | None = None
+    planning_remarks: str | None = Field(default=None, max_length=5000)
+    status: ReviewPlanStatus = "draft"
+    group_ids: list[int] = Field(default_factory=list, max_length=50)
+    shifts: list[str] = Field(default_factory=list, max_length=8)
+    functions: list[str] = Field(default_factory=list, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] = Field(
+        default_factory=list, max_length=50
+    )
+    employee_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class ReviewPlanUpdate(CamelModel):
+    coordinator_user_id: str | None = Field(default=None, min_length=1, max_length=64)
+    tentative_assignment_date: dt.date | None = None
+    tentative_due_date: dt.date | None = None
+    planning_remarks: str | None = Field(default=None, max_length=5000)
+    status: ReviewPlanStatus | None = None
+    group_ids: list[int] | None = Field(default=None, max_length=50)
+    shifts: list[str] | None = Field(default=None, max_length=8)
+    functions: list[str] | None = Field(default=None, max_length=8)
+    shift_function_pairs: list[ShiftFunctionPairIn] | None = Field(
+        default=None, max_length=50
+    )
+    employee_ids: list[int] | None = Field(default=None, max_length=200)
+
+
+class ReviewPlanActivateIn(CamelModel):
+    confirmed: bool
+    notify: bool = True
+
+
+class ReviewPlanOut(CamelModel):
+    id: int
+    document_id: int
+    document_number: str
+    document_title: str
+    document_revision: str | None = None
+    document_revision_label: str
+    department_code: str
+    sharepoint_url: str | None = None
+    due_next: dt.date | None = None
+    review_compliance: str | None = None
+    review_compliance_label: str | None = None
+    days_until_due: int | None = None
+    days_overdue: int | None = None
+    coordinator_user_id: str
+    coordinator_name: str
+    tentative_assignment_date: dt.date
+    tentative_due_date: dt.date
+    planning_remarks: str | None = None
+    status: str
+    status_label: str
+    selection: AssignmentSelectionIn
+    selection_labels: list[str] = Field(default_factory=list)
+    proposed_reviewer_count: int = 0
+    email_ready_count: int = 0
+    missing_email_count: int = 0
+    open_review_id: int | None = None
+    open_review_warning: bool = False
+    packet_status: str = "planning_preview"
+    packet_status_label: str = "Planning preview available"
+    activated_at: dt.datetime | None = None
+    activated_review_id: int | None = None
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+class ReviewPlanListOut(CamelModel):
+    plans: list[ReviewPlanOut]
+
+
+class ReviewPlanBoardRowOut(CamelModel):
+    """Unified Production planning queue row (document and/or plan)."""
+
+    key: str
+    kind: Literal["unplanned", "plan", "active_review"]
+    document_id: int
+    document_number: str
+    document_title: str
+    due_next: dt.date | None = None
+    review_compliance: str
+    review_compliance_label: str
+    days_until_due: int | None = None
+    days_overdue: int | None = None
+    sharepoint_url: str | None = None
+    plan_id: int | None = None
+    plan_status: str | None = None
+    plan_status_label: str | None = None
+    tentative_assignment_date: dt.date | None = None
+    tentative_due_date: dt.date | None = None
+    coordinator_user_id: str | None = None
+    coordinator_name: str | None = None
+    selection_labels: list[str] = Field(default_factory=list)
+    proposed_reviewer_count: int | None = None
+    packet_status: str
+    packet_status_label: str
+    open_review_id: int | None = None
+    open_review_status: str | None = None
+    primary_action: str
+    primary_action_label: str
+
+
+class ReviewPlanBoardOut(CamelModel):
+    rows: list[ReviewPlanBoardRowOut]
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
 class EligibleReviewerOut(CamelModel):
     id: str
     name: str

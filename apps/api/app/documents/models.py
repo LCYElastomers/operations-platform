@@ -1073,6 +1073,71 @@ class ReviewRoundSopCopy(Base):
     review_round: Mapped[DocumentReviewRound] = relationship(back_populates="sop_copy")
 
 
+class DocumentReviewPlan(Base):
+    """Production SOP planned review (not a formal ``DocumentReview``).
+
+    Draft/ready plans capture coordinator, dates, and proposed roster selection.
+    Activation creates the formal review + Round 1 snapshots in one transaction.
+    """
+
+    __tablename__ = "document_review_plans"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'ready', 'active', 'canceled')",
+            name="status",
+        ),
+        CheckConstraint(
+            "char_length(btrim(coordinator_user_id)) BETWEEN 1 AND 64",
+            name="coordinator_user_id",
+        ),
+        CheckConstraint(
+            "tentative_due_date >= tentative_assignment_date",
+            name="tentative_due_after_assignment",
+        ),
+        CheckConstraint(
+            "(status = 'active' AND activated_at IS NOT NULL AND activated_review_id IS NOT NULL) "
+            "OR (status <> 'active' AND activated_at IS NULL AND activated_review_id IS NULL)",
+            name="activation_consistency",
+        ),
+        CheckConstraint(
+            "planning_remarks IS NULL OR char_length(btrim(planning_remarks)) BETWEEN 1 AND 5000",
+            name="planning_remarks",
+        ),
+        Index("ix_document_review_plans_document_id", "document_id"),
+        Index("ix_document_review_plans_status", "status"),
+        Index("ix_document_review_plans_activated_review_id", "activated_review_id"),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.controlled_documents.id"),
+        nullable=False,
+    )
+    coordinator_user_id: Mapped[str] = mapped_column(Text, nullable=False)
+    tentative_assignment_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    tentative_due_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    selection: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    planning_remarks: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    activated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    activated_review_id: Mapped[int | None] = mapped_column(
+        ForeignKey(f"{DOCUMENTS_SCHEMA}.document_reviews.id")
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+    document: Mapped[ControlledDocument] = relationship()
+
+
 class ReviewGroupAssignment(Base):
     """Group assigned to one review round with a frozen group snapshot.
 

@@ -42,6 +42,7 @@ from app.documents import (
     packet_template_service,
     register_service,
     review_export,
+    review_plan_service,
     review_round_service,
     review_service,
     roster_service,
@@ -127,6 +128,12 @@ from app.documents.schemas import (
     ReviewRoundAssignees,
     ReviewRoundCreate,
     ReviewRoundFollowUp,
+    ReviewPlanActivateIn,
+    ReviewPlanBoardOut,
+    ReviewPlanCreate,
+    ReviewPlanListOut,
+    ReviewPlanOut,
+    ReviewPlanUpdate,
     ReviewRoundSopCopyOut,
     ReviewRoundSopUploadIn,
     ReviewTrackerOut,
@@ -227,6 +234,8 @@ def _write_error(error: Exception) -> HTTPException:
         return _error(status.HTTP_404_NOT_FOUND, "document_not_found", "No such document.")
     if isinstance(error, review_service.ReviewNotFoundError):
         return _error(status.HTTP_404_NOT_FOUND, "review_not_found", "No such review.")
+    if isinstance(error, review_plan_service.ReviewPlanNotFoundError):
+        return _error(status.HTTP_404_NOT_FOUND, "review_plan_not_found", "No such review plan.")
     if isinstance(error, register_service.DocumentConflictError):
         return _error(
             status.HTTP_409_CONFLICT,
@@ -252,6 +261,8 @@ def _write_error(error: Exception) -> HTTPException:
             assignment_service.AssignmentRuleError,
             packet_template_service.PacketTemplateRuleError,
             packet_evidence_service.PacketEvidenceError,
+            review_plan_service.ReviewPlanError,
+            assignment_selection.SelectionRuleError,
         ),
     ):
         return _error(
@@ -1112,6 +1123,166 @@ def list_eligible_reviewers(
 ) -> EligibleReviewerListOut:
     """Active users with effective ``documentControl.review`` permission."""
     return review_service.list_eligible_reviewers(db, q=q)
+
+
+@router.get("/review-plans/board", response_model=ReviewPlanBoardOut)
+def get_review_plan_board(
+    _viewer: Viewer,
+    db: Db,
+    filter: Annotated[str, Query()] = "all",
+) -> ReviewPlanBoardOut:
+    """Production SOP planned-review queue (documents + plans + open reviews)."""
+    allowed = {
+        "all",
+        "due_14",
+        "due_30",
+        "overdue",
+        "unplanned",
+        "draft",
+        "ready",
+        "active_reviews",
+    }
+    board_filter = filter.strip().lower()
+    if board_filter not in allowed:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_filter",
+            "Unknown planning board filter.",
+            field="filter",
+        )
+    return review_plan_service.planning_board(db, board_filter=board_filter)
+
+
+@router.get("/review-plans", response_model=ReviewPlanListOut)
+def list_review_plans(
+    _viewer: Viewer,
+    db: Db,
+    status: Annotated[str | None, Query()] = None,
+) -> ReviewPlanListOut:
+    return review_plan_service.list_plans(db, status=status)
+
+
+@router.post(
+    "/review-plans",
+    response_model=ReviewPlanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_review_plan(
+    manager: ReviewManager, db: Db, body: ReviewPlanCreate
+) -> ReviewPlanOut:
+    try:
+        return _commit(db, review_plan_service.create_plan(db, body, _actor(manager)))
+    except (
+        review_plan_service.ReviewPlanError,
+        review_service.ReviewRuleError,
+        assignment_selection.SelectionRuleError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.get("/review-plans/{plan_id}", response_model=ReviewPlanOut)
+def get_review_plan(_viewer: Viewer, db: Db, plan_id: int) -> ReviewPlanOut:
+    try:
+        return review_plan_service.get_plan(db, plan_id)
+    except review_plan_service.ReviewPlanNotFoundError as error:
+        raise _write_error(error) from error
+
+
+@router.patch("/review-plans/{plan_id}", response_model=ReviewPlanOut)
+def update_review_plan(
+    manager: ReviewManager, db: Db, plan_id: int, body: ReviewPlanUpdate
+) -> ReviewPlanOut:
+    try:
+        return _commit(db, review_plan_service.update_plan(db, plan_id, body, _actor(manager)))
+    except (
+        review_plan_service.ReviewPlanNotFoundError,
+        review_plan_service.ReviewPlanError,
+        review_service.ReviewRuleError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/review-plans/{plan_id}/cancel", response_model=ReviewPlanOut)
+def cancel_review_plan(
+    manager: ReviewManager, db: Db, plan_id: int
+) -> ReviewPlanOut:
+    try:
+        return _commit(db, review_plan_service.cancel_plan(db, plan_id, _actor(manager)))
+    except (
+        review_plan_service.ReviewPlanNotFoundError,
+        review_plan_service.ReviewPlanError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post("/review-plans/{plan_id}/activate", response_model=DocumentReviewOut)
+def activate_review_plan(
+    manager: ReviewManager, db: Db, plan_id: int, body: ReviewPlanActivateIn
+) -> DocumentReviewOut:
+    """Atomic Start Review: formal review + Round 1 snapshots + optional notify."""
+    try:
+        return _commit(
+            db, review_plan_service.activate_plan(db, plan_id, body, _actor(manager))
+        )
+    except (
+        review_plan_service.ReviewPlanNotFoundError,
+        review_plan_service.ReviewPlanError,
+        review_service.ReviewRuleError,
+        assignment_selection.SelectionRuleError,
+        assignment_service.AssignmentRuleError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.get(
+    "/review-plans/{plan_id}/pdf",
+    responses={
+        200: {"content": {"application/pdf": {}}},
+        404: {"description": "No such plan"},
+        422: {"description": "Preview unavailable"},
+    },
+)
+def download_review_plan_pdf(
+    exporter: Exporter,
+    db: Db,
+    plan_id: int,
+    extra_feedback_pages: Annotated[
+        int, Query(alias="extraFeedbackPages", ge=0, le=10)
+    ] = 0,
+    disposition: Annotated[str, Query()] = "inline",
+) -> Response:
+    """Planning packet preview (watermarked). Does not create a review or queue email."""
+    ensure(exporter, Permission.DOCUMENT_CONTROL_VIEW, Permission.DOCUMENT_CONTROL_EXPORT)
+    disp = disposition.strip().lower()
+    if disp not in {"attachment", "inline"}:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_disposition",
+            "Disposition must be attachment or inline.",
+        )
+    try:
+        body, filename = review_plan_service.render_planning_packet(
+            db,
+            plan_id,
+            extra_feedback_pages=extra_feedback_pages,
+        )
+    except review_plan_service.ReviewPlanNotFoundError as error:
+        raise _write_error(error) from error
+    except review_plan_service.ReviewPlanError as error:
+        raise _write_error(error) from error
+    return Response(
+        content=body,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disp}; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get(

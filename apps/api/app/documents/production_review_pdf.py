@@ -80,6 +80,7 @@ class ProductionFormContext:
     extra_feedback_pages: int = 0
     template: PacketTemplateSettings = field(default_factory=PacketTemplateSettings)
     is_sample: bool = False
+    planning_preview: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,11 +133,17 @@ def _wrap(c: canvas.Canvas, text: str, width: float, font: str, size: float) -> 
 
 
 def build_production_forms_filename(
-    document_number: str, *, round_number: int, is_sample: bool = False
+    document_number: str,
+    *,
+    round_number: int,
+    is_sample: bool = False,
+    planning_preview: bool = False,
 ) -> str:
     safe = _UNSAFE.sub("-", document_number.strip()).strip("-") or "document"
     if is_sample:
         return f"{safe}-TEMPLATE-PREVIEW.pdf"
+    if planning_preview:
+        return f"{safe}-PLANNING-PREVIEW.pdf"
     return f"{safe}-production-forms-round-{round_number}.pdf"
 
 
@@ -202,7 +209,12 @@ class _ProductionPdf:
         c.setFont("Helvetica", 7.5)
         c.setFillColor(MUTED)
         label = self.template.packet_title.strip() or "Annual Operating Procedure Review"
-        prefix = "SAMPLE / TEMPLATE PREVIEW - " if self.ctx.is_sample else ""
+        if self.ctx.is_sample:
+            prefix = "SAMPLE / TEMPLATE PREVIEW - "
+        elif self.ctx.planning_preview:
+            prefix = "PLANNING PREVIEW - REVIEW NOT STARTED - "
+        else:
+            prefix = ""
         c.drawString(self.left, MARGIN_BOTTOM - 12, f"LCY Elastomers, LP - {prefix}{label}"[:90])
         c.drawRightString(self.right, MARGIN_BOTTOM - 12, f"Page {self.page} of {total}")
 
@@ -235,7 +247,11 @@ class _ProductionPdf:
         c.drawString(self.left + box_w + 8, self.y - 16, title[:70])
 
     def _draw_sample_banner(self) -> None:
-        if not self.ctx.is_sample:
+        if self.ctx.is_sample:
+            message = "SAMPLE / TEMPLATE PREVIEW - NOT A LIVE REVIEW - NO RECORDS CREATED"
+        elif self.ctx.planning_preview:
+            message = "PLANNING PREVIEW - REVIEW NOT STARTED"
+        else:
             return
         c = self.c
         height = 22
@@ -248,7 +264,7 @@ class _ProductionPdf:
         c.drawCentredString(
             self.left + self.content_w / 2,
             self.y - 14,
-            "SAMPLE / TEMPLATE PREVIEW - NOT A LIVE REVIEW - NO RECORDS CREATED",
+            message,
         )
         self.y -= height + 8
 
@@ -325,7 +341,12 @@ class _ProductionPdf:
             c = self.c
             c.setFont("Helvetica-Oblique", 9)
             c.setFillColor(MUTED)
-            sample = "SAMPLE - " if self.ctx.is_sample else ""
+            if self.ctx.is_sample:
+                sample = "SAMPLE - "
+            elif self.ctx.planning_preview:
+                sample = "PLANNING - "
+            else:
+                sample = ""
             c.drawString(
                 self.left,
                 self.y,
@@ -611,6 +632,7 @@ def render_production_review_forms(ctx: ProductionFormContext) -> ProductionPdfR
             ctx.document_number,
             round_number=ctx.round_number,
             is_sample=ctx.is_sample,
+            planning_preview=ctx.planning_preview,
         ),
         page_count=total,
     )
