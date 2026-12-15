@@ -26,6 +26,7 @@ import {
   createReviewRound,
   downloadReviewPdf,
   fetchDocumentReviews,
+  fetchProductionPacketTemplate,
   fetchReview,
   fetchReviewEmployeeReference,
   fetchReviewGroupReference,
@@ -215,6 +216,12 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
   const [packetRoundId, setPacketRoundId] = useState<number | null>(null);
   const [extraFeedbackPages, setExtraFeedbackPages] = useState(0);
   const [packetBusy, setPacketBusy] = useState<string | null>(null);
+
+  const packetTemplate = useQuery({
+    queryKey: ["documents", "review-packet-template", "production"],
+    queryFn: fetchProductionPacketTemplate,
+    enabled: canExport,
+  });
 
   const reviewQuery = useQuery({
     queryKey: ["documents", "reviews", reviewId],
@@ -896,7 +903,9 @@ export function DocumentsReviewDetailPage({ reviewId }: { reviewId: number }) {
               }}
               onPreparePacket={() => {
                 setPacketRoundId(round.id);
-                setExtraFeedbackPages(0);
+                setExtraFeedbackPages(
+                  packetTemplate.data?.defaultExtraFeedbackPages ?? 0,
+                );
                 setPacketBusy(null);
               }}
               onRemoveGroup={(groupId) => removeGroup.mutate(groupId)}

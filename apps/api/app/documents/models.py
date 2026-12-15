@@ -756,6 +756,81 @@ class ReviewEmployee(Base):
     memberships: Mapped[list["ReviewGroupMember"]] = relationship(back_populates="employee")
 
 
+class ReviewPacketTemplate(Base):
+    """Singleton-style layout settings for printable Production review packets.
+
+    Code ``production`` is the approved template used by live packet generation.
+    Historical reviews and previously generated PDFs are not rewritten.
+    """
+
+    __tablename__ = "review_packet_templates"
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_review_packet_templates_code"),
+        CheckConstraint(r"code ~ '^[a-z][a-z0-9_]{0,31}$'", name="code"),
+        CheckConstraint(
+            "char_length(btrim(packet_title)) BETWEEN 1 AND 200",
+            name="packet_title",
+        ),
+        CheckConstraint(
+            "review_instructions IS NULL OR char_length(review_instructions) <= 2000",
+            name="review_instructions",
+        ),
+        CheckConstraint(
+            "feedback_entries_per_page BETWEEN 1 AND 20",
+            name="feedback_entries_per_page",
+        ),
+        CheckConstraint(
+            "default_extra_feedback_pages BETWEEN 0 AND 10",
+            name="default_extra_feedback_pages",
+        ),
+        {"schema": DOCUMENTS_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    packet_title: Mapped[str] = mapped_column(Text, nullable=False)
+    review_instructions: Mapped[str | None] = mapped_column(Text)
+    show_shift: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    show_employee_name: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    show_employee_number: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    show_signature: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    show_completion_date: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    feedback_entries_per_page: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("11")
+    )
+    default_extra_feedback_pages: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    show_moc_section: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    show_rfc_field: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    show_moc_number_field: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    show_training_id_field: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class ReviewGroup(Base):
     """Configurable SOP review assignment group (shift × function).
 

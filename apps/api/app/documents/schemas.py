@@ -1365,3 +1365,50 @@ class ReviewGroupDetailOut(ReviewGroupOut):
 
 class ReviewGroupMemberAdd(CamelModel):
     employee_id: int = Field(ge=1)
+
+
+class ReviewPacketTemplateOut(CamelModel):
+    id: int
+    code: str
+    packet_title: str
+    review_instructions: str | None = None
+    show_shift: bool = True
+    show_employee_name: bool = True
+    show_employee_number: bool = True
+    show_signature: bool = True
+    show_completion_date: bool = True
+    feedback_entries_per_page: int = 11
+    default_extra_feedback_pages: int = 0
+    show_moc_section: bool = True
+    show_rfc_field: bool = True
+    show_moc_number_field: bool = True
+    show_training_id_field: bool = True
+    updated_at: dt.datetime
+    updated_by: str
+
+
+class ReviewPacketTemplateUpdate(CamelModel):
+    packet_title: str = Field(min_length=1, max_length=200)
+    review_instructions: str | None = Field(default=None, max_length=2000)
+    show_shift: bool = True
+    show_employee_name: bool = True
+    show_employee_number: bool = True
+    show_signature: bool = True
+    show_completion_date: bool = True
+    feedback_entries_per_page: int = Field(default=11, ge=1, le=20)
+    default_extra_feedback_pages: int = Field(default=0, ge=0, le=10)
+    show_moc_section: bool = True
+    show_rfc_field: bool = True
+    show_moc_number_field: bool = True
+    show_training_id_field: bool = True
+
+
+class ReviewPacketTemplateResetIn(CamelModel):
+    confirm: bool = False
+
+
+class ReviewPacketTemplatePreviewIn(CamelModel):
+    """Optional draft settings for Preview Changes without saving."""
+
+    draft: ReviewPacketTemplateUpdate | None = None
+    extra_feedback_pages: int | None = Field(default=None, ge=0, le=10)

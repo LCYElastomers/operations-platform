@@ -598,6 +598,150 @@ export function verifyReviewEmployeeEmail(id: number): Promise<ReviewEmployee> {
   });
 }
 
+export type ReviewPacketTemplate = {
+  id: number;
+  code: string;
+  packetTitle: string;
+  reviewInstructions: string | null;
+  showShift: boolean;
+  showEmployeeName: boolean;
+  showEmployeeNumber: boolean;
+  showSignature: boolean;
+  showCompletionDate: boolean;
+  feedbackEntriesPerPage: number;
+  defaultExtraFeedbackPages: number;
+  showMocSection: boolean;
+  showRfcField: boolean;
+  showMocNumberField: boolean;
+  showTrainingIdField: boolean;
+  updatedAt: string;
+  updatedBy: string;
+};
+
+export type ReviewPacketTemplateUpdateInput = {
+  packetTitle: string;
+  reviewInstructions?: string | null;
+  showShift: boolean;
+  showEmployeeName: boolean;
+  showEmployeeNumber: boolean;
+  showSignature: boolean;
+  showCompletionDate: boolean;
+  feedbackEntriesPerPage: number;
+  defaultExtraFeedbackPages: number;
+  showMocSection: boolean;
+  showRfcField: boolean;
+  showMocNumberField: boolean;
+  showTrainingIdField: boolean;
+};
+
+export function fetchProductionPacketTemplate(): Promise<ReviewPacketTemplate> {
+  return apiGet<ReviewPacketTemplate>(
+    "/api/v1/documents/admin/review-packet-templates/production",
+  );
+}
+
+export function updateProductionPacketTemplate(
+  body: ReviewPacketTemplateUpdateInput,
+): Promise<ReviewPacketTemplate> {
+  return apiSend<ReviewPacketTemplate>(
+    "PUT",
+    "/api/v1/documents/admin/review-packet-templates/production",
+    body,
+  );
+}
+
+export function resetProductionPacketTemplate(): Promise<ReviewPacketTemplate> {
+  return apiSend<ReviewPacketTemplate>(
+    "POST",
+    "/api/v1/documents/admin/review-packet-templates/production/reset",
+    { confirm: true },
+  );
+}
+
+async function fetchTemplatePreviewBlob(
+  draft: ReviewPacketTemplateUpdateInput | null,
+  options?: { extraFeedbackPages?: number; disposition?: "inline" | "attachment" },
+): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams();
+  params.set("disposition", options?.disposition ?? "inline");
+  const response = await fetch(
+    `/api/v1/documents/admin/review-packet-templates/production/preview?${params}`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/pdf",
+        "Content-Type": "application/json",
+        ...APP_HEADER,
+      },
+      body: JSON.stringify({
+        draft,
+        extraFeedbackPages: options?.extraFeedbackPages ?? null,
+      }),
+    },
+  );
+  if (!response.ok) {
+    let detail: { error?: string; message?: string } | undefined;
+    try {
+      const body = (await response.json()) as { detail?: { error?: string; message?: string } };
+      detail = body.detail;
+    } catch {
+      detail = undefined;
+    }
+    throw new ApiError(response.status, `Template preview failed: ${response.status}`, detail);
+  }
+  const blob = await response.blob();
+  const filename =
+    /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ??
+    "SAMPLE-SOP-TEMPLATE-PREVIEW.pdf";
+  return { blob, filename };
+}
+
+export async function previewProductionPacketTemplate(
+  draft: ReviewPacketTemplateUpdateInput | null,
+  options?: { extraFeedbackPages?: number },
+): Promise<void> {
+  const { blob } = await fetchTemplatePreviewBlob(draft, {
+    ...options,
+    disposition: "inline",
+  });
+  const url = URL.createObjectURL(blob);
+  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    URL.revokeObjectURL(url);
+    throw new ApiError(0, "Pop-up blocked. Allow pop-ups to preview the template.");
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function printProductionPacketTemplate(
+  draft: ReviewPacketTemplateUpdateInput | null,
+  options?: { extraFeedbackPages?: number },
+): Promise<void> {
+  const { blob } = await fetchTemplatePreviewBlob(draft, {
+    ...options,
+    disposition: "inline",
+  });
+  const url = URL.createObjectURL(blob);
+  const frame = document.createElement("iframe");
+  frame.title = "Review packet template print";
+  frame.style.position = "fixed";
+  frame.style.right = "0";
+  frame.style.bottom = "0";
+  frame.style.width = "0";
+  frame.style.height = "0";
+  frame.style.border = "0";
+  frame.src = url;
+  frame.onload = () => {
+    frame.contentWindow?.focus();
+    frame.contentWindow?.print();
+  };
+  document.body.appendChild(frame);
+  window.setTimeout(() => {
+    frame.remove();
+    URL.revokeObjectURL(url);
+  }, 60_000);
+}
+
 export function fetchReviewGroups(options?: {
   active?: RosterActiveFilter;
   q?: string;

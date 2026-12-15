@@ -21,6 +21,7 @@ import {
   Leaf,
   ListChecks,
   Mail,
+  Printer,
   RefreshCw,
   ScrollText,
   Settings,
@@ -490,6 +491,16 @@ export const navigation: NavSection[] = [
                 requires: { all: ["documentControl.admin"] },
                 description:
                   "Maintain document classifications used on the controlled-document register.",
+              },
+              {
+                id: "document-control-review-packets",
+                label: "Review Packet Templates",
+                href: "/documents/admin/review-packets",
+                icon: Printer,
+                status: "in-development",
+                requires: { all: ["documentControl.admin"] },
+                description:
+                  "Configure and preview printable Production SOP review packet templates independent of active reviews.",
               },
               {
                 id: "document-control-review-groups",

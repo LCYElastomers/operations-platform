@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from reportlab.lib.colors import HexColor, black, white
 from reportlab.lib.pagesizes import letter
@@ -31,12 +31,31 @@ MARGIN_TOP = 0.55 * inch
 MARGIN_BOTTOM = 0.55 * inch
 EMPLOYEE_ROW_H = 22.0
 FEEDBACK_ROW_H = 54.0
-FEEDBACK_ROWS_PER_PAGE = 11
+DEFAULT_FEEDBACK_ENTRIES_PER_PAGE = 11
 MAX_EXTRA_FEEDBACK_PAGES = 10
 # Leave room on page 1 for Day Supervisor / Production Manager / MOC block.
 COVER_PAGE1_RESERVED = 170.0
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+@dataclass(frozen=True, slots=True)
+class PacketTemplateSettings:
+    """Layout settings shared by live packets and template previews."""
+
+    packet_title: str = "Annual Operating Procedure Review"
+    review_instructions: str | None = None
+    show_shift: bool = True
+    show_employee_name: bool = True
+    show_employee_number: bool = True
+    show_signature: bool = True
+    show_completion_date: bool = True
+    feedback_entries_per_page: int = DEFAULT_FEEDBACK_ENTRIES_PER_PAGE
+    default_extra_feedback_pages: int = 0
+    show_moc_section: bool = True
+    show_rfc_field: bool = True
+    show_moc_number_field: bool = True
+    show_training_id_field: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +78,8 @@ class ProductionFormContext:
     round_number: int
     assignees: tuple[ProductionAssigneeRow, ...]
     extra_feedback_pages: int = 0
+    template: PacketTemplateSettings = field(default_factory=PacketTemplateSettings)
+    is_sample: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +87,24 @@ class ProductionPdfResult:
     body: bytes
     filename: str
     page_count: int
+
+
+def default_packet_template_settings() -> PacketTemplateSettings:
+    return PacketTemplateSettings()
+
+
+def sample_preview_assignees() -> tuple[ProductionAssigneeRow, ...]:
+    """Representative multi-shift sample rows for template preview only."""
+    return (
+        ProductionAssigneeRow("A", "Balderaz, Angie", "SAMPLE-A1", -1),
+        ProductionAssigneeRow("A", "Fisher, Gary", "SAMPLE-A2", -2),
+        ProductionAssigneeRow("B", "Niemtschk, Myral", "SAMPLE-B1", -3),
+        ProductionAssigneeRow("B", "Oppenheimer, Will", "SAMPLE-B2", -4),
+        ProductionAssigneeRow("C", "Espinosa, Taylor", "SAMPLE-C1", -5),
+        ProductionAssigneeRow("C", "Gill, Allen", "SAMPLE-C2", -6),
+        ProductionAssigneeRow("D", "Chapa, Dale", "SAMPLE-D1", -7),
+        ProductionAssigneeRow("D", "Stanfill, Cody", "SAMPLE-D2", -8),
+    )
 
 
 def _fmt_date(value: dt.date | None) -> str:
@@ -93,9 +132,11 @@ def _wrap(c: canvas.Canvas, text: str, width: float, font: str, size: float) -> 
 
 
 def build_production_forms_filename(
-    document_number: str, *, round_number: int
+    document_number: str, *, round_number: int, is_sample: bool = False
 ) -> str:
     safe = _UNSAFE.sub("-", document_number.strip()).strip("-") or "document"
+    if is_sample:
+        return f"{safe}-TEMPLATE-PREVIEW.pdf"
     return f"{safe}-production-forms-round-{round_number}.pdf"
 
 
@@ -148,6 +189,10 @@ class _ProductionPdf:
         self.page = 1
         self.total_pages = total_pages
 
+    @property
+    def template(self) -> PacketTemplateSettings:
+        return self.ctx.template
+
     def _footer(self) -> None:
         c = self.c
         total = self.total_pages or self.page
@@ -156,7 +201,9 @@ class _ProductionPdf:
         c.line(self.left, MARGIN_BOTTOM - 2, self.right, MARGIN_BOTTOM - 2)
         c.setFont("Helvetica", 7.5)
         c.setFillColor(MUTED)
-        c.drawString(self.left, MARGIN_BOTTOM - 12, "LCY Elastomers, LP - Annual Operating Procedure Review")
+        label = self.template.packet_title.strip() or "Annual Operating Procedure Review"
+        prefix = "SAMPLE / TEMPLATE PREVIEW - " if self.ctx.is_sample else ""
+        c.drawString(self.left, MARGIN_BOTTOM - 12, f"LCY Elastomers, LP - {prefix}{label}"[:90])
         c.drawRightString(self.right, MARGIN_BOTTOM - 12, f"Page {self.page} of {total}")
 
     def new_page(self) -> None:
@@ -184,7 +231,26 @@ class _ProductionPdf:
         c.drawString(self.left + box_w + 8, self.y - 2, "LCY Elastomers, LP")
         c.setFont("Helvetica", 10)
         c.setFillColor(LABEL)
-        c.drawString(self.left + box_w + 8, self.y - 16, "Annual Operating Procedure Review")
+        title = self.template.packet_title.strip() or "Annual Operating Procedure Review"
+        c.drawString(self.left + box_w + 8, self.y - 16, title[:70])
+
+    def _draw_sample_banner(self) -> None:
+        if not self.ctx.is_sample:
+            return
+        c = self.c
+        height = 22
+        self.y -= 6
+        c.setFillColor(HexColor("#fffbeb"))
+        c.setStrokeColor(HexColor("#f59e0b"))
+        c.roundRect(self.left, self.y - height, self.content_w, height, 3, fill=1, stroke=1)
+        c.setFillColor(HexColor("#92400e"))
+        c.setFont("Helvetica-Bold", 9)
+        c.drawCentredString(
+            self.left + self.content_w / 2,
+            self.y - 14,
+            "SAMPLE / TEMPLATE PREVIEW - NOT A LIVE REVIEW - NO RECORDS CREATED",
+        )
+        self.y -= height + 8
 
     def _draw_dates(self) -> None:
         c = self.c
@@ -229,18 +295,41 @@ class _ProductionPdf:
         c.line(self.left, self.y, self.right, self.y)
         self.y -= 10
 
+    def _draw_instructions(self) -> None:
+        text = (self.template.review_instructions or "").strip()
+        if not text:
+            return
+        c = self.c
+        lines = _wrap(c, text, self.content_w, "Helvetica", 8.5)
+        needed = 12 + len(lines) * 11
+        if self.y - needed < self.bottom:
+            self.new_page()
+            self._draw_brand_header(continuation=True)
+        c.setFont("Helvetica-Bold", 8)
+        c.setFillColor(MUTED)
+        c.drawString(self.left, self.y, "REVIEW INSTRUCTIONS")
+        self.y -= 12
+        c.setFont("Helvetica", 8.5)
+        c.setFillColor(LABEL)
+        for line in lines[:8]:
+            c.drawString(self.left, self.y, line)
+            self.y -= 11
+        self.y -= 4
+
     def _draw_brand_header(self, *, continuation: bool = False) -> None:
         self._draw_logo_and_brand()
         self._draw_dates()
+        self._draw_sample_banner()
         if continuation:
             self.y -= 28
             c = self.c
             c.setFont("Helvetica-Oblique", 9)
             c.setFillColor(MUTED)
+            sample = "SAMPLE - " if self.ctx.is_sample else ""
             c.drawString(
                 self.left,
                 self.y,
-                f"Continued - Review Round {self.ctx.round_number} - {self.ctx.document_number}",
+                f"{sample}Continued - Review Round {self.ctx.round_number} - {self.ctx.document_number}",
             )
             self.y -= 8
             c.setStrokeColor(RULE)
@@ -250,17 +339,43 @@ class _ProductionPdf:
         else:
             self._draw_round_line()
             self._draw_sop_title_band()
+            self._draw_instructions()
+
+    def _column_layout(self) -> dict[str, float]:
+        """Compute x positions for enabled acknowledgment columns."""
+        x = self.left
+        layout: dict[str, float] = {}
+        if self.template.show_shift:
+            layout["shift"] = x
+            x += 40
+        if self.template.show_employee_name:
+            layout["name"] = x
+            x += 200
+        if self.template.show_employee_number:
+            layout["number"] = x
+            x += 70
+        if self.template.show_signature:
+            layout["signature"] = x
+        if self.template.show_completion_date:
+            layout["date"] = self.right - 55
+        return layout
 
     def _employee_table_header(self) -> None:
         c = self.c
+        layout = self._column_layout()
         self.y -= 2
         c.setFont("Helvetica-Bold", 8)
         c.setFillColor(MUTED)
-        c.drawString(self.left, self.y, "SHIFT")
-        c.drawString(self.left + 48, self.y, "EMPLOYEE")
-        c.drawString(self.left + 250, self.y, "EMP. #")
-        c.drawString(self.left + 320, self.y, "SIGNATURE")
-        c.drawRightString(self.right, self.y, "DATE")
+        if "shift" in layout:
+            c.drawString(layout["shift"], self.y, "SHIFT")
+        if "name" in layout:
+            c.drawString(layout["name"], self.y, "EMPLOYEE")
+        if "number" in layout:
+            c.drawString(layout["number"], self.y, "EMP. #")
+        if "signature" in layout:
+            c.drawString(layout["signature"], self.y, "SIGNATURE")
+        if "date" in layout:
+            c.drawRightString(self.right, self.y, "DATE")
         self.y -= 4
         c.setStrokeColor(RULE)
         c.setLineWidth(0.9)
@@ -268,26 +383,35 @@ class _ProductionPdf:
         self.y -= 14
 
     def _row_height(self, row: ProductionAssigneeRow) -> float:
-        name_lines = _wrap(self.c, row.full_name, 190, "Helvetica", 9)
+        name_w = 190 if self.template.show_employee_name else 120
+        name_lines = _wrap(self.c, row.full_name, name_w, "Helvetica", 9)
         return max(EMPLOYEE_ROW_H, 10 + len(name_lines) * 11)
 
     def _paint_employee_row(self, row: ProductionAssigneeRow) -> None:
         """Draw one assignee row at the current y (caller handles pagination)."""
         c = self.c
-        name_lines = _wrap(c, row.full_name, 190, "Helvetica", 9)
+        layout = self._column_layout()
+        name_w = 190 if self.template.show_employee_name else 120
+        name_lines = _wrap(c, row.full_name, name_w, "Helvetica", 9)
         row_h = max(EMPLOYEE_ROW_H, 10 + len(name_lines) * 11)
         c.setFont("Helvetica", 9)
         c.setFillColor(INK)
-        c.drawString(self.left, self.y, row.shift)
-        name_y = self.y
-        for line in name_lines:
-            c.drawString(self.left + 48, name_y, line)
-            name_y -= 11
-        c.drawString(self.left + 250, self.y, row.employee_number)
+        if "shift" in layout:
+            c.drawString(layout["shift"], self.y, row.shift)
+        if "name" in layout:
+            name_y = self.y
+            for line in name_lines:
+                c.drawString(layout["name"], name_y, line)
+                name_y -= 11
+        if "number" in layout:
+            c.drawString(layout["number"], self.y, row.employee_number)
         c.setStrokeColor(RULE_LIGHT)
         c.setLineWidth(0.7)
-        c.line(self.left + 320, self.y - 2, self.right - 70, self.y - 2)
-        c.line(self.right - 60, self.y - 2, self.right, self.y - 2)
+        if "signature" in layout:
+            sig_end = layout["date"] - 10 if "date" in layout else self.right
+            c.line(layout["signature"], self.y - 2, sig_end, self.y - 2)
+        if "date" in layout:
+            c.line(layout["date"], self.y - 2, self.right, self.y - 2)
         self.y -= row_h
 
     def _draw_employee_row(self, row: ProductionAssigneeRow) -> None:
@@ -325,8 +449,17 @@ class _ProductionPdf:
         self.y -= 18
 
     def _draw_moc_box(self) -> None:
+        if not self.template.show_moc_section:
+            return
         c = self.c
-        box_h = 78
+        lines = 1  # MOC Required always when section shown
+        if self.template.show_rfc_field:
+            lines += 1
+        if self.template.show_moc_number_field:
+            lines += 1
+        if self.template.show_training_id_field:
+            lines += 1
+        box_h = 18 + lines * 18
         if self.y - box_h < self.bottom:
             self.new_page()
             self._draw_brand_header(continuation=True)
@@ -340,29 +473,32 @@ class _ProductionPdf:
         c.setFont("Helvetica", 9)
         ty = self.y - 14
         c.drawString(self.left + 8, ty, "MOC Required:")
-        # Yes / No checkbox squares
         c.setStrokeColor(black)
         c.setLineWidth(0.8)
         c.rect(self.left + 95, ty - 2, 9, 9, fill=0, stroke=1)
         c.drawString(self.left + 108, ty, "Yes")
         c.rect(self.left + 140, ty - 2, 9, 9, fill=0, stroke=1)
         c.drawString(self.left + 153, ty, "No")
-        ty -= 18
-        c.drawString(self.left + 8, ty, "RFC Number:")
-        c.setStrokeColor(RULE_LIGHT)
-        c.line(self.left + 78, ty - 2, self.left + box_w - 10, ty - 2)
-        ty -= 18
-        c.setStrokeColor(black)
-        c.setFillColor(INK)
-        c.drawString(self.left + 8, ty, "MOC Number:")
-        c.setStrokeColor(RULE_LIGHT)
-        c.line(self.left + 80, ty - 2, self.left + box_w - 10, ty - 2)
-        ty -= 18
-        c.setStrokeColor(black)
-        c.setFillColor(INK)
-        c.drawString(self.left + 8, ty, "Training ID:")
-        c.setStrokeColor(RULE)
-        c.rect(self.left + 78, ty - 4, 70, 14, fill=0, stroke=1)
+        if self.template.show_rfc_field:
+            ty -= 18
+            c.setFillColor(INK)
+            c.drawString(self.left + 8, ty, "RFC Number:")
+            c.setStrokeColor(RULE_LIGHT)
+            c.line(self.left + 78, ty - 2, self.left + box_w - 10, ty - 2)
+        if self.template.show_moc_number_field:
+            ty -= 18
+            c.setStrokeColor(black)
+            c.setFillColor(INK)
+            c.drawString(self.left + 8, ty, "MOC Number:")
+            c.setStrokeColor(RULE_LIGHT)
+            c.line(self.left + 80, ty - 2, self.left + box_w - 10, ty - 2)
+        if self.template.show_training_id_field:
+            ty -= 18
+            c.setStrokeColor(black)
+            c.setFillColor(INK)
+            c.drawString(self.left + 8, ty, "Training ID:")
+            c.setStrokeColor(RULE)
+            c.rect(self.left + 78, ty - 4, 70, 14, fill=0, stroke=1)
         self.y = box_y - 8
 
     def draw_cover(self) -> None:
@@ -380,10 +516,11 @@ class _ProductionPdf:
             return
 
         # Keep Day Supervisor / Production Manager / MOC on page 1.
+        reserve = COVER_PAGE1_RESERVED if self.template.show_moc_section else 100.0
         drawn = 0
         for row in assignees:
             row_h = self._row_height(row)
-            if drawn > 0 and self.y - row_h < self.bottom + COVER_PAGE1_RESERVED:
+            if drawn > 0 and self.y - row_h < self.bottom + reserve:
                 break
             self._paint_employee_row(row)
             drawn += 1
@@ -440,11 +577,12 @@ class _ProductionPdf:
 
     def draw_feedback_pages(self, page_count: int) -> None:
         """Caller places us on a fresh page before the first feedback page."""
+        entries = max(1, min(int(self.template.feedback_entries_per_page), 20))
         for page_index in range(page_count):
             if page_index > 0:
                 self.new_page()
             self._draw_feedback_header()
-            for _ in range(FEEDBACK_ROWS_PER_PAGE):
+            for _ in range(entries):
                 self._draw_feedback_row()
 
 
@@ -470,7 +608,9 @@ def render_production_review_forms(ctx: ProductionFormContext) -> ProductionPdfR
     return ProductionPdfResult(
         body=body,
         filename=build_production_forms_filename(
-            ctx.document_number, round_number=ctx.round_number
+            ctx.document_number,
+            round_number=ctx.round_number,
+            is_sample=ctx.is_sample,
         ),
         page_count=total,
     )

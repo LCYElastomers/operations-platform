@@ -38,6 +38,7 @@ from app.documents import (
     import_service,
     operatorhub_import,
     operatorhub_roster_import,
+    packet_template_service,
     register_service,
     review_export,
     review_round_service,
@@ -103,6 +104,10 @@ from app.documents.schemas import (
     GenerateMissingEmailsApplyIn,
     GenerateMissingEmailsApplyOut,
     GenerateMissingEmailsPreviewOut,
+    ReviewPacketTemplateOut,
+    ReviewPacketTemplatePreviewIn,
+    ReviewPacketTemplateResetIn,
+    ReviewPacketTemplateUpdate,
     ReviewComplianceFilter,
     ReviewEmployeeAssignmentUpdate,
     ReviewEmployeeCreate,
@@ -209,6 +214,12 @@ def _write_error(error: Exception) -> HTTPException:
             "classification_not_found",
             "No such classification.",
         )
+    if isinstance(error, packet_template_service.PacketTemplateNotFoundError):
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "packet_template_not_found",
+            "Review packet template was not found.",
+        )
     if isinstance(error, register_service.DocumentNotFoundError):
         return _error(status.HTTP_404_NOT_FOUND, "document_not_found", "No such document.")
     if isinstance(error, review_service.ReviewNotFoundError):
@@ -236,6 +247,7 @@ def _write_error(error: Exception) -> HTTPException:
             review_service.ReviewRuleError,
             roster_service.RosterRuleError,
             assignment_service.AssignmentRuleError,
+            packet_template_service.PacketTemplateRuleError,
         ),
     ):
         return _error(
@@ -448,6 +460,120 @@ def list_review_employees(
         source_system=source_system,
         shift=shift,
         functional_area=functional_area,
+    )
+
+
+@router.get(
+    "/admin/review-packet-templates/production",
+    response_model=ReviewPacketTemplateOut,
+)
+def get_production_packet_template(
+    _viewer: Annotated[
+        UserPrincipal,
+        Depends(
+            require_any_permission(
+                Permission.DOCUMENT_CONTROL_ADMIN,
+                Permission.DOCUMENT_CONTROL_EXPORT,
+                Permission.DOCUMENT_CONTROL_MANAGE_REVIEWS,
+            )
+        ),
+    ],
+    db: Db,
+) -> ReviewPacketTemplateOut:
+    """Load the approved Production review packet template settings (read)."""
+    try:
+        return packet_template_service.get_production_template(db)
+    except packet_template_service.PacketTemplateNotFoundError as error:
+        raise _write_error(error) from error
+
+
+@router.put(
+    "/admin/review-packet-templates/production",
+    response_model=ReviewPacketTemplateOut,
+)
+def update_production_packet_template(
+    admin: Admin, db: Db, body: ReviewPacketTemplateUpdate
+) -> ReviewPacketTemplateOut:
+    """Save Production review packet template settings."""
+    try:
+        return _commit(
+            db,
+            packet_template_service.update_production_template(db, body, _actor(admin)),
+        )
+    except (
+        packet_template_service.PacketTemplateNotFoundError,
+        packet_template_service.PacketTemplateRuleError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/admin/review-packet-templates/production/reset",
+    response_model=ReviewPacketTemplateOut,
+)
+def reset_production_packet_template(
+    admin: Admin, db: Db, body: ReviewPacketTemplateResetIn
+) -> ReviewPacketTemplateOut:
+    """Reset saved Production template settings to built-in defaults."""
+    try:
+        return _commit(
+            db,
+            packet_template_service.reset_production_template_to_defaults(
+                db, confirm=body.confirm, actor=_actor(admin)
+            ),
+        )
+    except (
+        packet_template_service.PacketTemplateNotFoundError,
+        packet_template_service.PacketTemplateRuleError,
+        SQLAlchemyError,
+    ) as error:
+        db.rollback()
+        raise _write_error(error) from error
+
+
+@router.post(
+    "/admin/review-packet-templates/production/preview",
+    responses={
+        200: {"content": {"application/pdf": {}}},
+        403: {"description": "Missing documentControl.admin"},
+    },
+)
+def preview_production_packet_template(
+    admin: Admin,
+    db: Db,
+    body: ReviewPacketTemplatePreviewIn,
+    disposition: Annotated[str, Query()] = "inline",
+) -> Response:
+    """Generate a SAMPLE template PDF. Does not create reviews or assignments."""
+    del admin
+    disp = disposition.strip().lower()
+    if disp not in {"attachment", "inline"}:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_disposition",
+            "Disposition must be attachment or inline.",
+        )
+    try:
+        if body.draft is not None:
+            settings = packet_template_service.settings_from_update(body.draft)
+        else:
+            settings = packet_template_service.load_production_settings(db)
+        result = packet_template_service.render_template_preview_pdf(
+            settings=settings,
+            extra_feedback_pages=body.extra_feedback_pages,
+        )
+    except packet_template_service.PacketTemplateRuleError as error:
+        raise _write_error(error) from error
+    return Response(
+        content=result.body,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disp}; filename="{result.filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

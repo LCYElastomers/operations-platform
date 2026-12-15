@@ -24,6 +24,7 @@ from app.documents.reference import (
     REVIEW_ROUND_KINDS,
     REVIEW_ROUND_STATUSES,
 )
+from app.documents import packet_template_service
 from app.documents.production_review_pdf import (
     MAX_EXTRA_FEEDBACK_PAGES,
     ProductionFormContext,
@@ -187,6 +188,7 @@ def render_production_forms_export(
             for row in employees
         ]
     )
+    template = packet_template_service.load_production_settings(db)
     extra = max(0, min(int(extra_feedback_pages), MAX_EXTRA_FEEDBACK_PAGES))
     ctx = ProductionFormContext(
         document_number=document.document_number,
@@ -197,6 +199,8 @@ def render_production_forms_export(
         round_number=review_round.round_number,
         assignees=assignees,
         extra_feedback_pages=extra,
+        template=template,
+        is_sample=False,
     )
     return render_production_review_forms(ctx)
 
