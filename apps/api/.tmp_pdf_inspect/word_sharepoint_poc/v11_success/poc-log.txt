@@ -1,0 +1,10 @@
+2026-12-16 16:12:40Z  WorkDir=C:\Users\BOBBY~1.FIT\AppData\Local\Temp\word-sop-poc-ef8876b2
+2026-12-16 16:12:40Z  Launching ms-word:ofv|u|https://lcygroup365.sharepoint.com/sites/Procedures/procedure/Documents/Production/SBS and SIS Operations Procedures/Standard Operating Procedures/100 Area/SOP 100.10.1.DOC
+2026-12-16 16:12:43Z  Word attached docs=2
+2026-12-16 16:12:44Z  Addin OneNote.WordAddinTakeNotesButton connected=True
+2026-12-16 16:12:44Z  Addin OneNote.WordAddinTakeNotesService connected=False
+2026-12-16 16:12:44Z  Addin PDFMaker.OfficeAddin connected=True
+2026-12-16 16:12:44Z  Opened doc name=D6F1214D.DOC pages=4 words=1320 path=C:\Users\bobby.fitzgerald\AppData\Local\Microsoft\Windows\INetCache\Content.MSO\D6F1214D.DOC
+2026-12-16 16:12:45Z  SaveAs DOCX -> C:\Users\BOBBY~1.FIT\AppData\Local\Temp\word-sop-poc-ef8876b2\SOP-100.10.1-local.docx
+2026-12-16 16:12:45Z  DOCX bytes=90116
+2026-12-16 16:12:46Z  POC finished.
